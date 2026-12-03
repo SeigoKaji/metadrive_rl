@@ -103,6 +103,10 @@ def _snapshot(source: Path, stage: Path) -> dict:
             for row in rows:
                 if row.get("stage") == "checkpoint":
                     row["model_zip"] = ""
+                if name == "comparison.csv":
+                    run = Path(row["variant"]) / row["direction"]
+                    for filename in ("training_summary.json", "ppo_updates.csv", "seed_usage.csv", "training_episodes.csv"):
+                        _copy(source, stage, run / filename)
                 for key in CSV_LINKS:
                     relative = _link_path(stage, path, row.get(key, ""))
                     if relative is not None:
