@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MetaDrive PPO実験の履歴</title>
+<style>
+  :root { color-scheme: light; --ink: #182927; --line: #cad8d3; --accent: #176452 }
+  * { box-sizing: border-box }
+  body { margin: 0; background: #f6f8f7; color: var(--ink);
+    font: 1rem/1.75 Inter, system-ui, "Yu Gothic", Meiryo, sans-serif }
+  main { width: min(70rem, 100%); margin: auto; padding: 1.5rem clamp(0.875rem, 4vw, 3.5rem) 3rem }
+  h1 { font-size: clamp(1.7rem, 3.7vw, 2.6rem); line-height: 1.3; margin: 1rem 0 1.25rem }
+  h2 { font-size: 1.3rem; line-height: 1.4; margin: 2.5rem 0 0.65rem; padding-bottom: 0.3rem;
+    border-bottom: 1px solid var(--line) }
+  h1 + p { background: #e5efe9; border-inline-start: 4px solid var(--accent); padding: 0.9rem 1.15rem }
+  .table-scroll { overflow-x: auto; margin: 1rem 0 }
+  table { width: 100%; border-collapse: collapse; font-size: 0.94rem }
+  th, td { text-align: left; min-width: 6rem; border: 1px solid var(--line); padding: 0.65rem 0.8rem;
+    vertical-align: top }
+  th { background: #eaf1ed; font-weight: 650 }
+  td { background: #fff }
+  li + li { margin-top: 0.45rem }
+  a { color: var(--accent); text-underline-offset: 0.15em }
+  a:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px }
+</style>
+</head>
+<body>
+<main>
+<h1>MetaDrive PPO実験の履歴</h1>
+<p><strong>4回のPPO実験を通じて、最終モデルが交差点を通過したのは0/32条件でした。</strong> 実施順4の連続行動では初速0 km/hでも発進できましたが、交差点では8条件すべてが進入前に道路を逸脱しました。次回以降は、交差点を初期状態から学ぶA系列で検証します。</p>
+<h2>目的と実験設計</h2>
+<p>交差点（SXS）で車両が停止する問題について、カーブ（SCS）での事前学習、初速0・30 km/h、先読み位置ペナルティの重み、離散・連続の行動空間で走行結果が変わるかを調べました。SCSは直線・カーブ・直線、SXSは直線・交差点・直線です。</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>実施順</th>
+<th style="text-align:right">先読みの重み</th>
+<th>行動</th>
+<th>確かめたこと</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td style="text-align:right">0.1</td>
+<td>離散</td>
+<td>SCS事前学習の転移と初速の影響を比較する基準</td>
+</tr>
+<tr>
+<td>2</td>
+<td style="text-align:right">1.0</td>
+<td>離散</td>
+<td>ペナルティを強くしたときの変化</td>
+</tr>
+<tr>
+<td>3</td>
+<td style="text-align:right">0.6</td>
+<td>離散</td>
+<td>重み1.0から緩めたときに停止が改善するか</td>
+</tr>
+<tr>
+<td>4</td>
+<td style="text-align:right">0.6</td>
+<td>連続</td>
+<td>操舵とペダルを連続値にしたときに走行が変わるか</td>
+</tr>
+</tbody>
+</table></div>
+<p>離散は操舵3段階とペダル3段階の9通り、連続は両方を −1〜+1 の実数で指定します。設定を照合すると、離散3回の比較では先読みの重み、実施順3と4の比較では行動空間とそれに対応するPPOの出力が異なります。いずれも進捗報酬の重み1.0、速度報酬の重み0.1、最高速度設定60 km/h、等加速度の先読み1秒、横加速度ペナルティの基準0.8 m/s²と重み0.1、終端報酬を使いました。</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>系列</th>
+<th>学習</th>
+<th>最終評価</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>P</strong></td>
+<td>初速0 km/h。SCSのシード1・5・10から1モデルを学習</td>
+<td>SCSの5道路。学習に使用した1・5・10と、評価専用の2・9</td>
+</tr>
+<tr>
+<td><strong>A</strong></td>
+<td>SXSの各条件で4モデルを個別に新規学習</td>
+<td>学習時のSXS・初速で各1走行</td>
+</tr>
+<tr>
+<td><strong>C</strong></td>
+<td>同じPから分岐し、Aに対応するSXSの各条件で4モデルを個別に追加学習</td>
+<td>学習時のSXS・初速で各1走行。さらに初速0 km/hでPと同じSCSの5道路を各モデルで再評価</td>
+</tr>
+</tbody>
+</table></div>
+<p>SXSの条件は、<strong>01がシード0・初速0 km/h、02がシード0・30 km/h、03がシード1・0 km/h、04がシード1・30 km/h</strong>です。各回で9モデルを学習し、最終評価33条件と途中評価292条件を保存しました。PとAの学習量は各606,208遷移（指定60万）、Cの追加学習は各163,840遷移（指定15万）です。PPOのロールアウト単位は16,384遷移（4並列×4,096）です。</p>
+<h2>最終モデルの結果</h2>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>実施順</th>
+<th>PのSCS（5条件）</th>
+<th>AのSXS（4条件）</th>
+<th>CのSXS（4条件）</th>
+<th>CのSCS再評価（20条件）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>1　離散0.1</strong></td>
+<td>5件進入、通過0件。全5件が道路逸脱で終了</td>
+<td>全4件が時間切れ</td>
+<td>3件進入、通過0件。全4件が道路逸脱で終了</td>
+<td>15件進入、3件通過、ゴール到達1件</td>
+</tr>
+<tr>
+<td><strong>2　離散1.0</strong></td>
+<td>全5件が発進地点で時間切れ</td>
+<td>全4件が時間切れ</td>
+<td>全4件が時間切れ</td>
+<td>全20件が発進地点で時間切れ</td>
+</tr>
+<tr>
+<td><strong>3　離散0.6</strong></td>
+<td>全5件が発進地点で時間切れ</td>
+<td>全4件が時間切れ</td>
+<td>全4件が時間切れ</td>
+<td>全20件が発進地点で時間切れ</td>
+</tr>
+<tr>
+<td><strong>4　連続0.6</strong></td>
+<td>全5件が発進し、約9.5〜9.8 m進んで道路逸脱</td>
+<td>全4件が進入前に道路逸脱</td>
+<td>全4件が進入前に道路逸脱</td>
+<td>15件が道路逸脱で終了。C-04の5件は約10 m進んで停止し、時間切れ</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>離散0.1での事前学習と転移。</strong> Pは学習済み3道路と評価専用2道路のすべてで旋回に進入しました。SXSではCが4件中3件で交差点に進入した一方、Aは0件でした。SCS再評価での3件の通過はすべてC-04です。学習済みシード5・10は誤車線到達で終了し、評価専用シード9のみゴール到達と判定されました。シード9でも走行中に指定車線を逸脱しており、指定車線を維持して旋回・到達した厳密成功は0件でした。 <a href="../outputs/scs_transfer/evaluation/C-04-SCS-5/result.json">シード5のログ</a> · <a href="../outputs/scs_transfer/evaluation/C-04-SCS-10/result.json">シード10のログ</a> · <a href="../outputs/scs_transfer/evaluation/C-04-SCS-9/result.json">シード9のログ</a></li>
+<li><strong>離散1.0から0.6への変更。</strong> 両方とも最終33条件が停止して時間切れになりました。初速0 km/hの29件は発進地点、30 km/hの4件は交差点手前で停止しました。離散0.1のAでも、初速0 km/hの2件は発進地点、30 km/hの2件は交差点手前で停止しました。 <a href="../outputs/scs_transfer_w0p6/report/weight_comparison.csv">重みの比較CSV</a></li>
+<li><strong>重み0.6での連続化。</strong> 最終33条件すべてで指定車線の逸脱があり、道路逸脱で終了したのは28件でした。C-04のSCS再評価5件は指定車線の逸脱後に停止し、時間切れで終了しました。連続Pの途中評価では147,456遷移時点で学習済みシード5・10のカーブに進入し、どちらも通過前に道路を逸脱しました。 <a href="../outputs/scs_transfer_w0p6_continuous/report/action_comparison.csv">離散・連続の比較CSV</a> · <a href="../outputs/scs_transfer_w0p6_continuous/evaluation/checkpoint_comparisons.csv">途中評価CSV</a></li>
+</ul>
+<p>旋回進入・通過は目標経路に沿った旋回区間で判定しました。指定車線から外れたことと、環境が道路逸脱として走行を終了したことは別々に記録しています。評価は各実施順で学習乱数シード0を1回、各条件で決定論的に1走行です。この範囲で確認した結果は、<strong>Aの最終モデルは4回・計16条件すべてで交差点に進入せず、Cも計16条件すべてで交差点通過に至らなかった</strong>ことです。停止や逸脱の原因と、他の学習乱数・道路での再現性は未確定です。</p>
+<h2>次回以降の実験とHTML</h2>
+<p>当面はSXSで新規学習する<strong>A系列のみ</strong>を実施します。マップシード、初速、比較元などは依頼対象に合わせます。結果HTMLは依頼された条件の比較に絞り、全部入りHTMLは別途依頼があるときに作成します。</p>
+<h2>保存済みの実効設定と集計</h2>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>実施順</th>
+<th>実効設定の例</th>
+<th>最終評価CSV</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>離散0.1</td>
+<td><a href="../outputs/scs_transfer/P/effective_config.json">Pの実効設定</a></td>
+<td><a href="../outputs/scs_transfer/report/pretraining_scs.csv">PのSCS</a> · <a href="../outputs/scs_transfer/report/comparison_sxs.csv">A/CのSXS</a> · <a href="../outputs/scs_transfer/report/retention_scs.csv">CのSCS</a></td>
+</tr>
+<tr>
+<td>離散1.0</td>
+<td><a href="../outputs/scs_transfer_w1/P/effective_config.json">Pの実効設定</a></td>
+<td><a href="../outputs/scs_transfer_w1/report/pretraining_scs.csv">PのSCS</a> · <a href="../outputs/scs_transfer_w1/report/comparison_sxs.csv">A/CのSXS</a> · <a href="../outputs/scs_transfer_w1/report/retention_scs.csv">CのSCS</a></td>
+</tr>
+<tr>
+<td>離散0.6</td>
+<td><a href="../outputs/scs_transfer_w0p6/P/effective_config.json">Pの実効設定</a></td>
+<td><a href="../outputs/scs_transfer_w0p6/report/pretraining_scs.csv">PのSCS</a> · <a href="../outputs/scs_transfer_w0p6/report/comparison_sxs.csv">A/CのSXS</a> · <a href="../outputs/scs_transfer_w0p6/report/retention_scs.csv">CのSCS</a></td>
+</tr>
+<tr>
+<td>連続0.6</td>
+<td><a href="../outputs/scs_transfer_w0p6_continuous/P/effective_config.json">Pの実効設定</a></td>
+<td><a href="../outputs/scs_transfer_w0p6_continuous/report/pretraining_scs.csv">PのSCS</a> · <a href="../outputs/scs_transfer_w0p6_continuous/report/comparison_sxs.csv">A/CのSXS</a> · <a href="../outputs/scs_transfer_w0p6_continuous/report/retention_scs.csv">CのSCS</a></td>
+</tr>
+</tbody>
+</table></div>
+</main>
+</body>
+</html>

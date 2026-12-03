@@ -1,6 +1,14 @@
 # SCS事前学習とSXSへの転移実験
 
-リポジトリのルートで次を実行します。今回の入力TOMLは `lookahead_learning/examples/time_prediction_acceleration_lateral.toml` で、先読み誤差重みは1.0です。同じ設定をP、A、Cの学習と推論で使用します。
+これまでの目的・実験条件・結果は[4回のPPO比較実験の記録](../../docs/metadrive_ppo_experiment_history.md)にまとめています。[同じ記録をHTMLで開く](../../docs/metadrive_ppo_experiment_history.html)。
+
+## 今後の実験方針
+
+当面はSXSを新規に学習するA系列のみを対象とします。A-01〜04は順に「シード0・初速0」「シード0・初速30」「シード1・初速0」「シード1・初速30」です（初速はkm/h）。毎回のHTMLには依頼された条件・比較の結果と対応する走行を掲載します。全系列をまとめるHTMLは明示的に依頼されたときに作ります。
+
+## 過去のP・A・C実験を再現する場合
+
+以下は過去の転移実験専用の一括コマンドです。重み1.0の入力TOMLは `lookahead_learning/examples/time_prediction_acceleration_lateral.toml` です。同じ設定をP、A、Cの学習と推論で使用します。
 
 ```bash
 SCS_TRANSFER_OUTPUT=outputs/scs_transfer_w1
