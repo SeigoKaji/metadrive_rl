@@ -30,6 +30,7 @@ from .adapter import (
     HostContractError,
     Mode,
     ObservationContract,
+    PREVIEW_FEATURE_DIM,
     UnsupportedHostError,
     get_single_agent,
     invalid_preview_values,
@@ -41,7 +42,10 @@ from .adapter import (
     simulation_dt_seconds,
 )
 from .checkpoint import LOOKAHEAD_DEFAULTS, resolve_lookahead_config
-from .geometry import NORMALIZATION_DISTANCE_M, ReferencePath, pp_penalty_result
+from .geometry import (
+    NORMALIZATION_DISTANCE_M, ROUTE_POINT_FEATURE_DIM, ReferencePath, RoutePointFeatures,
+    pp_penalty_result,
+)
 from .prediction import MotionState, PredictionEpisodeMetrics, PredictionResult, prediction_penalty
 from .lateral_acceleration import (
     LateralEpisodeMetrics, LateralReference, lateral_accel_penalty, planar_speed_mps,
@@ -165,6 +169,7 @@ class PreviewState:
     y_clipped: bool = False
     details: tuple[tuple[str, object], ...] = ()
     lateral_reference: LateralReference | None = None
+    route_points: RoutePointFeatures | None = None
 
     def __post_init__(self) -> None:
         reference = self.lateral_reference
@@ -173,6 +178,8 @@ class PreviewState:
             object.__setattr__(self, "lateral_reference", reference)
         if reference is not None and not isinstance(reference, LateralReference):
             raise HostContractError("lateral_reference must be LateralReference or a mapping")
+        if self.route_points is not None and not isinstance(self.route_points, RoutePointFeatures):
+            raise HostContractError("route_points must be RoutePointFeatures")
         valid = _strict_bool(self.preview_valid, name="preview_valid")
         object.__setattr__(self, "preview_valid", valid)
         if self.x_g_m is not None:
@@ -254,6 +261,7 @@ class PreviewState:
                 "y_clipped",
                 "details",
                 "lateral_reference",
+                "route_points",
             }
             details.extend(
                 (str(key), item)
@@ -276,6 +284,7 @@ class PreviewState:
             y_clipped=bool(_field(value, "y_clipped", default=False)),
             details=tuple(details),
             lateral_reference=_field(value, "lateral_reference", default=None),
+            route_points=_field(value, "route_points", default=None),
         )
 
     @property
@@ -677,6 +686,7 @@ class LookaheadEnv(gym.Wrapper):
         lateral_accel_reward_enabled: bool = LOOKAHEAD_DEFAULTS["lateral_accel_reward_enabled"],
         max_lateral_accel: float = LOOKAHEAD_DEFAULTS["max_lateral_accel"],
         lateral_accel_weight: float = LOOKAHEAD_DEFAULTS["lateral_accel_weight"],
+        route_points_enabled: bool = False,
         applied_action_reader: AppliedActionReader | None = None,
         applied_steering_reader: AppliedSteeringReader | None = None,
         dt_reader: DtReader | None = None,
@@ -684,6 +694,10 @@ class LookaheadEnv(gym.Wrapper):
         run_id: str = "",
     ) -> None:
         mode = normalize_mode(mode)
+        if type(route_points_enabled) is not bool:
+            raise ValueError("route_points_enabled must be bool")
+        if mode == "baseline" and route_points_enabled:
+            raise ValueError("route points require an active lookahead observation mode")
         wrapped = env
         while isinstance(wrapped, gym.Wrapper):
             if isinstance(wrapped, LookaheadEnv):
@@ -782,8 +796,10 @@ class LookaheadEnv(gym.Wrapper):
             if self._lateral_effective else read_vehicle_state
         )
         self._run_id = str(run_id)
+        self._route_points_enabled = route_points_enabled
+        self._preview_dim = PREVIEW_FEATURE_DIM + (ROUTE_POINT_FEATURE_DIM if route_points_enabled else 0)
         self._augmented_observation_space = (
-            contract.augmented_space() if mode != "baseline" else actual_space
+            contract.augmented_space(self._preview_dim) if mode != "baseline" else actual_space
         )
         self._snapshot: PreviewSnapshot | None = None
         self._terminal_snapshot: PreviewSnapshot | None = None
@@ -1037,15 +1053,20 @@ class LookaheadEnv(gym.Wrapper):
             # Preserve the host array and values exactly for baseline.
             return self._contract.validate_raw(raw_observation)
         assert snapshot.preview is not None
+        values: tuple[float, ...] = snapshot.preview.observation_values
+        if self._route_points_enabled:
+            if snapshot.preview.route_points is None:
+                raise HostContractError("enabled route points require features from the preview provider")
+            values += snapshot.preview.route_points.observation
         return self._contract.append_preview(
-            raw_observation,
-            snapshot.preview.observation_values,
+            raw_observation, values, preview_dim=self._preview_dim,
         )
 
     def _namespace_info(
         self,
         info: object,
         *,
+        observation: np.ndarray,
         action: object | None,
         pre_snapshot: PreviewSnapshot | None,
         post_snapshot: PreviewSnapshot,
@@ -1124,11 +1145,7 @@ class LookaheadEnv(gym.Wrapper):
             "run": self._run_id,
             "mode": self._mode,
             "raw_observation_dim": self._contract.shape[0],
-            "observation_dim": (
-                self._contract.shape[0]
-                if self._mode == "baseline"
-                else self._contract.shape[0] + 3
-            ),
+            "observation_dim": self.observation_space.shape[0],
             "decision": post_snapshot.decision,
             "t_seconds": post_snapshot.t_seconds,
             "t": None if pre_snapshot is None else pre_snapshot.t_seconds,
@@ -1209,6 +1226,11 @@ class LookaheadEnv(gym.Wrapper):
             "truncated": truncated,
         }
         namespace.update(transition_fields)
+        if self._route_points_enabled:
+            assert post_snapshot.preview is not None and post_snapshot.preview.route_points is not None
+            route_points = post_snapshot.preview.route_points
+            namespace["route_point_observation"] = observation[-ROUTE_POINT_FEATURE_DIM:].tolist()
+            namespace["route_point_clipped"] = route_points.clipped
         namespace.update(
             {
                 # ``dt`` is the canonical telemetry spelling; the explicit
@@ -1412,6 +1434,7 @@ class LookaheadEnv(gym.Wrapper):
         self._observe_preview_saturation(snapshot)
         reset_info = self._namespace_info(
             info,
+            observation=observation,
             action=None,
             pre_snapshot=None,
             post_snapshot=snapshot,
@@ -1543,6 +1566,7 @@ class LookaheadEnv(gym.Wrapper):
             self._snapshot = post_snapshot
         step_info = self._namespace_info(
             info,
+            observation=observation,
             action=action,
             pre_snapshot=pre_snapshot,
             post_snapshot=post_snapshot,

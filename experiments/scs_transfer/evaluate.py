@@ -19,7 +19,7 @@ from typing import Any
 import numpy as np
 
 from .telemetry import REWARD_TERMS, STOP_SPEED_KMH, aggregate_episodes, reward_windows, summarize_episode
-from .train import CONDITIONS, DEFAULT_OUTPUT
+from .train import CONDITIONS, DEFAULT_OUTPUT, Condition
 from .environment import BASE_PROFILE, base_selection, make_env
 from evaluate import _sha256_file
 from evaluation_results import _json_value, _termination_reason, _write_json, _write_jsonl_record
@@ -35,6 +35,7 @@ from evaluation_visualization import (
     read_runtime_road_metrics,
 )
 from input_attribution.visuals import render_rollout_gif
+from lookahead_learning.checkpoint import resolve_lookahead_config
 
 SCS_SEEDS = (1, 5, 10, 2, 9)
 A_IDS = tuple(name for name in CONDITIONS if name.startswith("A-"))
@@ -57,6 +58,10 @@ class Case:
     suffix: str = ""
     expected_sha256: str | None = None
     algorithm: str = "ppo"
+    condition: Condition | None = None
+    target_lane_number: int | None = None
+    profile_sha256: str | None = None
+    x_timesteps: int | None = None
 
     @property
     def id(self) -> str:
@@ -64,16 +69,21 @@ class Case:
 
     @property
     def classification(self) -> str:
+        if self.map_name == "X":
+            return "same_x"
         if self.map_name == "SXS":
             return "sxs"
         return "seen" if self.map_seed in CONDITIONS["P"].map_seeds else "unseen"
 
     def metadata(self, root: Path) -> dict[str, Any]:
-        condition = CONDITIONS[self.experiment]
+        condition = self.condition if self.condition is not None else CONDITIONS[self.experiment]
         # Prior PPO evaluations lack an algorithm field. Keep their cache valid.
         algorithm = {"algorithm": "SAC"} if self.algorithm == "sac" else {}
         return {
             **algorithm,
+            **({"target_lane_number": self.target_lane_number, "profile_sha256": self.profile_sha256,
+                "x_timesteps": self.x_timesteps}
+               if self.target_lane_number is not None else {}),
             "case_id": self.id, "stage": self.stage, "experiment_id": self.experiment,
             "map": self.map_name, "map_seed": self.map_seed, "classification": self.classification,
             "checkpoint": self.checkpoint.relative_to(root).as_posix(),
@@ -98,9 +108,10 @@ def _training_summary(root: Path, experiment: str) -> dict[str, Any] | None:
     algorithm = effective.get("algorithm", "ppo").lower()
     if algorithm != "ppo" and not (algorithm == "sac" and experiment in A_IDS):
         raise ValueError(f"{experiment}: unsupported evaluation algorithm {algorithm}")
-    if algorithm == "sac" and _sha256_file(BASE_PROFILE) != effective["environment"]["source"]["sha256"]:
+    if (resolve_lookahead_config(effective["environment"]["lookahead"]) != base_selection().profile.lookahead_config
+            or (algorithm == "sac" and _sha256_file(BASE_PROFILE) != effective["environment"]["source"]["sha256"])):
         raise ValueError(f"{experiment}: set SCS_TRANSFER_PROFILE to the environment TOML used for training "
-                         f"(the run_sac workflow saves it at {root / 'input_profile.toml'})")
+                         f"(saved profile: {root / 'input_profile.toml'})")
     if effective[algorithm]["vec_normalize"] is not False:
         raise RuntimeError(f"{experiment}: expected {algorithm.upper()} without VecNormalize")
     return {**data, "algorithm": algorithm}
@@ -180,7 +191,7 @@ def _record(
     navigation = vehicle.navigation
     reference_lanes = navigation.current_ref_lanes
     reward_lane = vehicle.lane if vehicle.lane in reference_lanes else reference_lanes[0]
-    return {
+    record = {
         "episode": 1, "step": step, "time_s": step * dt, "map_seed": int(info["env_seed"]),
         "x_m": state["position_xy"][0], "y_m": state["position_xy"][1],
         "heading_rad": state["heading_theta"],
@@ -215,6 +226,10 @@ def _record(
         **{f"reward_{term}": amount if reward is not None else None for term, amount in terms.items()},
         "reward_total": reward, "reward_abs_error": abs(error) if reward is not None else None,
     }
+    if "route_point_observation" in lookahead:
+        record["route_point_observation"] = lookahead["route_point_observation"]
+        record["route_point_clipped"] = lookahead["route_point_clipped"]
+    return record
 
 
 class EpisodeFrames:
@@ -277,6 +292,8 @@ def _rollout(model, env, case: Case, frame_directory: Path | None):
     observation, info = env.reset(seed=EVALUATION_SEED)
     if int(info["env_seed"]) != case.map_seed:
         raise RuntimeError(f"{case.id}: unexpected reset seed {info['env_seed']}")
+    if case.target_lane_number is not None and env.geometry.lane_index[-1] != case.target_lane_number:
+        raise RuntimeError(f"{case.id}: unexpected reset lane {env.geometry.lane_index}")
     reset_state = np.asarray(observation).tolist()
     rows = [_record(info, case, step=0, dt=dt, reward=None,
                     terminated=False, truncated=False, vehicle=host.agent)]
@@ -599,6 +616,8 @@ def _rebuild_indexes(directory: Path) -> list[dict[str, Any]]:
     for result in results:
         metadata = {key: result[key] for key in ("case_id", "stage", "experiment_id",
                                                    "map", "map_seed", "classification", "sxs_timesteps")}
+        if "x_timesteps" in result:
+            metadata["x_timesteps"] = result["x_timesteps"]
         scalar = {key: value for key, value in result.items()
                   if value is None or isinstance(value, (int, float, bool, str))}
         scalar["training_map_seeds"] = result["training_map_seeds"]
@@ -639,7 +658,7 @@ def _deterioration_pairs(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
         latest_entry = None
         latest_diagnostic_entry = None
         pairs = {}
-        ranked = sorted(history, key=lambda row: row["scs_timesteps"] + row["sxs_timesteps"])
+        ranked = sorted(history, key=lambda row: row.get("x_timesteps", row["scs_timesteps"] + row["sxs_timesteps"]))
         for result in ranked:
             episode = result["episodes"][0]
             entered = episode["turn_enter_speed_kmh"] is not None
@@ -666,6 +685,8 @@ def _deterioration_pairs(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "before_case_id": before["case_id"], "after_case_id": after["case_id"],
                 "before_scs_timesteps": before["scs_timesteps"], "after_scs_timesteps": after["scs_timesteps"],
                 "before_sxs_timesteps": before["sxs_timesteps"], "after_sxs_timesteps": after["sxs_timesteps"],
+                **({"before_x_timesteps": before["x_timesteps"], "after_x_timesteps": after["x_timesteps"]}
+                   if map_name == "X" else {}),
                 "before_entered_turn": before_episode["turn_enter_speed_kmh"] is not None,
                 "after_entered_turn": after_episode["turn_enter_speed_kmh"] is not None,
                 "before_turn_pass": before_episode["turn_pass"], "after_turn_pass": after_episode["turn_pass"],
@@ -737,12 +758,15 @@ def _evaluate_selected(args, root: Path, directory: Path) -> int:
     results = _rebuild_indexes(directory)
     if a_only:
         results = [result for result in results if result["experiment_id"] in A_IDS]
+    included = set(models) | {result["experiment_id"] for result in results if result["stage"] != "diagnostics"}
+    expected = sum((len(SCS_SEEDS) if name == "P" or CONDITIONS[name].pretrained else 0)
+                   + (name != "P") for name in included)
     _write_json(directory / "status.json", {
         "missing_requested_models": missing, "failed_cases": failures,
         "completed_final_cases": sorted(result["case_id"] for result in results if result["stage"] != "diagnostics"),
         "completed_diagnostic_cases": sorted(result["case_id"] for result in results if result["stage"] == "diagnostics"),
         "evaluation_episodes_per_condition": EVALUATION_EPISODES,
-        "expected_final_conditions": len(A_IDS) if a_only else 33,
+        "expected_final_conditions": expected,
         "deterministic": True,
     })
     return int(bool(missing or failures))

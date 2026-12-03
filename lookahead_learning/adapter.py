@@ -2,8 +2,8 @@
 
 The lookahead core treats the host observation as an opaque one-dimensional
 ``float32`` vector.  The host adapter validates its concrete shape, dtype and
-Box bounds, then appends the three preview values without interpreting or
-padding the host prefix.  Route, vehicle and action meaning is checked at the
+Box bounds, then appends the preview values without interpreting or padding
+the host prefix.  Route, vehicle and action meaning is checked at the
 host boundary where those objects are available.
 
 No MetaDrive module is imported at module import time.  The adapter can
@@ -22,7 +22,13 @@ from typing import TYPE_CHECKING, Final, Literal, TypeAlias, cast
 import numpy as np
 
 from .checkpoint import LOOKAHEAD_DEFAULTS, resolve_lookahead_config
-from .geometry import NORMALIZATION_DISTANCE_M, normalize_preview_value
+from .geometry import (
+    INVALID_ROUTE_POINT_FEATURES,
+    NORMALIZATION_DISTANCE_M,
+    normalize_preview_value,
+    project_to_path,
+    sample_route_points,
+)
 from .lateral_acceleration import LateralReference, finite_real, planar_speed_mps
 from .prediction import MotionState, PredictionReference, time_lookahead_distance
 
@@ -199,25 +205,28 @@ class ObservationContract:
             raise HostContractError("raw observation is outside the host Box bounds")
         return array
 
-    def augmented_space(self):
+    def augmented_space(self, preview_dim: int = PREVIEW_FEATURE_DIM):
         """Build the augmented observation Box while preserving raw bounds."""
 
         from gymnasium.spaces import Box
 
         low = np.concatenate(
-            (self.low, np.zeros(PREVIEW_FEATURE_DIM, dtype=self.dtype))
+            (self.low, np.zeros(preview_dim, dtype=self.dtype))
         )
         high = np.concatenate(
-            (self.high, np.ones(PREVIEW_FEATURE_DIM, dtype=self.dtype))
+            (self.high, np.ones(preview_dim, dtype=self.dtype))
         )
         return Box(low=low, high=high, dtype=self.dtype)
 
-    def append_preview(self, raw_observation: object, preview_values: Sequence[float]) -> np.ndarray:
+    def append_preview(
+        self, raw_observation: object, preview_values: Sequence[float],
+        *, preview_dim: int = PREVIEW_FEATURE_DIM,
+    ) -> np.ndarray:
         raw = self.validate_raw(raw_observation)
         values = np.asarray(preview_values, dtype=np.float32)
-        if values.shape != (PREVIEW_FEATURE_DIM,):
+        if values.shape != (preview_dim,):
             raise HostContractError(
-                f"preview values must have shape ({PREVIEW_FEATURE_DIM},), "
+                f"preview values must have shape ({preview_dim},), "
                 f"found {values.shape}"
             )
         if not np.isfinite(values).all():
@@ -225,7 +234,7 @@ class ObservationContract:
         if np.any(values < 0.0) or np.any(values > 1.0):
             raise HostContractError("preview values must be in [0, 1]")
         augmented = np.concatenate((raw, values)).astype(np.float32, copy=False)
-        expected_shape = (self.shape[0] + PREVIEW_FEATURE_DIM,)
+        expected_shape = (self.shape[0] + preview_dim,)
         if augmented.shape != expected_shape:
             raise AssertionError("unexpected augmented observation shape")
         return augmented
@@ -1228,6 +1237,7 @@ class MetaDrivePreviewProvider:
         lookahead_m: float = 6.0,
         lookahead_time_s: float | None = None,
         include_lateral_accel: bool = False,
+        route_points_enabled: bool = False,
         radius_reader: Callable[[object], float] | None = None,
     ) -> None:
         value = _finite_number(lookahead_m, name="lookahead_m")
@@ -1238,6 +1248,7 @@ class MetaDrivePreviewProvider:
             time_lookahead_distance(0.0, lookahead_time_s)
         self.lookahead_time_s = lookahead_time_s
         self.include_lateral_accel = include_lateral_accel
+        self.route_points_enabled = route_points_enabled
         self._radius_reader = radius_reader
         self._curvature_profile: RouteCurvatureProfile | None = None
         self._route: RouteBuildResult | None = None
@@ -1294,6 +1305,7 @@ class MetaDrivePreviewProvider:
             "y_g_m": 0.0,
             "invalid_reason": reason,
             "details": details,
+            **({"route_points": INVALID_ROUTE_POINT_FEATURES} if self.route_points_enabled else {}),
             "lateral_reference": (
                 LateralReference(False, invalid_reason=reason)
                 if self.include_lateral_accel else None
@@ -1478,7 +1490,7 @@ class MetaDrivePreviewProvider:
         }
         details.update(target_fields)
         details.update(preview_settings)
-        return {
+        preview: dict[str, object] = {
             "preview_valid": bool(result.valid),
             "x_g_m": result.x_g,
             "y_g_m": result.y_g,
@@ -1493,6 +1505,15 @@ class MetaDrivePreviewProvider:
             "details": details,
             "lateral_reference": lateral_reference,
         }
+        if self.route_points_enabled:
+            projection = result.projection
+            # The ordinary speed-based preview can reject reverse motion before
+            # projecting. Its reward cache keeps that result, while the fixed
+            # geometry still describes the path ahead of the ego projection.
+            if result.reason == "reverse_motion" and start_lane_valid:
+                projection = project_to_path(route.path, point)
+            preview["route_points"] = sample_route_points(route.path, point, psi, projection)
+        return preview
 
 
 class MetaDrivePPProvider:
@@ -1582,6 +1603,7 @@ def wrap_lookahead_env(
     lateral_accel_reward_enabled: bool = LOOKAHEAD_DEFAULTS["lateral_accel_reward_enabled"],
     max_lateral_accel: float = LOOKAHEAD_DEFAULTS["max_lateral_accel"],
     lateral_accel_weight: float = LOOKAHEAD_DEFAULTS["lateral_accel_weight"],
+    route_points_enabled: bool = False,
 ) -> LookaheadEnv:
     """Wrap a raw host environment using ordinary TOML-resolved parameters.
 
@@ -1604,6 +1626,7 @@ def wrap_lookahead_env(
         "lateral_accel_reward_enabled": lateral_accel_reward_enabled,
         "max_lateral_accel": max_lateral_accel,
         "lateral_accel_weight": lateral_accel_weight,
+        "route_points_enabled": route_points_enabled,
     })
     assert config is not None
     from .env import LookaheadEnv
@@ -1618,6 +1641,7 @@ def wrap_lookahead_env(
         include_lateral_accel=(
             config["lateral_accel_reward_enabled"] and config["lateral_accel_weight"] > 0.0
         ),
+        route_points_enabled=route_points_enabled,
     )
     weight = config["pp_weight"]
     return LookaheadEnv(
@@ -1635,6 +1659,7 @@ def wrap_lookahead_env(
         lateral_accel_reward_enabled=config["lateral_accel_reward_enabled"],
         max_lateral_accel=config["max_lateral_accel"],
         lateral_accel_weight=config["lateral_accel_weight"],
+        route_points_enabled=route_points_enabled,
     )
 
 def normalize_preview_coordinate(value_m: float) -> float:

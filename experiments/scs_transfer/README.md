@@ -6,6 +6,34 @@
 
 当面はSXSを新規に学習するA系列のみを対象とします。A-01〜04は順に「シード0・初速0」「シード0・初速30」「シード1・初速0」「シード1・初速30」です（初速はkm/h）。毎回のHTMLには依頼された条件・比較の結果と対応する走行を掲載します。全系列をまとめるHTMLは明示的に依頼されたときに作ります。
 
+## 実施順8　Xの右折・左折
+
+右折は道路seed 0の右端車線（番号2）、左折は道路seed 5の左端車線（番号0）から、各30 km/hで発進します。どちらも旋回入口は発進地点から45 m先です。試験D・Aの256幅を両方向で独立に学習し、方向ごとに選定した試験で経路5点を追加します。幅の比較用に同じX・同じ車線からD・Aの64幅も新規学習します。計10モデルとも学習乱数seedは0、指定600,000遷移、実収集622,592遷移です。
+
+[学習・評価結果と最終走行GIF](../../outputs/ppo_round8/report/index.html) · [コースと発進車線の比較図](../../outputs/ppo_round8/seed_preview/index.html) · [入力・報酬・終了条件の事前確認](../../outputs/ppo_round8/lane_preflight.json)
+
+学習、19時点の決定論的評価、最終モデルの再走行、HTML作成を一括で実行できます。別PCでは、最初に第7回の保存アーカイブにある3つの入力プロフィールを復元してください。リポジトリ直下で実行します。
+
+```bash
+unzip -n docs/round7_artifacts/round7_report.zip 'ppo_round7/*/input_profile.toml' -d outputs
+.venv/bin/python -B -m experiments.scs_transfer.run_round8
+```
+
+## 実施順7　PPOの隠れ層幅と経路5点の比較
+
+別PCで結果を閲覧するには、[第7回の結果ZIP](../../docs/round7_artifacts/round7_report.zip)を任意のフォルダーに展開し、直下の `index.html` を開きます。
+
+SXSのA-04（道路seed 1、右折、初速30 km/h）で、試験D・試験Aの順にActor/Critic各256×2を学習し、同じ試験の保存済み64幅と比較します。第3段階では前2本の評価から1条件を選び、経路弧長5・25・50・75・100 mの5点を追加して新規学習します。各点の車体座標には共通の±100 m尺度を使い、観測は262から277成分になります。[比較結果・学習曲線・走行GIF](../../outputs/ppo_round7/report/index.html) · [実験設計](../../docs/next_ppo_experiment_design.md)
+
+全3本で各622,592遷移を学習しました。3本目に選んだ試験Aは、5点追加により最終の最大前進距離が12.39 mから13.92 m、指定車線を維持した距離が7.15 mから7.58 mになりました。途中を含む新規57評価の最大は5点追加の557,056遷移時の56.50 mで、旋回進入・通過・ゴールはいずれも0件でした。[全チェックポイントの比較CSV](../../outputs/ppo_round7/report/checkpoints.csv)
+
+第6回の保存結果を復元し、次のコマンドで学習・評価・選定・HTML生成を順に実行できます。既定の出力先は `outputs/ppo_round7` です。別の実験として再実行する場合は `--output-root` で新しいディレクトリを指定します。
+
+```bash
+python3 -B -m experiments.scs_transfer.restore_round6
+.venv/bin/python -B -m experiments.scs_transfer.run_round7
+```
+
 ## 実施順6　連続PPOのハイパーパラメータ比較
 
 別PCでの結果閲覧・保存モデルの利用手順と、条件ごとの結果を[第6回の実験記録と引き継ぎ](../../docs/round6_handoff.md)にまとめました。

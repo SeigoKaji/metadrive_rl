@@ -12,7 +12,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import math
-from typing import TypedDict
+from typing import NotRequired, TypedDict
+
+from .geometry import INVALID_POINT_OBSERVATION, ROUTE_POINT_DISTANCES_M, ROUTE_POINT_SCALE_M
 
 
 class CheckpointContractError(ValueError):
@@ -30,6 +32,7 @@ class LookaheadConfig(TypedDict):
     lateral_accel_reward_enabled: bool
     max_lateral_accel: float
     lateral_accel_weight: float
+    route_points_enabled: NotRequired[bool]
 
 
 LOOKAHEAD_DEFAULTS: LookaheadConfig = {
@@ -48,10 +51,23 @@ LOOKAHEAD_DEFAULTS: LookaheadConfig = {
 
 PREDICTION_MOTION_MODELS = ("constant_speed", "constant_acceleration")
 LOOKAHEAD_MODEL_SCHEMA_VERSION = 4
+ROUTE_POINTS_MODEL_SCHEMA_VERSION = 5
 LOOKAHEAD_MODEL_CONFIG_ATTRIBUTE = "lookahead_config"
 LOOKAHEAD_MODEL_SCHEMA_ATTRIBUTE = "lookahead_schema_version"
-_LOOKAHEAD_KEYS = frozenset(LOOKAHEAD_DEFAULTS)
+ROUTE_POINTS_SPEC_ATTRIBUTE = "route_points_spec"
+_LOOKAHEAD_KEYS = frozenset(LOOKAHEAD_DEFAULTS) | {"route_points_enabled"}
 _MISSING = object()
+
+
+def route_points_spec() -> dict[str, object]:
+    """Describe the fixed observation tail for saved models and experiment logs."""
+
+    return {
+        "distances_m": list(ROUTE_POINT_DISTANCES_M),
+        "normalization_scale_m": ROUTE_POINT_SCALE_M,
+        "feature_order": ["forward_x", "left_y", "valid"],
+        "invalid_observation": list(INVALID_POINT_OBSERVATION),
+    }
 
 
 def _lookahead_real(
@@ -109,6 +125,9 @@ def resolve_lookahead_config(value: object) -> LookaheadConfig | None:
     prediction_enabled = value.get("prediction_reward_enabled", False)
     if type(prediction_enabled) is not bool:
         raise ValueError("lookahead.prediction_reward_enabled: boolで指定してください")
+    route_points_enabled = value.get("route_points_enabled", False)
+    if type(route_points_enabled) is not bool:
+        raise ValueError("lookahead.route_points_enabled: boolで指定してください")
     motion_model = value.get("prediction_motion_model", "constant_speed")
     if not isinstance(motion_model, str) or motion_model not in PREDICTION_MOTION_MODELS:
         raise ValueError("lookahead.prediction_motion_model: constant_speed / constant_accelerationで指定してください")
@@ -154,6 +173,8 @@ def resolve_lookahead_config(value: object) -> LookaheadConfig | None:
         ),
     }
 
+    if route_points_enabled:
+        resolved["route_points_enabled"] = True
     if (resolved["prediction_reward_enabled"] and resolved["prediction_reward_weight"] > 0
             and resolved["lookahead_time_s"] is None):
         raise ValueError("lookahead.lookahead_time_s: 実効Onの予測報酬には時間指定が必要です")
@@ -167,7 +188,14 @@ def set_lookahead_model_metadata(
     """Attach resolved settings to attributes serialized inside a PPO ZIP."""
 
     resolved = resolve_lookahead_config(lookahead_config)
-    setattr(model, LOOKAHEAD_MODEL_SCHEMA_ATTRIBUTE, LOOKAHEAD_MODEL_SCHEMA_VERSION)
+    route_points_enabled = resolved is not None and resolved.get("route_points_enabled", False)
+    if route_points_enabled:
+        setattr(model, ROUTE_POINTS_SPEC_ATTRIBUTE, route_points_spec())
+    elif hasattr(model, ROUTE_POINTS_SPEC_ATTRIBUTE):
+        delattr(model, ROUTE_POINTS_SPEC_ATTRIBUTE)
+    setattr(model, LOOKAHEAD_MODEL_SCHEMA_ATTRIBUTE, (
+        ROUTE_POINTS_MODEL_SCHEMA_VERSION if route_points_enabled else LOOKAHEAD_MODEL_SCHEMA_VERSION
+    ))
     setattr(
         model,
         LOOKAHEAD_MODEL_CONFIG_ATTRIBUTE,
@@ -188,10 +216,20 @@ def validate_lookahead_model_metadata(
 
     actual = getattr(model, LOOKAHEAD_MODEL_CONFIG_ATTRIBUTE, _MISSING)
     schema = getattr(model, LOOKAHEAD_MODEL_SCHEMA_ATTRIBUTE, _MISSING)
-    if schema is not _MISSING and (type(schema) is not int or schema not in (1, 2, 3, 4)):
+    if schema is not _MISSING and (type(schema) is not int or schema not in (1, 2, 3, 4, 5)):
         raise CheckpointContractError(f"unsupported lookahead schema metadata: {schema!r}")
     if schema is not _MISSING and actual is _MISSING:
         raise CheckpointContractError("incomplete lookahead schema metadata: config is missing")
+    saved_spec = getattr(model, ROUTE_POINTS_SPEC_ATTRIBUTE, _MISSING)
+    if schema == ROUTE_POINTS_MODEL_SCHEMA_VERSION:
+        if not isinstance(actual, Mapping) or actual.get("route_points_enabled") is not True:
+            raise CheckpointContractError("schema v5 requires enabled route points")
+        if saved_spec is _MISSING or saved_spec != route_points_spec():
+            raise CheckpointContractError("checkpoint route points specification does not match")
+    elif saved_spec is not _MISSING or (
+        isinstance(actual, Mapping) and "route_points_enabled" in actual
+    ):
+        raise CheckpointContractError("checkpoint route points require schema v5")
     try:
         expected_config = resolve_lookahead_config(expected)
     except ValueError as error:
@@ -250,6 +288,7 @@ def _effective_settings(config: LookaheadConfig) -> tuple[object, ...]:
         config["prediction_motion_model"] if prediction else None,
         config["prediction_reward_weight"] if prediction else None,
         config["prediction_error_scale_m"] if prediction else None,
+        config.get("route_points_enabled", False),
     )
 
 

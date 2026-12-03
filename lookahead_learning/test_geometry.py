@@ -11,6 +11,7 @@ import unittest
 from dataclasses import FrozenInstanceError
 
 from .geometry import (
+    INVALID_POINT_OBSERVATION,
     LaneMetadata,
     PreviewResult,
     ReferencePath,
@@ -23,6 +24,7 @@ from .geometry import (
     connected_successor_candidates,
     project_to_path,
     pure_pursuit_from_rear_coordinates,
+    sample_route_points,
 )
 
 
@@ -154,6 +156,44 @@ def _route(*lanes: object):
 
 
 class GeometryRouteTests(unittest.TestCase):
+    def test_route_points_use_common_scale_and_keep_points_behind_ego_heading(self) -> None:
+        path = _route(StraightLane((0.0, 0.0), (125.0, 0.0))).path
+        point = (10.0, -1.0)
+        projection = project_to_path(path, point)
+        features = sample_route_points(path, point, 0.0, projection)
+        self.assertEqual(features.observation, (
+            0.525, 0.505, 1.0, 0.625, 0.505, 1.0, 0.75, 0.505, 1.0,
+            0.875, 0.505, 1.0, 1.0, 0.505, 1.0,
+        ))
+        self.assertEqual(features.clipped, (False,) * 5)
+        backward = sample_route_points(path, point, math.pi, projection)
+        self.assertAlmostEqual(backward.observation[0], 0.475)
+        self.assertAlmostEqual(backward.observation[1], 0.495)
+        self.assertEqual(backward.observation[2::3], (1.0,) * 5)
+        align_with_target = math.atan2(1.0, 100.0)
+        clipped = sample_route_points(path, point, align_with_target, projection)
+        self.assertEqual(clipped.clipped, (False, False, False, False, True))
+        self.assertEqual(clipped.observation[12], 1.0)
+        self.assertEqual(clipped.observation[14], 1.0)
+
+    def test_route_points_mask_beyond_validated_prefix_and_keep_exact_endpoint(self) -> None:
+        path = _route(StraightLane((0.0, 0.0), (30.0, 0.0)),
+                      StraightLane((31.0, 0.0), (125.0, 0.0))).path
+        point = (5.0, 0.0)
+        sampled = sample_route_points(path, point, 0.0, project_to_path(path, point))
+        self.assertEqual(sampled.observation, (
+            0.525, 0.5, 1.0, 0.625, 0.5, 1.0, *INVALID_POINT_OBSERVATION * 3,
+        ))
+        after = (5.01, 0.0)
+        self.assertEqual(
+            sample_route_points(path, after, 0.0, project_to_path(path, after)).observation[3:],
+            INVALID_POINT_OBSERVATION * 4,
+        )
+        self.assertEqual(
+            sample_route_points(path, point, 0.0, None).observation,
+            INVALID_POINT_OBSERVATION * 5,
+        )
+
     def test_straight_preview_has_expected_encoding_and_prefix(self) -> None:
         lane = StraightLane((0.0, 0.0), (10.0, 0.0), lane_id="s0")
         result = _route(lane)

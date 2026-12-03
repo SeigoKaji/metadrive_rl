@@ -1,4 +1,4 @@
-"""Shared environment and reward accounting for the SCS to SXS experiment."""
+"""Shared environment and reward accounting for the SCS, SXS, and X experiments."""
 
 from __future__ import annotations
 
@@ -9,9 +9,11 @@ import os
 from pathlib import Path
 
 import gymnasium as gym
+from metadrive.constants import DEFAULT_AGENT
 
 from configs.experiment_config import load_experiment_config, validate_scenario_seeds
 from lookahead_learning.adapter import wrap_lookahead_env
+from lookahead_learning.checkpoint import route_points_spec
 from project_paths import PROJECT_ROOT
 from start_lane_env import StartLaneMetaDriveEnv
 
@@ -21,6 +23,8 @@ BASE_PROFILE = (PROJECT_ROOT / Path(os.environ.get(
 ))).resolve()
 MAX_SPEED_KMH = 60.0
 REWARD_KEYS = ("progress", "speed", "lateral_accel", "prediction", "terminal")
+X_RIGHT_TURN_SEEDS = frozenset({0, 2, 7})
+X_TURN_SEEDS = X_RIGHT_TURN_SEEDS | {5}
 
 
 @lru_cache(maxsize=1)
@@ -29,12 +33,14 @@ def base_selection():
 
 
 def _environment_config(map_name: str, seeds: tuple[int, ...], speed_kmh: float):
-    if map_name not in {"SCS", "SXS"}:
+    if map_name not in {"SCS", "SXS", "X"}:
         raise ValueError(f"unsupported experimental map: {map_name}")
     if speed_kmh not in {0.0, 30.0}:
         raise ValueError(f"unsupported experimental spawn speed: {speed_kmh}")
     if len(seeds) > 1 and (map_name != "SCS" or set(seeds) != {1, 5, 10}):
         raise ValueError("multi-map training uses exactly SCS seeds 1, 5 and 10")
+    if map_name == "X" and not 0 <= seeds[0] <= 10:
+        raise ValueError("X uses the verified road seeds 0 through 10")
     config = dict(base_selection().profile.train_env_config)
     config.update(
         map=map_name,
@@ -69,6 +75,16 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
         # MetaDrive's closed environment schema omits the vehicle dynamics key.
         config["vehicle_config"].update({"max_speed_km_h": MAX_SPEED_KMH})
         return config
+
+    def _post_process_config(self, config):
+        if config["map"] == "X":
+            config["random_spawn_lane_index"] = False
+            agent_config = config["agent_configs"][DEFAULT_AGENT]
+            start, end, _ = agent_config["spawn_lane_index"]
+            # These seeds select the right-turn exit with default navigation.
+            lane = 2 if config["start_seed"] in X_RIGHT_TURN_SEEDS else 0
+            agent_config["spawn_lane_index"] = (start, end, lane)
+        return super()._post_process_config(config)
 
     def reward_function(self, vehicle_id: str):
         base, info = super().reward_function(vehicle_id)
@@ -239,7 +255,13 @@ def make_env(map_name: str, seeds: Sequence[int], speed_kmh: float, rank: int = 
     if rank < 0:
         raise ValueError("rank must be non-negative")
     seeds = tuple(validate_scenario_seeds(list(seeds)))
-    host = _MeasuredHost(_environment_config(map_name, seeds, speed_kmh))
+    config = _environment_config(map_name, seeds, speed_kmh)
+    if map_name == "X" and seeds[0] not in X_TURN_SEEDS:
+        raise ValueError(
+            f"X seed {seeds[0]} selects a straight route, which is available in the preview. "
+            "Use road seed 0, 2, 5, or 7 for a turn experiment."
+        )
+    host = _MeasuredHost(config)
     try:
         lookahead = wrap_lookahead_env(host, **base_selection().profile.lookahead_config)
         return _ExperimentEnv(lookahead, seeds, rank)
@@ -272,6 +294,7 @@ def env_description(map_name: str, seeds: Sequence[int], speed_kmh: float) -> di
         config = env.unwrapped.config
         obs = env.observation_space
         action = env.action_space
+        lookahead = dict(base_selection().profile.lookahead_config)
         return {
             "source": base_selection().source_metadata(),
             "map_name": map_name,
@@ -279,7 +302,8 @@ def env_description(map_name: str, seeds: Sequence[int], speed_kmh: float) -> di
             "spawn_speed_kmh": speed_kmh,
             "control_dt": config["physics_world_step_size"] * config["decision_repeat"],
             "physical_dt": config["physics_world_step_size"],
-            "lookahead": dict(base_selection().profile.lookahead_config),
+            "lookahead": lookahead,
+            **({"route_points": route_points_spec()} if lookahead.get("route_points_enabled") else {}),
             "host": _json_config(config.get_serializable_dict()),
             "observation_space": _box_description(obs),
             "action_space": (_box_description(action) if isinstance(action, gym.spaces.Box)

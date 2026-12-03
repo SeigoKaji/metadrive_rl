@@ -45,6 +45,10 @@ DEFAULT_TANGENT_TOLERANCE_RAD = 1.0e-3
 DEFAULT_AMBIGUITY_TOLERANCE_M = 1.0e-3
 DEFAULT_LOOKAHEAD_M = 6.0
 NORMALIZATION_DISTANCE_M = 10.0
+ROUTE_POINT_DISTANCES_M = (5.0, 25.0, 50.0, 75.0, 100.0)
+ROUTE_POINT_SCALE_M = 100.0
+INVALID_POINT_OBSERVATION = (0.5, 0.5, 0.0)
+ROUTE_POINT_FEATURE_DIM = len(ROUTE_POINT_DISTANCES_M) * len(INVALID_POINT_OBSERVATION)
 
 
 @runtime_checkable
@@ -400,6 +404,50 @@ class ProjectionResult:
             "candidates": [candidate.as_dict() for candidate in self.candidates],
             "lane_id": self.lane_id,
         }
+
+
+@dataclass(frozen=True, slots=True)
+class RoutePointFeatures:
+    observation: tuple[float, ...]
+    clipped: tuple[bool, ...]
+
+
+INVALID_ROUTE_POINT_FEATURES = RoutePointFeatures(
+    INVALID_POINT_OBSERVATION * len(ROUTE_POINT_DISTANCES_M),
+    (False,) * len(ROUTE_POINT_DISTANCES_M),
+)
+
+
+def sample_route_points(
+    path: ReferencePath,
+    point: Point2,
+    heading_rad: float,
+    projection: ProjectionResult | None,
+) -> RoutePointFeatures:
+    """Encode fixed arc-length targets using the existing finite route projection."""
+
+    if projection is None or not projection.valid or projection.s_proj is None:
+        return INVALID_ROUTE_POINT_FEATURES
+    cos_heading, sin_heading = math.cos(heading_rad), math.sin(heading_rad)
+    observation: list[float] = []
+    clipped: list[bool] = []
+    for distance in ROUTE_POINT_DISTANCES_M:
+        target_s = projection.s_proj + distance
+        if target_s > path.total_length:
+            observation.extend(INVALID_POINT_OBSERVATION)
+            clipped.append(False)
+            continue
+        target_x, target_y = path.position_at(target_s)
+        dx, dy = target_x - point[0], target_y - point[1]
+        forward = dx * cos_heading + dy * sin_heading
+        left = -dx * sin_heading + dy * cos_heading
+        observation.extend((
+            normalize_preview_value(forward, ROUTE_POINT_SCALE_M),
+            normalize_preview_value(left, ROUTE_POINT_SCALE_M),
+            1.0,
+        ))
+        clipped.append(max(abs(forward), abs(left)) > ROUTE_POINT_SCALE_M)
+    return RoutePointFeatures(tuple(observation), tuple(clipped))
 
 
 @dataclass(frozen=True)

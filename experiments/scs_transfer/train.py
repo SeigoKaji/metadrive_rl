@@ -30,7 +30,7 @@ from evaluation_results import _termination_reason
 from lookahead_learning.checkpoint import set_lookahead_model_metadata, validate_lookahead_model_metadata
 from train import _runtime_versions, _sha256_file, _write_json
 
-from . import round6_settings
+from . import round6_settings, round8_settings
 from .environment import BASE_PROFILE, base_selection, env_description, make_env
 
 
@@ -56,6 +56,10 @@ for group, target in (("A", 600_000), ("C", 150_000)):
     for index, (seed, speed) in enumerate(((0, 0), (0, 30), (1, 0), (1, 30)), start=1):
         condition_id = f"{group}-{index:02d}"
         CONDITIONS[condition_id] = Condition(condition_id, "SXS", (seed,), speed, target, group == "C")
+ROUND8_CONDITIONS = {
+    model: Condition(model, "X", (seed,), 30, round8_settings.REQUESTED_TIMESTEPS)
+    for model, seed in round8_settings.MAP_SEEDS.items()
+}
 
 UPDATE_FIELDS = (
     "experiment_id", "stage_timesteps", "scs_timesteps", "sxs_timesteps",
@@ -230,7 +234,10 @@ class Round6PPO(RecordedPPO):
 
 
 class TrainingRun:
-    def __init__(self, condition: Condition, root: Path, resume: bool, smoke: bool, trial: str | None = None):
+    def __init__(
+        self, condition: Condition, root: Path, resume: bool, smoke: bool,
+        trial: str | None = None, hidden_width: int | None = None,
+    ):
         self.condition = condition
         self.root = root
         self.run_dir = root / condition.id
@@ -245,6 +252,9 @@ class TrainingRun:
         self.training = profile.training_config
         self.eval_config = profile.evaluation_defaults
         self.lookahead_config = profile.lookahead_config
+        self.policy_kwargs = {}
+        if hidden_width is not None:
+            self.policy_kwargs["net_arch"] = {"pi": [hidden_width, hidden_width], "vf": [hidden_width, hidden_width]}
         self.n_envs = int(self.training["num_envs"])
         self.seed = int(self.training["seed"])
         self.n_steps = SMOKE_ROLLOUT_STEPS if smoke else ROLLOUT_STEPS
@@ -257,8 +267,8 @@ class TrainingRun:
         }
         self.final_learning_rate = self.ppo_kwargs["learning_rate"]
         if trial is not None:
-            if not condition.id.startswith("A-"):
-                raise ValueError("The round 6 trials use only the SXS A series")
+            if not condition.id.startswith("A-") and condition.id not in ROUND8_CONDITIONS:
+                raise ValueError("The PPO trials use the SXS A series or the round 8 X conditions")
             if (profile.train_env_config["discrete_action"]
                     or self.lookahead_config["prediction_reward_weight"] != 0.6):
                 raise ValueError("Set SCS_TRANSFER_PROFILE to the round 4 continuous PPO profile at weight 0.6")
@@ -302,6 +312,9 @@ class TrainingRun:
     def _stage_split(self, step: int) -> dict[str, int]:
         scs = step if self.condition.id == "P" else self.scs_source_steps
         sxs = step if self.condition.map_name == "SXS" else 0
+        if self.condition.map_name == "X":
+            return {"scs_timesteps": scs, "sxs_timesteps": sxs, "x_timesteps": step,
+                    "cumulative_timesteps": scs + step}
         return {"scs_timesteps": scs, "sxs_timesteps": sxs, "cumulative_timesteps": scs + sxs}
 
     def _write_summary(self, status: str, **extra) -> None:
@@ -470,7 +483,7 @@ class TrainingRun:
                 "actor_and_critic": "fresh initialization" if source is None else "copied from P",
                 "optimizer": "fresh Adam with empty moment state",
                 "observation_reward_normalization_statistics": None,
-                "sxs_counter": "stage starts at 0",
+                ("x_counter" if self.condition.map_name == "X" else "sxs_counter"): "stage starts at 0",
             },
         }
 
@@ -485,7 +498,7 @@ class TrainingRun:
             ppo_kwargs["learning_rate"] = round6_settings.LinearRolloutLearningRate(
                 self.final_learning_rate, self.expected_rollouts
             )
-        model = model_class(self.training["policy"], env, device=device, **ppo_kwargs)
+        model = model_class(self.training["policy"], env, device=device, policy_kwargs=self.policy_kwargs, **ppo_kwargs)
         set_lookahead_model_metadata(model, self.lookahead_config)
         if source is not None:
             pretrained = PPO.load(source, device=device)
@@ -518,6 +531,8 @@ class TrainingRun:
                     raise ValueError(f"Trial differs from {self.config_path}. Use a new --output-root.")
                 if config["environment"]["source"]["sha256"] != base_selection().source_sha256:
                     raise ValueError(f"Source TOML differs from {self.config_path}. Use a new --output-root.")
+                if config["ppo"].get("policy_kwargs", {}) != self.policy_kwargs:
+                    raise ValueError(f"Policy configuration differs from {self.config_path}. Use a new --output-root.")
             if self.summary_path.exists():
                 previous = _read_json(self.summary_path)
                 if previous.get("trial") != self.trial:
@@ -607,23 +622,32 @@ class TrainingRun:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--id", action="append", choices=(*CONDITIONS, "all"), required=True)
+    parser.add_argument("--id", action="append", choices=(*CONDITIONS, *ROUND8_CONDITIONS, "all"), required=True)
     parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--trial", choices=round6_settings.TRIALS, help="Use a round 6 PPO hyperparameter trial")
+    parser.add_argument("--hidden-width", type=int, help="Width of both hidden layers in actor and critic")
     parser.add_argument("--resume", action="store_true", help="Continue from the last fully updated checkpoint")
     parser.add_argument("--smoke", action="store_true",
                         help="Run one 512-step rollout, or two 8-step rollouts with --trial")
     args = parser.parse_args(argv)
-    if (args.smoke or args.trial is not None) and args.output_root.resolve() == DEFAULT_OUTPUT.resolve():
-        parser.error("--smoke and --trial require a separate --output-root")
+    if args.hidden_width is not None and args.hidden_width <= 0:
+        parser.error("--hidden-width must be positive")
+    if (args.smoke or args.trial is not None or args.hidden_width is not None
+            ) and args.output_root.resolve() == DEFAULT_OUTPUT.resolve():
+        parser.error("--smoke, --trial, and --hidden-width require a separate --output-root")
     supported_ids = list(CONDITIONS) if args.trial is None else [name for name in CONDITIONS if name.startswith("A-")]
-    if any(name not in supported_ids and name != "all" for name in args.id):
-        parser.error("--trial supports only A-01 through A-04")
-    ids = supported_ids if "all" in args.id else list(dict.fromkeys(args.id))
+    round8_ids = [name for name in args.id if name in ROUND8_CONDITIONS]
+    if round8_ids and (args.trial not in {"A", "D"} or args.hidden_width not in {64, 256}):
+        parser.error("Round 8 X models require --trial A or D and --hidden-width 64 or 256")
+    if any(name not in supported_ids and name not in ROUND8_CONDITIONS and name != "all" for name in args.id):
+        parser.error("--trial supports A-01 through A-04 and the round 8 X models")
+    requested_ids = [*supported_ids, *round8_ids] if "all" in args.id else args.id
+    conditions = {**CONDITIONS, **ROUND8_CONDITIONS}
     torch.set_num_threads(1)
-    for condition_id in ids:
+    for condition_id in dict.fromkeys(requested_ids):
         try:
-            TrainingRun(CONDITIONS[condition_id], args.output_root, args.resume, args.smoke, args.trial).run()
+            TrainingRun(conditions[condition_id], args.output_root, args.resume, args.smoke,
+                        args.trial, args.hidden_width).run()
         except KeyboardInterrupt:
             print(f"{condition_id} interrupted; the last saved update can be resumed", file=sys.stderr)
             return 130

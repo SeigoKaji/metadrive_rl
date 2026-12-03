@@ -77,6 +77,29 @@ class LookaheadConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(CheckpointContractError, "active lookahead"):
             validate_lookahead_model_metadata(model, None)
 
+    def test_route_points_model_contains_and_checks_observation_spec(self) -> None:
+        expected = {"route_points_enabled": True}
+        model = SimpleNamespace()
+        set_lookahead_model_metadata(model, expected)
+        validate_lookahead_model_metadata(model, expected)
+        self.assertEqual(model.lookahead_schema_version, 5)
+        self.assertEqual(model.route_points_spec["distances_m"], [5, 25, 50, 75, 100])
+        self.assertEqual(model.route_points_spec["normalization_scale_m"], 100)
+        self.assertEqual(resolve_lookahead_config({"route_points_enabled": False}), LOOKAHEAD_DEFAULTS)
+        with self.assertRaisesRegex(ValueError, "route_points_enabled"):
+            resolve_lookahead_config({"route_points_enabled": 1})
+        with self.assertRaises(CheckpointContractError):
+            validate_lookahead_model_metadata(model, {})
+        model.route_points_spec["distances_m"].reverse()
+        with self.assertRaisesRegex(CheckpointContractError, "specification"):
+            validate_lookahead_model_metadata(model, expected)
+        set_lookahead_model_metadata(model, {})
+        self.assertEqual(model.lookahead_schema_version, 4)
+        self.assertFalse(hasattr(model, "route_points_spec"))
+        validate_lookahead_model_metadata(model, {})
+        with self.assertRaises(CheckpointContractError):
+            validate_lookahead_model_metadata(model, expected)
+
         # Old baseline ZIPs and newly saved baseline models remain valid when
         # the selected TOML has no [lookahead] table.
         validate_lookahead_model_metadata(SimpleNamespace(), None)
