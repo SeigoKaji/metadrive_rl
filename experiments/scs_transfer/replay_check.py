@@ -15,6 +15,7 @@ import numpy as np
 
 from .environment import make_env
 from .evaluate import (
+    A_IDS,
     CONDITIONS,
     DEFAULT_OUTPUT,
     METRICS_VERSION,
@@ -98,7 +99,7 @@ def _replay(root: Path, case: Case, original: dict[str, Any]) -> dict[str, Any]:
     from stable_baselines3.common.utils import check_for_correct_spaces
 
     reference = _read_step_trace(root, original)
-    model = _load_policy(case.checkpoint)
+    model = _load_policy(case.checkpoint, case.algorithm)
     env = make_env(case.map_name, (case.map_seed,), case.speed_kmh)
     try:
         check_for_correct_spaces(env, model.observation_space, model.action_space)
@@ -199,6 +200,8 @@ def _verify_case(
     for key, value in case.metadata(root).items():
         if original[key] != value:
             raise RuntimeError(f"replay case metadata does not match saved evaluation: {key}")
+    if original.get("algorithm", "PPO").lower() != case.algorithm:
+        raise RuntimeError("reference algorithm does not match the saved model configuration")
     if original["evaluation_episodes"] != 1 or not original["deterministic"]:
         raise RuntimeError("expected one deterministic reference episode")
     if original.get("action_space_type", "Discrete") != _action_space_type():
@@ -216,6 +219,7 @@ def _verify_case(
     start = time.monotonic()
     return {
         "case_id": case.id,
+        **({"algorithm": "SAC"} if case.algorithm == "sac" else {}),
         "experiment_id": case.experiment,
         "map": case.map_name,
         "map_seed": case.map_seed,
@@ -265,9 +269,12 @@ def _run(root: Path, path: Path, models: list[str], require_complete: bool) -> i
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
-    parser.add_argument("--model", choices=CONDITIONS, nargs="+", default=list(CONDITIONS))
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--model", choices=CONDITIONS, nargs="+")
+    scope.add_argument("--a-only", action="store_true", help="verify only the four A-series intersection models")
     parser.add_argument("--require-complete", action="store_true")
     args = parser.parse_args(argv)
+    models = list(dict.fromkeys(args.model or (A_IDS if args.a_only else CONDITIONS)))
     root = args.output_dir.resolve()
     path = root / "report" / "replay_check.csv"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -276,7 +283,7 @@ def main(argv: list[str] | None = None) -> int:
     torch.set_num_threads(1)
     with path.with_suffix(".lock").open("a", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return _run(root, path, list(dict.fromkeys(args.model)), args.require_complete)
+        return _run(root, path, models, args.require_complete)
 
 
 if __name__ == "__main__":

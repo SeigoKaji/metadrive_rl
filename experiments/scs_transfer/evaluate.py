@@ -1,4 +1,4 @@
-"""Evaluate the fixed final and intermediate PPO checkpoints."""
+"""Evaluate the fixed final and intermediate driving checkpoints."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ import numpy as np
 
 from .telemetry import REWARD_TERMS, STOP_SPEED_KMH, aggregate_episodes, reward_windows, summarize_episode
 from .train import CONDITIONS, DEFAULT_OUTPUT
-from .environment import base_selection, make_env
+from .environment import BASE_PROFILE, base_selection, make_env
 from evaluate import _sha256_file
 from evaluation_results import _json_value, _termination_reason, _write_json, _write_jsonl_record
 from evaluation_visualization import (
@@ -37,6 +37,7 @@ from evaluation_visualization import (
 from input_attribution.visuals import render_rollout_gif
 
 SCS_SEEDS = (1, 5, 10, 2, 9)
+A_IDS = tuple(name for name in CONDITIONS if name.startswith("A-"))
 EVALUATION_EPISODES = 1
 EVALUATION_SEED = 0
 SCREEN_SIZE = (520, 570)
@@ -55,6 +56,7 @@ class Case:
     sxs_timesteps: int
     suffix: str = ""
     expected_sha256: str | None = None
+    algorithm: str = "ppo"
 
     @property
     def id(self) -> str:
@@ -68,7 +70,10 @@ class Case:
 
     def metadata(self, root: Path) -> dict[str, Any]:
         condition = CONDITIONS[self.experiment]
+        # Prior PPO evaluations lack an algorithm field. Keep their cache valid.
+        algorithm = {"algorithm": "SAC"} if self.algorithm == "sac" else {}
         return {
+            **algorithm,
             "case_id": self.id, "stage": self.stage, "experiment_id": self.experiment,
             "map": self.map_name, "map_seed": self.map_seed, "classification": self.classification,
             "checkpoint": self.checkpoint.relative_to(root).as_posix(),
@@ -90,14 +95,22 @@ def _training_summary(root: Path, experiment: str) -> dict[str, Any] | None:
     if data["status"] != "success":
         return None
     effective = json.loads((path.parent / "effective_config.json").read_text(encoding="utf-8"))
-    if effective["ppo"]["vec_normalize"] is not False:
-        raise RuntimeError(f"{experiment}: expected the base PPO configuration without VecNormalize")
-    return data
+    algorithm = effective.get("algorithm", "ppo").lower()
+    if algorithm != "ppo" and not (algorithm == "sac" and experiment in A_IDS):
+        raise ValueError(f"{experiment}: unsupported evaluation algorithm {algorithm}")
+    if algorithm == "sac" and _sha256_file(BASE_PROFILE) != effective["environment"]["source"]["sha256"]:
+        raise ValueError(f"{experiment}: set SCS_TRANSFER_PROFILE to the environment TOML used for training "
+                         f"(the run_sac workflow saves it at {root / 'input_profile.toml'})")
+    if effective[algorithm]["vec_normalize"] is not False:
+        raise RuntimeError(f"{experiment}: expected {algorithm.upper()} without VecNormalize")
+    return {**data, "algorithm": algorithm}
 
 
 def _cases(root: Path, models: list[str], diagnostics: bool) -> tuple[list[Case], list[str]]:
     cases, missing = [], []
-    pretraining = _training_summary(root, "P")
+    pretraining = (
+        _training_summary(root, "P") if diagnostics and any(CONDITIONS[name].pretrained for name in models) else None
+    )
     for experiment in models:
         summary = _training_summary(root, experiment)
         if summary is None:
@@ -108,10 +121,11 @@ def _cases(root: Path, models: list[str], diagnostics: bool) -> tuple[list[Case]
         model = directory / "final.zip"
         scs, sxs = int(summary["scs_timesteps"]), int(summary["sxs_timesteps"])
         sha256 = summary["model_sha256"]
+        algorithm = summary["algorithm"]
         if experiment != "P":
             sxs_seed = condition.map_seeds[0]
             cases.append(Case(experiment, "SXS", sxs_seed, condition.speed_kmh,
-                              "comparison_sxs", model, scs, sxs, expected_sha256=sha256))
+                              "comparison_sxs", model, scs, sxs, expected_sha256=sha256, algorithm=algorithm))
         if experiment == "P" or condition.pretrained:
             stage = "pretraining_scs" if experiment == "P" else "retention_scs"
             cases.extend(Case(experiment, "SCS", seed, 0, stage, model, scs, sxs,
@@ -136,7 +150,7 @@ def _cases(root: Path, models: list[str], diagnostics: bool) -> tuple[list[Case]
                                   "diagnostics", checkpoint,
                                   stage_steps if experiment == "P" else scs,
                                   0 if experiment == "P" else stage_steps, f"-{checkpoint.stem}",
-                                  ledger["model_sha256"]))
+                                  ledger["model_sha256"], algorithm=algorithm))
         if condition.pretrained and pretraining is not None:
             cases.append(Case("P", "SXS", condition.map_seeds[0], condition.speed_kmh,
                               "diagnostics", root / "P" / "final.zip",
@@ -373,13 +387,15 @@ def _plot_trajectory(host, route, rows, episode, destination: Path, title: str):
     plt.close(fig)
 
 
-def _load_policy(checkpoint: Path):
-    from stable_baselines3 import PPO
+def _load_policy(checkpoint: Path, algorithm: str = "ppo"):
+    from stable_baselines3 import PPO, SAC
     from stable_baselines3.common.utils import set_random_seed
     from lookahead_learning.checkpoint import validate_lookahead_model_metadata
 
     set_random_seed(EVALUATION_SEED)
-    model = PPO.load(str(checkpoint), device="cpu")
+    model = {"ppo": PPO, "sac": SAC}[algorithm].load(str(checkpoint), device="cpu")
+    if algorithm == "sac" and not model.policy.squash_output:
+        raise RuntimeError(f"{checkpoint}: expected a tanh-squashed SAC policy")
     validate_lookahead_model_metadata(model, base_selection().profile.lookahead_config)
     return model
 
@@ -403,6 +419,7 @@ def _evaluate(case: Case, root: Path, *, record_media: bool) -> dict[str, Any]:
     if destination.is_file():
         existing = json.loads(destination.read_text(encoding="utf-8"))
         if (existing.get("metrics_version") == METRICS_VERSION and existing.get("model_sha256") == sha256
+                and existing.get("algorithm", "PPO").lower() == case.algorithm
                 and existing.get("action_space_type", "Discrete") == action_space_type
                 and all(existing.get(k) == v for k, v in metadata.items())
                 and (root / existing["step_trace"]).is_file()):
@@ -411,7 +428,7 @@ def _evaluate(case: Case, root: Path, *, record_media: bool) -> dict[str, Any]:
                 return existing
             cached_metrics = existing
     start = time.monotonic()
-    model = _load_policy(case.checkpoint)
+    model = _load_policy(case.checkpoint, case.algorithm)
     env = make_env(case.map_name, (case.map_seed,), case.speed_kmh)
     gif = timeseries = trajectory = gif_verification = None
     try:
@@ -678,10 +695,13 @@ def _deteriorating_checkpoints(cases: list[Case], results: list[dict[str, Any]])
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
-    parser.add_argument("--model", choices=CONDITIONS, nargs="+", default=list(CONDITIONS))
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--model", choices=CONDITIONS, nargs="+")
+    scope.add_argument("--a-only", action="store_true", help="evaluate only the four A-series intersection models")
     parser.add_argument("--diagnostics", action="store_true",
-                        help="also evaluate saved rollout checkpoints and pre-fine-tuning P on SXS")
+                        help="also evaluate intermediate checkpoints and any pre-fine-tuning P baselines")
     args = parser.parse_args(argv)
+    args.model = args.model or (A_IDS if args.a_only else list(CONDITIONS))
     root = args.output_dir.resolve()
     directory = root / "evaluation"
     directory.mkdir(parents=True, exist_ok=True)
@@ -691,7 +711,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _evaluate_selected(args, root: Path, directory: Path) -> int:
-    cases, missing = _cases(root, list(dict.fromkeys(args.model)), args.diagnostics)
+    models = list(dict.fromkeys(args.model))
+    cases, missing = _cases(root, models, args.diagnostics)
+    a_only = args.a_only or (set(models).issubset(A_IDS) and any(case.algorithm == "sac" for case in cases))
 
     import torch
     torch.set_num_threads(1)
@@ -713,12 +735,15 @@ def _evaluate_selected(args, root: Path, directory: Path) -> int:
             failures[case.id] = f"{type(exc).__name__}: {exc}"
             traceback.print_exc()
     results = _rebuild_indexes(directory)
+    if a_only:
+        results = [result for result in results if result["experiment_id"] in A_IDS]
     _write_json(directory / "status.json", {
         "missing_requested_models": missing, "failed_cases": failures,
         "completed_final_cases": sorted(result["case_id"] for result in results if result["stage"] != "diagnostics"),
         "completed_diagnostic_cases": sorted(result["case_id"] for result in results if result["stage"] == "diagnostics"),
         "evaluation_episodes_per_condition": EVALUATION_EPISODES,
-        "expected_final_conditions": 33, "deterministic": True,
+        "expected_final_conditions": len(A_IDS) if a_only else 33,
+        "deterministic": True,
     })
     return int(bool(missing or failures))
 

@@ -306,10 +306,10 @@ def _figure(result: dict[str, Any], road_edges: list[np.ndarray], size_m: np.nda
     plt.close(fig)
 
 
-def export_geometry(output_root: Path) -> None:
+def export_geometry(output_root: Path, map_name: str | None = None) -> None:
     directory = output_root / "geometry"
     directory.mkdir(parents=True, exist_ok=True)
-    records = [_collect(*scenario) for scenario in MAPS]
+    records = [_collect(*scenario) for scenario in MAPS if map_name is None or scenario[0] == map_name]
     size_m = np.max([np.ptp(np.concatenate(edges), axis=0) for _, edges in records], axis=0) + 20
     columns = (
         "map_name", "map_seed", "classification", "turn_direction", "turn_angle_deg", "turn_radius_m",
@@ -331,7 +331,9 @@ def export_geometry(output_root: Path) -> None:
 def main() -> None:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--output-root", type=Path, default=Path("outputs/scs_transfer"))
-    export_geometry(cli.parse_args().output_root)
+    cli.add_argument("--map", choices=("SCS", "SXS"), help="Export only this road family")
+    args = cli.parse_args()
+    export_geometry(args.output_root, args.map)
 
 
 if __name__ == "__main__":
