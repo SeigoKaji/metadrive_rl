@@ -11,6 +11,7 @@ import math
 from pathlib import Path
 import time
 
+from gymnasium.spaces import Box
 import numpy as np
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import SubprocVecEnv
@@ -33,7 +34,13 @@ def _check_step(reward, info):
     return measured
 
 
-def _initial_step(map_name, seed, speed_kmh, action):
+def _straight_action(space, pedal: int = 0):
+    if isinstance(space, Box):
+        return np.array([0, pedal], dtype=space.dtype)
+    return {-1: 1, 0: 4, 1: 7}[pedal]
+
+
+def _initial_step(map_name, seed, speed_kmh, pedal):
     env = make_env(map_name, (seed,), speed_kmh)
     try:
         observation, initial = env.reset(seed=381)
@@ -50,6 +57,7 @@ def _initial_step(map_name, seed, speed_kmh, action):
         assert math.isclose(initial["lookahead_learning"]["state_after"]["speed_m_s"], speed_kmh / 3.6, abs_tol=1e-5)
         observed_reset = initial["scs_transfer"]
 
+        action = _straight_action(env.action_space, pedal)
         observation_next, reward, terminated, truncated, info = env.step(action)
         assert not terminated and not truncated and env.observation_space.contains(observation_next)
         measured = _check_step(reward, info)
@@ -62,7 +70,7 @@ def _initial_step(map_name, seed, speed_kmh, action):
         assert abs(measured["rewards"]["prediction"]) < 1e-3
         if prediction["valid"]:
             assert math.isclose(prediction["acceleration_mps2"], measured["acceleration_mps2"], abs_tol=1e-9)
-        if speed_kmh == 30 and action == 1:
+        if speed_kmh == 30 and pedal == -1:
             assert prediction["valid"] and prediction["stopped"]
             assert prediction["end_speed_mps"] == 0.0
             assert 0 < prediction["moving_time_s"] < prediction["time_s"]
@@ -74,7 +82,7 @@ def _initial_step(map_name, seed, speed_kmh, action):
             "map": map_name,
             "scenario_seed": seed,
             "requested_speed_kmh": speed_kmh,
-            "first_action": action,
+            "first_action": action.tolist() if isinstance(action, np.ndarray) else action,
             "reset_speed_observation_index": 3,
             "reset_speed_observation_value": observation[3].item(),
             "reset_velocity_mps": velocity.tolist(),
@@ -87,6 +95,33 @@ def _initial_step(map_name, seed, speed_kmh, action):
         env.close()
 
 
+def _continuous_controls():
+    env = make_env("SXS", (0,), 30)
+    try:
+        space = env.action_space
+        if not isinstance(space, Box):
+            return None
+        assert space.shape == (2,) and space.dtype == np.dtype(np.float32)
+        assert np.all(space.low == -1.0) and np.all(space.high == 1.0)
+        records = []
+        for controls in ((-0.25, 0.4), (0.25, -0.4)):
+            env.reset()
+            action = np.asarray(controls, dtype=space.dtype)
+            assert space.contains(action)
+            _, reward, terminated, truncated, info = env.step(action)
+            assert not terminated and not truncated
+            applied = [info["steering"], info["acceleration"]]
+            np.testing.assert_array_equal(applied, action)
+            np.testing.assert_array_equal(env.unwrapped.agent.current_action, action)
+            measured = _check_step(reward, info)
+            assert (measured["acceleration_mps2"] > 0) == (controls[1] > 0)
+            records.append({"requested": action.tolist(), "applied": applied,
+                            "acceleration_mps2": measured["acceleration_mps2"]})
+        return records
+    finally:
+        env.close()
+
+
 def _make_worker(rank):
     return Monitor(make_env("SCS", (1, 5, 10), 0, rank=rank))
 
@@ -95,11 +130,12 @@ def _parallel_seeds():
     vec_env = SubprocVecEnv([partial(_make_worker, rank) for rank in range(4)], start_method="fork")
     transitions = [Counter() for _ in range(4)]
     try:
+        actions = np.stack([_straight_action(vec_env.action_space)] * vec_env.num_envs)
         for _ in range(3):
             vec_env.seed(1000)
             obs = vec_env.reset()
             assert obs.shape == (4, 262)
-            _, rewards, dones, infos = vec_env.step(np.full(4, 4))
+            _, rewards, dones, infos = vec_env.step(actions)
             for rank, (reward, done, info) in enumerate(zip(rewards, dones, infos)):
                 assert not done
                 assert info["env_seed"] == vec_env.reset_infos[rank]["env_seed"]
@@ -119,6 +155,7 @@ def _lateral_threshold():
     env = make_env("SXS", (0,), 30)
     rows = []
     try:
+        neutral = _straight_action(env.action_space)
         for speed in (6.0, 30.0):
             env.reset()
             vehicle = env.unwrapped.agent
@@ -128,9 +165,9 @@ def _lateral_threshold():
             vehicle.set_heading_theta(path.heading_at(approach))
             vehicle.set_velocity_km_h([speed, 0.0], in_local_frame=True)
             # The first step seeds the wrapper's pre-action curvature snapshot.
-            _, _, terminated, truncated, _ = env.step(4)
+            _, _, terminated, truncated, _ = env.step(neutral)
             assert not terminated and not truncated
-            _, reward, terminated, truncated, info = env.step(4)
+            _, reward, terminated, truncated, info = env.step(neutral)
             assert not terminated and not truncated
             _check_step(reward, info)
             lateral = info["lookahead_learning"]["lateral_accel"]
@@ -151,11 +188,12 @@ def _speed_cap_and_terminal():
     assert cap_examples[59] < cap_examples[60] == cap_examples[75] == cap_examples[100]
     env = make_env("SXS", (0,), 0)
     try:
+        neutral = _straight_action(env.action_space)
         env.reset()
         vehicle = env.unwrapped.agent
         # Set an above-cap velocity only for this isolated physics probe.
         vehicle.set_velocity_km_h([75.0, 0.0], in_local_frame=True)
-        _, reward, terminated, truncated, info = env.step(4)
+        _, reward, terminated, truncated, info = env.step(neutral)
         assert not terminated and not truncated
         cap = _check_step(reward, info)
         assert cap["speed_kmh"] > 60 and cap["rewards"]["speed"] == 0.1
@@ -163,7 +201,7 @@ def _speed_cap_and_terminal():
         env.reset()
         vehicle = env.unwrapped.agent
         vehicle.set_position((5, 50))
-        _, reward, terminated, truncated, info = env.step(4)
+        _, reward, terminated, truncated, info = env.step(neutral)
         assert terminated and not truncated and info["out_of_road"]
         departure = _check_step(reward, info)
         assert departure["rewards"] == dict.fromkeys(REWARD_KEYS, 0.0) | {"terminal": -200.0}
@@ -174,19 +212,19 @@ def _speed_cap_and_terminal():
         # Navigation switches its reference at the head of the final lane.
         vehicle.set_position(lane.position(2, 0.0))
         vehicle.set_heading_theta(lane.heading_theta_at(2))
-        _, _, terminated, truncated, _ = env.step(4)
+        _, _, terminated, truncated, _ = env.step(neutral)
         assert not terminated and not truncated
         goal_s = lane.length - 1
         vehicle.set_position(lane.position(goal_s, 0.0))
         vehicle.set_heading_theta(lane.heading_theta_at(goal_s))
-        _, reward, terminated, truncated, info = env.step(4)
+        _, reward, terminated, truncated, info = env.step(neutral)
         assert terminated and not truncated and info["arrive_dest"]
         arrival = _check_step(reward, info)
         assert arrival["rewards"] == dict.fromkeys(REWARD_KEYS, 0.0) | {"terminal": 10.0}
 
         env.reset()
         for _ in range(env.unwrapped.config["horizon"]):
-            _, reward, terminated, truncated, info = env.step(4)
+            _, reward, terminated, truncated, info = env.step(neutral)
             if terminated or truncated:
                 break
         assert not terminated and truncated and bool(info["max_step"])
@@ -210,10 +248,11 @@ def main():
         "versions": {project: version(project) for project in ("metadrive-simulator", "stable-baselines3", "gymnasium", "torch")},
         "effective_config": env_description("SXS", (0,), 30),
         "initial_steps": [
-            _initial_step(map_name, seed, speed, action)
+            _initial_step(map_name, seed, speed, pedal)
             for map_name, seed, speed in (("SCS", 1, 0), ("SXS", 0, 0), ("SXS", 0, 30), ("SXS", 1, 0), ("SXS", 1, 30))
-            for action in ((4, 7) if speed == 0 else (4, 1))
+            for pedal in ((0, 1) if speed == 0 else (0, -1))
         ],
+        "continuous_control_probes": _continuous_controls(),
         "parallel_scs_seed_usage": _parallel_seeds(),
         "lateral_threshold_checks": _lateral_threshold(),
         "reward_checks": _speed_cap_and_terminal(),

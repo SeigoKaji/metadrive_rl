@@ -13,6 +13,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
+import tomllib
 
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -39,7 +40,7 @@ def freeze_profile(root: Path) -> Path:
     return frozen
 
 
-def run_experiment(root: Path, jobs: int, baseline: Path | None = None) -> None:
+def run_experiment(root: Path, jobs: int, baseline: Path | None = None, *, compare_actions: bool = False) -> None:
     root.mkdir(parents=True, exist_ok=True)
     logs = root / "commands"
     logs.mkdir(exist_ok=True)
@@ -71,7 +72,9 @@ def run_experiment(root: Path, jobs: int, baseline: Path | None = None) -> None:
     def report(final: bool = False) -> None:
         options = ["--require-complete"] if final else []
         if baseline is not None:
-            command("weight-comparison", "compare_weights", "--baseline", str(baseline),
+            module = "compare_actions" if compare_actions else "compare_weights"
+            label = "action-comparison" if compare_actions else "weight-comparison"
+            command(label, module, "--baseline", str(baseline),
                     "--output-root", output, *options)
         command("report", "report", "--output-root", output, *options)
 
@@ -103,22 +106,34 @@ def run_experiment(root: Path, jobs: int, baseline: Path | None = None) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-root", type=Path, default=DEFAULT_ROOT)
-    parser.add_argument("--compare-to", type=Path, help="Completed baseline run for the paired weight comparison")
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument("--compare-to", type=Path, help="Completed baseline run for the paired weight comparison")
+    comparison.add_argument("--compare-actions-to", type=Path, help="Completed discrete run at the same reward weights")
     parser.add_argument("--jobs", type=int, default=2, choices=(1, 2, 3),
                         help="Independent SXS conditions trained concurrently after P evaluation")
     args = parser.parse_args()
     root = args.output_root.resolve()
-    baseline = args.compare_to.resolve() if args.compare_to else None
+    selected_baseline = args.compare_to or args.compare_actions_to
+    baseline = selected_baseline.resolve() if selected_baseline else None
     if baseline is not None:
         if baseline == root or baseline in root.parents or root in baseline.parents:
-            parser.error("--compare-to and --output-root must be separate experiment directories")
+            parser.error("The comparison baseline and --output-root must be separate experiment directories")
         try:
             verification = json.loads((baseline / "report/verification.json").read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:
-            parser.error(f"--compare-to requires a verified baseline: {error}")
+            parser.error(f"The comparison requires a verified baseline: {error}")
         if not isinstance(verification, dict) or verification.get("status") != "passed":
-            parser.error("--compare-to baseline did not pass verification")
-    run_experiment(root, args.jobs, baseline)
+            parser.error("The comparison baseline did not pass verification")
+        if args.compare_actions_to:
+            from .environment import BASE_PROFILE
+
+            with (baseline / "input_profile.toml").open("rb") as saved, BASE_PROFILE.open("rb") as current:
+                discrete, continuous = tomllib.load(saved), tomllib.load(current)
+            if (discrete["environment"]["common"].pop("discrete_action") is not True
+                    or continuous["environment"]["common"].pop("discrete_action") is not False
+                    or discrete != continuous):
+                parser.error("The discrete and continuous input profiles must differ only in discrete_action")
+    run_experiment(root, args.jobs, baseline, compare_actions=bool(args.compare_actions_to))
 
 
 if __name__ == "__main__":

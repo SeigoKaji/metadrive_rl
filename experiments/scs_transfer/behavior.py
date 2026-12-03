@@ -4,6 +4,7 @@ from collections import Counter
 import gzip
 import json
 from pathlib import Path
+from statistics import mean
 
 from .report_assets import read_csv, write_csv
 
@@ -18,8 +19,12 @@ def behavior_section(root: Path, final: dict) -> str:
         with gzip.open(root / result["step_trace"], "rt", encoding="utf-8") as stream:
             reset = json.loads(next(stream))
             rows = [json.loads(line) for line in stream]
-        actions = Counter(r["action_id"] for r in rows)
-        traces[case] = [(r["action_id"], r["x_m"], r["y_m"], r["speed_kmh"]) for r in rows]
+        continuous = result.get("action_space_type") == "Box"
+        actions = None if continuous else dict(sorted(Counter(r["action_id"] for r in rows).items()))
+        traces[case] = [
+            (r["requested_action"] if continuous else r["action_id"], r["x_m"], r["y_m"], r["speed_kmh"])
+            for r in rows
+        ]
         turns = [r for r in rows if r["region"] == "turn"]
         episode = result["episodes"][0]
         n = len(rows)
@@ -34,14 +39,19 @@ def behavior_section(root: Path, final: dict) -> str:
         records.append({
             "case_id": case, "experiment": result["experiment_id"], "map": result["map"],
             "seed": result["map_seed"],
-            "initial_speed_kmh": reset["speed_kmh"], "steps": n, "action_counts": dict(sorted(actions.items())),
+            "initial_speed_kmh": reset["speed_kmh"], "steps": n,
+            "action_space_type": "Box" if continuous else "Discrete", "action_counts": actions,
             "straight_full_throttle_steps": sum(
                 r["accelerator"] == 1 and r["steering"] == 0 and r["brake"] == 0 for r in rows
             ),
             "full_throttle_steps": sum(r["accelerator"] == 1 and r["brake"] == 0 for r in rows),
             "neutral_steps": sum(r["accelerator"] == 0 and r["brake"] == 0 and r["steering"] == 0 for r in rows),
             "steering_steps": sum(r["steering"] != 0 for r in rows),
+            "accelerating_steps": sum(r["accelerator"] > 0 for r in rows),
             "braking_steps": sum(r["brake"] > 0 for r in rows),
+            "mean_abs_steering": mean(abs(r["steering"]) for r in rows),
+            "mean_accelerator": mean(r["accelerator"] for r in rows),
+            "mean_brake": mean(r["brake"] for r in rows),
             "turn_steps": len(turns), "turn_steering_steps": sum(r["steering"] != 0 for r in turns),
             "approach_speed_delta_kmh": result.get("approach_speed_delta_kmh"),
             "entry_speed_kmh": result.get("turn_enter_speed_kmh"),
@@ -95,15 +105,20 @@ def behavior_section(root: Path, final: dict) -> str:
             parts.append(paragraph(f"{r['experiment']}の学習中には終了した{len(training):,}エピソードのうち"
                                    f"{successes}件がゴール到達でした。最終方策の決定論的なSXS走行の終了理由は"
                                    f"{r['finish']}です。学習中の値には探索中の行動も含まれます。"))
-    headers = ("条件", "全決定", "直進・全加速", "操舵あり", "ブレーキあり", "旋回中の操舵あり / 決定数",
+    show_means = any(r["action_space_type"] == "Box" for r in records)
+    mean_headers = ("平均絶対操舵", "平均アクセル", "平均ブレーキ") if show_means else ()
+    headers = ("条件", "全決定", "直進・全加速", "操舵あり", "ブレーキあり", *mean_headers, "旋回中の操舵あり / 決定数",
                "進入速度 [km/h]", "終了速度 [km/h]", "終端の中心横偏差 [m]", "道路逸脱の判定入力")
     entries = [
         (escaped(r["case_id"]), str(r["steps"]), str(r["straight_full_throttle_steps"]), str(r["steering_steps"]),
-         str(r["braking_steps"]), f"{r['turn_steering_steps']} / {r['turn_steps']}", fmt(r["entry_speed_kmh"]),
+         str(r["braking_steps"]),
+         *(fmt(r[key]) for key in ("mean_abs_steering", "mean_accelerator", "mean_brake") if show_means),
+         f"{r['turn_steering_steps']} / {r['turn_steps']}", fmt(r["entry_speed_kmh"]),
          fmt(r["last_speed_kmh"]), fmt(r["last_lateral_offset_m"]), escaped(r["out_of_road_inputs"] or "—"))
         for r in records
     ]
-    parts.extend((paragraph("各セルは1エピソードで実際に適用された制御決定の回数です。旋回中の集計は物理的な旋回・交差点領域内に限定しました。"),
+    parts.extend((paragraph("操作の回数・平均は1エピソードで実際に適用された指令から集計します。"
+                            "旋回中の集計は物理的な旋回・交差点領域内に限定しました。"),
                   table(headers, entries), "<p>" + link(csv_path, root, "各操作回数・進入前後の速度変化 CSV") + "</p>"))
     pairs = []
     for case, result in final.items():
@@ -124,7 +139,7 @@ def behavior_section(root: Path, final: dict) -> str:
         paired_path = root / "report/paired_scs_trajectories.csv"
         write_csv(paired_path, pairs, ("source", "after", "classification", "identical"))
         identical = sum(r["identical"] for r in pairs)
-        parts.append(paragraph(f"同じSCSシードでPとCの操作ID、位置(x, y)、速度、長さを照合すると、"
+        parts.append(paragraph(f"同じSCSシードでPとCの操作指令、位置(x, y)、速度、長さを照合すると、"
                                f"比較済み{len(pairs)}組のうち{identical}組が全ステップで完全一致しました。"))
         parts.append("<p>" + link(paired_path, root, "シード別に走行が一致したか・最初に異なるステップ CSV") + "</p>")
     geometry = {(r["map_name"], int(r["map_seed"])): r

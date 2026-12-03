@@ -19,6 +19,7 @@ from evaluation_visualization import (
     ActionSwitchTracker,
     RuntimeRoadMetrics,
     compose_telemetry_panel,
+    decode_continuous_action,
     decode_discrete_action,
     derive_timing,
     make_step_telemetry,
@@ -44,6 +45,15 @@ ACTION_CONFIG = {
     "discrete_throttle_dim": 3,
     "vehicle_config": {"enable_reverse": False},
 }
+
+
+def test_continuous_telemetry_preserves_fractional_controls() -> None:
+    requested = np.array([0.125, -0.375], dtype=np.float32)
+    decoded = decode_continuous_action(requested, {"discrete_action": False})
+    assert decoded.action_id is None
+    assert [decoded.steering, decoded.throttle_brake] == requested.tolist()
+    with pytest.raises(ValueError):
+        decode_continuous_action(4, {"discrete_action": False})
 
 
 def test_runtime_timing_is_derived_from_effective_config(tmp_path: Path) -> None:

@@ -103,9 +103,9 @@ class SimulationTiming:
 
 @dataclass(frozen=True, slots=True)
 class DecodedAction:
-    """Raw discrete action and its normalized steering/longitudinal command."""
+    """Normalized steering and longitudinal command, with an ID for a discrete action."""
 
-    action_id: int
+    action_id: int | None
     steering: float
     throttle_brake: float
     steering_label: str
@@ -247,6 +247,22 @@ def decode_discrete_action(action: Any, config: Mapping[str, Any]) -> DecodedAct
 
     steering = (action_id % steering_dim) * (2.0 / (steering_dim - 1)) - 1.0
     throttle_brake = (action_id // steering_dim) * (2.0 / (throttle_dim - 1)) - 1.0
+    return _labeled_action(steering, throttle_brake, config, action_id=action_id)
+
+
+def decode_continuous_action(action: Any, config: Mapping[str, Any]) -> DecodedAction:
+    """Read a normalized MetaDrive Box command without converting it to an action ID."""
+
+    values = np.asarray(action, dtype=float)
+    if values.shape != (2,) or not np.isfinite(values).all() or np.any(np.abs(values) > 1.0):
+        raise ValueError(f"expected finite steering and throttle/brake in [-1, 1], got {action!r}")
+    steering, throttle_brake = values
+    return _labeled_action(steering, throttle_brake, config, action_id=None)
+
+
+def _labeled_action(
+    steering: float, throttle_brake: float, config: Mapping[str, Any], *, action_id: int | None,
+) -> DecodedAction:
     epsilon = 1e-9
     steering_label = (
         "LEFT"
@@ -495,16 +511,22 @@ def _number(value: Any, *, digits: int = 2, suffix: str = "") -> str:
 
 
 def _history_colors(action: DecodedAction) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+    neutral = (115, 125, 140)
     steering_color = (
         (60, 150, 245)
         if action.steering > 0
-        else ((245, 165, 65) if action.steering < 0 else (115, 125, 140))
+        else ((245, 165, 65) if action.steering < 0 else neutral)
     )
     throttle_color = (
         (55, 185, 105)
         if action.throttle_brake > 0
-        else ((225, 75, 75) if action.throttle_brake < 0 else (115, 125, 140))
+        else ((225, 75, 75) if action.throttle_brake < 0 else neutral)
     )
+    if action.action_id is None:
+        def blend(color, command):
+            return tuple(round(base + abs(command) * (full - base)) for base, full in zip(neutral, color))
+
+        return blend(steering_color, action.steering), blend(throttle_color, action.throttle_brake)
     return steering_color, throttle_color
 
 
@@ -648,14 +670,22 @@ def compose_telemetry_panel(
         f"SPEED         {telemetry['speed_km_h']:.1f} km/h  "
         f"({telemetry['speed_m_s']:.2f} m/s)"
     )
-    line(f"ACTION {telemetry['action_id']}     {telemetry['action_label']}")
-    line(f"STEERING      {telemetry['applied_steering']:+.2f}")
-    line(f"THROTTLE/BRK  {telemetry['applied_throttle_brake']:+.2f}")
-    line(f"SWITCH COUNT  {telemetry['action_switch_count']} (cumulative)")
-    line(
-        f"SWITCH RATE   {telemetry['action_switches_per_second']:.2f}/s "
-        "(sim avg)"
-    )
+    continuous = telemetry["action_id"] is None
+    action_kind = "BOX" if continuous else telemetry["action_id"]
+    line(f"ACTION {action_kind}     {telemetry['action_label']}")
+    if continuous:
+        line(f"STEERING      {telemetry['applied_steering']:+.4f}")
+        line(f"THROTTLE/BRK  {telemetry['applied_throttle_brake']:+.4f}")
+        line("REQUESTED", color=muted, font=small_font)
+        line(f"S {telemetry['decoded_steering']:+.4f}   T/B {telemetry['decoded_throttle_brake']:+.4f}")
+    else:
+        line(f"STEERING      {telemetry['applied_steering']:+.2f}")
+        line(f"THROTTLE/BRK  {telemetry['applied_throttle_brake']:+.2f}")
+        line(f"SWITCH COUNT  {telemetry['action_switch_count']} (cumulative)")
+        line(
+            f"SWITCH RATE   {telemetry['action_switches_per_second']:.2f}/s "
+            "(sim avg)"
+        )
     divider()
 
     line("CURRENT SEGMENT (runtime)", color=cyan, font=heading_font)

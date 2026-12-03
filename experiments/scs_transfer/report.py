@@ -17,7 +17,7 @@ from input_attribution.reporting import _image_link, _media_grid, _safe_relative
 
 from .report_assets import (
     C_IDS, MODEL_IDS, REWARD_TERMS, SCS_SEEDS, SEEN_SEEDS, TOP_METRICS,
-    archive_profile, build_plots, case_id, copy_audits, delta_table, display_path,
+    action_mode, archive_profile, build_plots, case_id, copy_audits, delta_table, display_path,
     evaluation_results, expected_cases,
     is_rate, metrics, number, phase_comparisons, rate_groups, read_csv, read_json,
     stored_config, sxs_setting, training_termination_counts, write_report_csvs,
@@ -28,6 +28,7 @@ REPORT = "report/analysis.html"
 GALLERY = "report/gifs.html"
 WALKTHROUGH = "report/driving_walkthrough.html"
 WEIGHT_COMPARISON = "report/weight_comparison.html"
+ACTION_COMPARISON = "report/action_comparison.html"
 STATUS = {"running": "学習中", "success": "完了", "interrupted": "中断", "failed": "エラー"}
 CLASSIFICATION = {"seen": "学習済み", "unseen": "未学習", "held_out": "未学習", "sxs": "同一SXS"}
 REASONS = {
@@ -179,6 +180,7 @@ def page(
     opposite = (GALLERY, "走行GIF比較") if current == REPORT else (REPORT, "分析レポート")
     related = [(href, label) for href, label in (
         (WALKTHROUGH, "走行を追う解説"), (WEIGHT_COMPARISON, "先読み重みの比較"),
+        (ACTION_COMPARISON, "離散行動と連続行動の比較"),
     ) if local_path(root, href)]
     top_links = (opposite, *related, *((f"{current}#{anchor}", label) for anchor, label in navigation))
     nav = "".join(f'<a href="{href}">{escaped(label)}</a>' for href, label in top_links)
@@ -434,6 +436,10 @@ def settings_section(root: Path, audits: list[Path], config: dict, profile: Path
     lookahead = environment.get("lookahead", {})
     ppo = config.get("ppo", {})
     evaluation = config.get("evaluation", {})
+    deterministic_action = {
+        "Box": "正規分布の平均を [−1, +1] にクリップ",
+        "Discrete": "カテゴリ分布の最大確率の行動",
+    }.get(environment.get("action_space", {}).get("type"))
     rows = [
         ("並列環境数", ppo.get("num_envs")), ("n_steps", ppo.get("n_steps")),
         ("batch_size", ppo.get("batch_size")), ("n_epochs", ppo.get("n_epochs")),
@@ -444,12 +450,15 @@ def settings_section(root: Path, audits: list[Path], config: dict, profile: Path
         ("Actor / Critic", ppo.get("net_arch")), ("Optimizer", ppo.get("optimizer")),
         ("実行デバイス", ppo.get("device")), ("PPO乱数シード", ppo.get("rl_seed")),
         ("学習率", ppo.get("learning_rate")), ("学習率スケジューラ", ppo.get("learning_rate_schedule")),
+        ("操作方式", action_mode(environment)),
         ("観測空間", ppo.get("observation_space")), ("行動空間", ppo.get("action_space")),
         ("VecNormalize", "無効" if ppo.get("vec_normalize") is False else ppo.get("vec_normalize")),
         ("制御周期 [s]", environment.get("control_dt")),
         ("物理周期 [s]", environment.get("physical_dt")),
         ("保存間隔 [遷移]", ppo.get("checkpoint_interval_transitions")),
-        ("決定論的推論", evaluation.get("deterministic")), ("評価エピソード数 / 条件", evaluation.get("episodes_per_condition")),
+        ("決定論的推論", evaluation.get("deterministic")),
+        ("決定論的な操作の選択", deterministic_action if evaluation.get("deterministic") else None),
+        ("評価エピソード数 / 条件", evaluation.get("episodes_per_condition")),
         ("先読みモデル", lookahead.get("prediction_motion_model")),
         ("先読み誤差重み", lookahead.get("prediction_reward_weight")),
         ("先読み時間 [s]", lookahead.get("lookahead_time_s")),
@@ -479,6 +488,13 @@ def settings_section(root: Path, audits: list[Path], config: dict, profile: Path
     )
 
 
+def action_label(action) -> str:
+    if isinstance(action, (tuple, list)):
+        steering, pedal = action
+        return f"操舵 {fmt(steering, sign=True)} / ペダル {fmt(pedal, sign=True)}"
+    return f"ID {fmt(action)}" if action is not None else "—"
+
+
 def preflight_results(root: Path) -> str:
     result = read_json(root / "preflight/preflight.json")
     if result.get("status") != "passed":
@@ -491,14 +507,14 @@ def preflight_results(root: Path) -> str:
     sampled = ((escaped(key), escaped(fmt(host.get(key)))) for key in terms)
     columns = (
         "道路", "シード", "指定初速 [km/h]", "実初速 [km/h]", "初観測の速度成分",
-        "最初の操作ID", "操作後速度 [km/h]", "速度差分の加速度 [m/s²]", "横加速度報酬", "先読み報酬",
+        "最初の操作", "操作後速度 [km/h]", "速度差分の加速度 [m/s²]", "横加速度報酬", "先読み報酬",
     )
     initial_rows = []
     for row in result["initial_steps"]:
         step = row["first_transition"]
         initial_rows.append(tuple(escaped(fmt(value)) for value in (
             row["map"], row["scenario_seed"], row["requested_speed_kmh"],
-            row["reset_state"]["speed_kmh"], row["reset_speed_observation_value"], row["first_action"],
+            row["reset_state"]["speed_kmh"], row["reset_speed_observation_value"], action_label(row["first_action"]),
             step["speed_kmh"], step["acceleration_mps2"], step["rewards"]["lateral_accel"],
             step["rewards"]["prediction"],
         )))
@@ -508,10 +524,22 @@ def preflight_results(root: Path) -> str:
         f"速度報酬は {fmt(cap['rewards']['speed'])} でした。初速確認ではリセット時の速度を"
         "前ステップとして使い、横加速度・先読みを各初回操作の値で照合しました。"
     )
+    controls = result.get("continuous_control_probes")
+    probes = ""
+    if controls:
+        probes = (
+            paragraph("SXSシード0、初速30 km/hで連続行動の中間値を入力しました。"
+                      "ペダルは正で加速、負で制動です。", note=True)
+            + table(("要求値", "車両への適用値", "加速度 [m/s²]"), (
+                (escaped(action_label(row["requested"])), escaped(action_label(row["applied"])),
+                 escaped(fmt(row["acceleration_mps2"], sign=True)))
+                for row in controls
+            ))
+        )
     return (
         "<h3>動作確認で取得した実効係数と初回遷移</h3>"
         + table(("既存の係数", "設定値"), sampled) + table(columns, initial_rows)
-        + paragraph(note, note=True)
+        + probes + paragraph(note, note=True)
     )
 
 
@@ -529,13 +557,14 @@ def inference_initials(root: Path, results: list[dict]) -> str:
             first = json.loads(next(stream))
         initial_obs = result.get("initial_observation") or []
         speed_observation = initial_obs[speed_index] if speed_index is not None and speed_index < len(initial_obs) else None
+        action = first["action_id"] if first["action_id"] is not None else first.get("requested_action")
         samples.append(tuple(escaped(fmt(value)) for value in (
-            result["case_id"], reset["speed_kmh"], speed_observation, first["action_id"],
+            result["case_id"], reset["speed_kmh"], speed_observation, action_label(action),
             first["previous_speed_kmh"], first["speed_kmh"], first["acceleration_mps2"],
             first.get("reward_lateral_accel"), first.get("reward_prediction"), first.get("prediction_skip_reason"),
         )))
     return table((
-        "評価条件", "実初速 [km/h]", "初観測の速度成分", "最初の操作ID",
+        "評価条件", "実初速 [km/h]", "初観測の速度成分", "最初の操作",
         "加速度計算の前速 [km/h]", "操作後速度 [km/h]", "速度差分の加速度 [m/s²]",
         "横加速度報酬", "先読み報酬", "先読み計算のスキップ理由",
     ), samples)
@@ -740,8 +769,7 @@ def comparison_rows(deltas: list[dict], comparison: str) -> str:
     return table(headers, rows)
 
 
-def checkpoint_comparisons_table(root: Path, final: dict[str, dict], diagnostics: list[dict]) -> str:
-    pairs = checkpoint_pairs(root, final, diagnostics)
+def checkpoint_comparisons_table(pairs: list[dict]) -> str:
     if not pairs:
         return ""
     rows = []
@@ -756,8 +784,8 @@ def checkpoint_comparisons_table(root: Path, final: dict[str, dict], diagnostics
         ))
     return (
         "<h3>学習途中と後段で走行が変化した条件</h3>"
-        + paragraph("同じ道路と初速で評価した途中チェックポイントを、停止した後段チェックポイントと照合しました。"
-                    "旋回に進入したことと旋回を通過したことをそれぞれ記録しています。")
+        + paragraph("同じ道路と初速で評価した、学習時点の異なる二つのモデルを並べました。"
+                    "旋回への進入、通過、終了理由を区別しています。")
         + table(("実験 / 道路 / 初速 [km/h]", "早い時点の走行", "後段の走行", "同条件の映像"), rows)
     )
 
@@ -950,11 +978,15 @@ def reproduction_steps(root: Path, profile: Path | None) -> str:
     runner = ".venv/bin/python -B -m experiments.scs_transfer."
     output_command = f"SCS_TRANSFER_OUTPUT={shlex.quote(output)}"
     commands = [output_command]
+    comparison = local_path(root, ACTION_COMPARISON)
+    compare_option = ' --compare-actions-to "$SCS_TRANSFER_DISCRETE"' if comparison else ""
+    if comparison:
+        commands.append("SCS_TRANSFER_DISCRETE=outputs/scs_transfer_w0p6")
     if profile:
         commands.extend((
             'export SCS_TRANSFER_PROFILE="$SCS_TRANSFER_OUTPUT/report/experiment_profile.toml"',
             "",
-            f'{runner}run --jobs 3 --output-root "${{SCS_TRANSFER_OUTPUT}}_repeat"',
+            f'{runner}run --jobs 3 --output-root "${{SCS_TRANSFER_OUTPUT}}_repeat"{compare_option}',
             "",
             f'{runner}preflight --output-root "$SCS_TRANSFER_OUTPUT"',
             f'{runner}geometry --output-root "$SCS_TRANSFER_OUTPUT"',
@@ -962,6 +994,9 @@ def reproduction_steps(root: Path, profile: Path | None) -> str:
             f'{runner}evaluate --output-dir "$SCS_TRANSFER_OUTPUT" --model P --diagnostics',
             f'{runner}replay_check --output-dir "$SCS_TRANSFER_OUTPUT" --require-complete',
         ))
+        if comparison:
+            commands.append(f'{runner}compare_actions --baseline "$SCS_TRANSFER_DISCRETE" '
+                            '--output-root "$SCS_TRANSFER_OUTPUT" --require-complete')
         if local_path(root, WALKTHROUGH):
             commands.append(f'{runner}walkthrough --output-root "$SCS_TRANSFER_OUTPUT"')
     commands.append(f'{runner}report --output-root "$SCS_TRANSFER_OUTPUT"')
@@ -1031,6 +1066,7 @@ def analysis_html(
         final[identifier] for seed in SCS_SEEDS for model in C_IDS
         if (identifier := case_id(model, "SCS", seed)) in final
     ]
+    pairs = checkpoint_pairs(root, final, diagnostics)
     ppo_final = [row for row in summaries.values() if row.get("actual_stage_timesteps")]
     actual_unique = sum(summary["actual_stage_timesteps"] for summary in ppo_final)
     learning = training_table(root, summaries) + training_note
@@ -1079,7 +1115,7 @@ def analysis_html(
         + "<h3>同じSXS学習遷移数でのC−A</h3>" + comparison_rows(deltas, "sxs_pretraining_matched")
         + "<h3>PのSXS推論から追加学習後Cへの変化</h3>" + comparison_rows(deltas, "sxs_finetuning_same_initialization")
         + plot(root, plots, "sxs_checkpoint_performance", "同一手順で評価したSXSの学習途中チェックポイントと最終モデル")
-        + checkpoint_comparisons_table(root, final, diagnostics)
+        + checkpoint_comparisons_table([pair for pair in pairs if pair["map"] == "SXS"])
         + paragraph("最終モデル同士ではSXSの実遷移数とSCS事前学習経験の両方が異なります。"
                     "一致するSXS遷移数での比較は、SXS経験量をそろえたときの学習効率を評価します。", note=True)
     )
@@ -1094,7 +1130,7 @@ def analysis_html(
     )
     notes = (
         hypothesis_results(groups, deltas) + focused_findings(final, groups, deltas, diagnostics)
-        + paragraph("既存と同じ決定論的な行動選択で、固定マップと固定初期状態を各条件1回評価。"
+        + paragraph("固定マップ・固定初期状態から決定論的に各条件を1回評価しました。"
                     "割合はこの試行と道路集合での値です。同じ条件を反復しても独立な試行数は増えません。"
                     "学習乱数の反復を含めていないため、今回の学習実行で観測された差を示します。")
         + replay_note(root, len(final))
@@ -1132,7 +1168,8 @@ def analysis_html(
         geometry_section(root, geometry),
         section("pretraining", "SCS事前学習結果",
                 "<h3>学習済み道路</h3>" + summary_table([row for row in pretraining_rows if row["classification"] == "seen"])
-                + "<h3>未学習道路</h3>" + summary_table([row for row in pretraining_rows if row["classification"] == "unseen"])),
+                + "<h3>未学習道路</h3>" + summary_table([row for row in pretraining_rows if row["classification"] == "unseen"])
+                + checkpoint_comparisons_table([pair for pair in pairs if pair["map"] == "SCS"])),
         section("sxs", "SXSの8条件・初速と事前学習の効果", comparison),
         section("retention", "ファインチューニング後のSCS走行と汎化", retention),
         section("lane-stop", "指定車線維持と停止の評価", definition
@@ -1346,9 +1383,12 @@ def build_report(root: Path) -> dict:
     ]
     progress = f"学習 {len(trained)}/9条件 · 最終評価 {len(final)}/33条件 · 走行GIF {len(gifs)}/33条件"
     environment = config.get("environment", {})
+    mode = action_mode(environment)
     prediction_weight = environment.get("lookahead", {}).get("prediction_reward_weight")
     if prediction_weight is not None:
         progress = f"先読み誤差重み {prediction_weight} · " + progress
+    if mode is not None:
+        progress = f"{mode} · " + progress
     if any(summary.get("smoke") for summary in summaries.values()):
         progress = "短時間確認の出力 · " + progress
     pages = [root / REPORT, root / GALLERY]
@@ -1356,7 +1396,7 @@ def build_report(root: Path) -> dict:
                                        geometry, plots, audits, progress, config, profile))
     _write_text(pages[1], gallery_html(root, final, diagnostics, progress))
     linked_pages = [*pages, *audits, *source_evidence]
-    for relative in (WALKTHROUGH, WEIGHT_COMPARISON):
+    for relative in (WALKTHROUGH, WEIGHT_COMPARISON, ACTION_COMPARISON):
         if local_path(root, relative):
             linked_pages.append(root / relative)
     if geometry:
@@ -1371,6 +1411,7 @@ def build_report(root: Path) -> dict:
         "final_gifs": gifs, "diagnostic_evaluations": len(diagnostics),
         "broken_local_links": missing_links, "remaining": problems,
         "analysis_html": REPORT, "gif_gallery_html": GALLERY,
+        "action_space": environment.get("action_space"),
         "prediction_reward_weight": prediction_weight,
         "profile_sha256": environment.get("source", {}).get("sha256"),
         "profile_toml": _safe_relative(profile, root) if profile is not None else None,

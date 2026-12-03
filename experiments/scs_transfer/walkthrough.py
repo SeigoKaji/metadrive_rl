@@ -20,8 +20,8 @@ from PIL import Image, ImageDraw, ImageFont
 from evaluation_visualization import TELEMETRY_PANEL_WIDTH, decode_discrete_action
 from input_attribution.reporting import _write_text
 
-from .report import REASONS, checkpoint_pairs, escaped, paragraph, section, table
-from .report_assets import C_IDS, REWARD_TERMS, SCS_SEEDS, evaluation_results, expected_cases, read_csv, read_json
+from .report import ACTION_COMPARISON, REASONS, checkpoint_pairs, escaped, paragraph, section, table
+from .report_assets import C_IDS, REWARD_TERMS, SCS_SEEDS, action_mode, evaluation_results, expected_cases, read_csv, read_json
 
 
 REWARD_LABELS = ("進捗", "速度", "必要横加速度", "先読み", "終端", "合計")
@@ -177,6 +177,14 @@ def count_controls(rows: list[dict]) -> str:
     return f"{len(rows)}操作中、操舵は右{right}・左{left}、アクセル{throttle}、ブレーキ{brake}"
 
 
+def applied_controls(row: dict, precision: int, separator: str = "、") -> str:
+    return separator.join((
+        f'操舵 {row["steering"]:+.{precision}f}',
+        f'アクセル {row["accelerator"]:.{precision}f}',
+        f'ブレーキ {row["brake"]:.{precision}f}',
+    ))
+
+
 def episode_events(drive: Drive) -> list[str]:
     episode = drive.episode
     entry, exit = drive.entry, drive.exit
@@ -228,6 +236,7 @@ def initial_policy_note(root: Path, drive: Drive) -> str:
             return ""
         archive.seek(0)
         import torch
+        from gymnasium.spaces import Box
         from stable_baselines3 import PPO
 
         model = PPO.load(archive, device="cpu")
@@ -235,7 +244,22 @@ def initial_policy_note(root: Path, drive: Drive) -> str:
     observation = np.asarray(result["initial_observation"], dtype=np.float32)
     with torch.no_grad():
         tensor, _ = model.policy.obs_to_tensor(observation)
-        probabilities = model.policy.get_distribution(tensor).distribution.probs.cpu().numpy()
+        distribution = model.policy.get_distribution(tensor).distribution
+    if isinstance(model.action_space, Box):
+        mean = distribution.mean.cpu().numpy()[0]
+        low, high = model.action_space.low, model.action_space.high
+        predicted = np.clip(mean, low, high)
+        logged = np.asarray(drive.steps[0]["requested_action"], dtype=np.float32)
+        if not np.array_equal(predicted, logged):
+            raise ValueError(f'{result["case_id"]}: 初期行動の連続値が評価ログと一致しません。')
+        command_note = f"シード5の初期指令は操舵 {predicted[0]:+.4f}、ペダル {predicted[1]:+.4f} でした。"
+        if not np.array_equal(mean, predicted):
+            command_note += f"クリップ前の平均は操舵 {mean[0]:+.4f}、ペダル {mean[1]:+.4f} です。"
+        return paragraph(
+            "決定論的な連続行動では、PPOが各操作の正規分布に出す平均を −1～+1 に収めて使います。"
+            + command_note + "ペダル指令は正で加速、負で制動です。"
+        )
+    probabilities = distribution.probs.cpu().numpy()
     if probabilities.shape != (1, 9) or not np.isfinite(probabilities).all():
         raise ValueError(f'{result["case_id"]}: 初期行動の確率が期待した9値と一致しません。')
     probabilities = probabilities[0]
@@ -274,9 +298,7 @@ def pretraining_history_note(root: Path, diagnostics: list[dict]) -> str:
     if not training and not evaluations:
         return ""
     study = (training + "で、" if training and evaluations else training) + evaluations
-    return (paragraph(study + ("しました。" if evaluations else "でした。"))
-            + paragraph("初期行動の確率から、評価の最初にどの操作を選ぶかを確認できます。"
-                        "学習でこの行動の確率が高くなった要因は、上の件数だけでは特定できません。", note=True))
+    return paragraph(study + ("しました。" if evaluations else "でした。"))
 
 
 def seed_five(root: Path, final: dict[str, dict], diagnostics: list[dict]) -> str:
@@ -286,11 +308,10 @@ def seed_five(root: Path, final: dict[str, dict], diagnostics: list[dict]) -> st
     drive = read_drive(root, focus)
     moving = next((row for row in drive.steps if row["speed_kmh"] >= 1.0), None)
     first = drive.steps[0]
-    commands = (f'操舵 {first["steering"]:+.0f}、アクセル {first["accelerator"]:.0f}、'
-                f'ブレーキ {first["brake"]:.0f}')
-    action_ids = {row["action_id"] for row in drive.steps}
+    continuous = first["action_id"] is None
+    commands = applied_controls(first, 4 if continuous else 0)
     start = f'初速は {drive.rows[0]["speed_kmh"]:.1f} km/h。'
-    if len(action_ids) == 1:
+    if not continuous and all(row["action_id"] == first["action_id"] for row in drive.steps):
         start += f'全{len(drive.steps)}操作がID {first["action_id"]}（{commands}）。'
     else:
         start += f"最初の操作は{commands}。"
@@ -474,9 +495,11 @@ def selected_checkpoints(root: Path, final: dict[str, dict], diagnostics: list[d
         return None
     model_set = {row["experiment_id"] for row in sample_pair} if sample_pair else set()
     match = max(pairs, key=lambda pair: (
+        pair["experiment_id"] == "P" and pair["comparison_kind"] == "turn_entry_to_pre_turn_out_of_road",
         pair["experiment_id"] in model_set and pair["map"] == "SXS",
         pair["comparison_kind"] == "turn_pass_to_turn_stop",
         pair["map"] == "SXS",
+        pair["map_seed"] == "5",
     ))
     available = {**final, **{row["case_id"]: row for row in diagnostics}}
     return available[match["before_case_id"]], available[match["after_case_id"]]
@@ -484,16 +507,27 @@ def selected_checkpoints(root: Path, final: dict[str, dict], diagnostics: list[d
 
 def checkpoint_section(root: Path, pair: tuple[dict, dict]) -> str:
     before, after = pair
+    earlier, later = (read_drive(root, result) for result in pair)
     cards = []
-    for result, title in ((before, "学習途中"), (after, "その後のチェックポイント")):
-        drive = read_drive(root, result)
+    later_title = "その後のチェックポイント" if after["stage"] == "diagnostics" else "最終モデル"
+    for drive, title in ((earlier, "学習途中"), (later, later_title)):
+        result = drive.result
         timesteps = result["sxs_timesteps"] if result["map"] == "SXS" else result["scs_timesteps"]
         cards.append(media_card(root, drive, title,
                                 [f'{result["map"]}で {timesteps:,} 遷移の時点。', *episode_events(drive)],
                                 anchor_prefix="checkpoint-"))
+    evidence = ""
+    if earlier.entry and not later.entry and later.episode["termination_reason"] == "out_of_road":
+        place = "カーブ" if before["map"] == "SCS" else "指定旋回区間"
+        movement = f"{place}を通過" if earlier.exit else f"{place}に進入"
+        evidence = paragraph(f"学習途中は{movement}し、終了理由は「{finish_label(earlier.episode)}」でした。"
+                             f"{later_title}は進入する前に道路逸脱で終了しました。")
+    gallery = ""
+    if asset(root, "report/gifs.html"):
+        gallery = '<p><a href="gifs.html#diagnostics">この組とほかの途中評価のGIFを見比べる</a></p>'
     return (paragraph(f'同じ{before["experiment_id"]}の別の学習時点を、'
                       f'{before["map"]}シード{before["map_seed"]}で見比べます。')
-            + f'<div class="cards">{"".join(cards)}</div>')
+            + evidence + f'<div class="cards">{"".join(cards)}</div>' + gallery)
 
 
 @dataclass(frozen=True)
@@ -506,16 +540,18 @@ class Clip:
 def clip_list(root: Path, final: dict[str, dict], sxs_sample: tuple[dict, dict] | None,
               checkpoints: tuple[dict, dict] | None) -> list[Clip]:
     clips = []
-    if "P-SCS-5" in final:
+    checkpoint_ids = {result["case_id"] for result in checkpoints or ()}
+    if "P-SCS-5" in final and "P-SCS-5" not in checkpoint_ids:
         clips.append((final["P-SCS-5"], "SCS事前学習", "学習済みシード5で評価"))
     if sxs_sample:
         clips.extend((result, "同じ交差点・同じ初速", headline) for result, headline in zip(
             sxs_sample, ("事前学習なし", "事前学習あり"),
         ))
     if checkpoints:
-        clips.extend((result, "同じ条件で学習途中と後を比較", headline) for result, headline in zip(
-            checkpoints, ("学習途中のチェックポイント", "その後のチェックポイント"),
-        ))
+        before, after = checkpoints
+        topic = "同じ条件で学習途中と後を比較"
+        later_title = "その後のチェックポイント" if after["stage"] == "diagnostics" else "最終モデル"
+        clips.extend(((before, topic, "学習途中のチェックポイント"), (after, topic, later_title)))
     if retained := select_retention_pair(final):
         clips.append((retained[1], "SCSに戻して評価", "Pと同じ学習済みシード5"))
     return [Clip(read_drive(root, result), topic, headline)
@@ -621,9 +657,8 @@ def draw_clip(clip: Clip, map_image: Image.Image, step: int, caption: str) -> Im
     clock = f'{row["time_s"]:.1f} 秒　　{row["speed_kmh"]:.1f} km/h'
     draw_block(pen, clock, right, 160, size=29, color="#ffffff")
     if step:
-        side = "右" if row["steering"] < 0 else "左" if row["steering"] > 0 else "0"
-        commands = f'操舵 {side}　アクセル {row["accelerator"]:.0f}　ブレーキ {row["brake"]:.0f}'
-        draw_block(pen, commands, right, 217, size=17, color="#d3e4ea")
+        commands = applied_controls(row, 2 if row["action_id"] is None else 0, separator="　")
+        draw_block(pen, commands, right, 217, size=16, color="#d3e4ea")
     pen.rounded_rectangle((right, 260, 779, 387), radius=10, fill="#213946")
     draw_block(pen, caption, right + 15, 279, size=22, color="#fcdfab", width=354)
     draw_block(pen, "走行の抜粋　表示時刻は実測値", right, 419, size=15, color="#d3e4ea")
@@ -686,7 +721,9 @@ def build_walkthrough(output_root: Path, *, require_complete: bool = False) -> P
     configuration = read_json(root / "P/effective_config.json")
     if not configuration:
         raise ValueError(f"{root}: Pの実効設定が見つかりません。")
-    weight = configuration["environment"]["lookahead"]["prediction_reward_weight"]
+    environment = configuration["environment"]
+    weight = environment["lookahead"]["prediction_reward_weight"]
+    mode = action_mode(environment)
     final, diagnostics = evaluation_results(root)
     expected = expected_cases()
     pending = [identifier for identifier in expected if identifier not in final
@@ -697,6 +734,8 @@ def build_walkthrough(output_root: Path, *, require_complete: bool = False) -> P
     c = [row for row in final.values() if row["stage"] == "comparison_sxs" and row["experiment_id"].startswith("C-")]
     baseline = [row for row in final.values() if row["stage"] == "pretraining_scs"]
     inventory = f"最終評価・GIFは {len(expected) - len(pending)}/{len(expected)} 件。"
+    if mode is not None:
+        inventory = f"{mode} · {inventory}"
     overview = (f"PのSCS旋回通過 {count_label(baseline, 'turn_pass_rate')}。"
                 f"SXSのゴール到達は、A {count_label(a, 'success_rate')}、"
                 f"C {count_label(c, 'success_rate')}。")
@@ -718,6 +757,7 @@ def build_walkthrough(output_root: Path, *, require_complete: bool = False) -> P
         source_link(root, "report/analysis.html", "詳しい分析レポート"),
         source_link(root, "report/gifs.html", "すべての走行GIF"),
         source_link(root, "report/weight_comparison.html", "先読み重みの比較"),
+        source_link(root, ACTION_COMPARISON, "離散行動と連続行動の比較"),
     ))
     navigation = list(NAVIGATION)
     sections = [

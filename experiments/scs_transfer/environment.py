@@ -25,7 +25,7 @@ REWARD_KEYS = ("progress", "speed", "lateral_accel", "prediction", "terminal")
 
 @lru_cache(maxsize=1)
 def base_selection():
-    return load_experiment_config(BASE_PROFILE)
+    return load_experiment_config(BASE_PROFILE, allow_continuous_actions=True)
 
 
 def _environment_config(map_name: str, seeds: tuple[int, ...], speed_kmh: float):
@@ -258,6 +258,13 @@ def _json_config(value):
     return value
 
 
+def _box_description(space: gym.spaces.Box) -> dict:
+    return {
+        "type": type(space).__name__, "shape": list(space.shape), "dtype": str(space.dtype),
+        "low": space.low.tolist(), "high": space.high.tolist(),
+    }
+
+
 def env_description(map_name: str, seeds: Sequence[int], speed_kmh: float) -> dict:
     """Serialize resolved host and wrapper settings without starting the physics engine."""
     env = make_env(map_name, seeds, speed_kmh)
@@ -274,11 +281,9 @@ def env_description(map_name: str, seeds: Sequence[int], speed_kmh: float) -> di
             "physical_dt": config["physics_world_step_size"],
             "lookahead": dict(base_selection().profile.lookahead_config),
             "host": _json_config(config.get_serializable_dict()),
-            "observation_space": {
-                "type": type(obs).__name__, "shape": list(obs.shape), "dtype": str(obs.dtype),
-                "low": obs.low.tolist(), "high": obs.high.tolist(),
-            },
-            "action_space": {"type": type(action).__name__, "n": int(action.n)},
+            "observation_space": _box_description(obs),
+            "action_space": (_box_description(action) if isinstance(action, gym.spaces.Box)
+                             else {"type": type(action).__name__, "n": int(action.n)}),
             "vec_observation_normalization": False,
             "vec_reward_normalization": False,
         }

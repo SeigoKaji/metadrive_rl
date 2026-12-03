@@ -423,13 +423,15 @@ def _scene_group_environments(
 def _validate_evaluation_action_compatibility(
     environment: Mapping[str, object],
     location: str,
+    *,
+    allow_continuous_actions: bool,
 ) -> None:
     """現行PPO評価loopで確実に扱えるAction設定だけを許可する。"""
 
     discrete_action = environment.get("discrete_action")
     if not isinstance(discrete_action, bool):
-        raise _error(f"{location}.discrete_action", "bool trueで指定してください")
-    if not discrete_action:
+        raise _error(f"{location}.discrete_action", "boolで指定してください")
+    if not discrete_action and not allow_continuous_actions:
         raise _error(
             f"{location}.discrete_action",
             "現行の評価経路はdiscrete_action=trueだけをサポートします",
@@ -623,7 +625,7 @@ def _validate_evaluation(
     return evaluation
 
 
-def _profile_from_toml(raw: object) -> tuple[str, ExperimentProfile]:
+def _profile_from_toml(raw: object, *, allow_continuous_actions: bool) -> tuple[str, ExperimentProfile]:
     root = _table(raw, "root")
     _reject_unknown_keys(root, allowed=_ROOT_KEYS, location="root")
 
@@ -666,10 +668,15 @@ def _profile_from_toml(raw: object) -> tuple[str, ExperimentProfile]:
         evaluation_env_config = _validate_environment(
             _deep_merge(common, evaluation_environment), "environment.evaluation"
         )
-    _validate_evaluation_action_compatibility(train_env_config, "environment.train")
+    _validate_evaluation_action_compatibility(
+        train_env_config,
+        "environment.train",
+        allow_continuous_actions=allow_continuous_actions,
+    )
     _validate_evaluation_action_compatibility(
         evaluation_env_config,
         "environment.evaluation",
+        allow_continuous_actions=allow_continuous_actions,
     )
     return name, ExperimentProfile(
         train_env_config=train_env_config,
@@ -699,7 +706,7 @@ def _resolve_config_path(path: str | Path) -> Path:
     return resolved
 
 
-def load_experiment_config(path: str | Path) -> ExperimentSelection:
+def load_experiment_config(path: str | Path, *, allow_continuous_actions: bool = False) -> ExperimentSelection:
     """TOML実験bundleを読み込み、完全に検証したselectionを返す。"""
 
     source_path = _resolve_config_path(path)
@@ -716,7 +723,7 @@ def load_experiment_config(path: str | Path) -> ExperimentSelection:
             f"TOMLの構文が不正です: {source_path}: {error}"
         ) from error
 
-    name, profile = _profile_from_toml(raw)
+    name, profile = _profile_from_toml(raw, allow_continuous_actions=allow_continuous_actions)
     return ExperimentSelection(
         name=name,
         profile=profile,

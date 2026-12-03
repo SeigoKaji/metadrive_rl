@@ -6,7 +6,7 @@
 
 `experiments/scs_transfer/evaluate.py` の `_cases` が、PのSCS 5条件、A/CのSXS 8条件、CのSCS再評価20条件を作る。Cの再評価はSCSシード1、5、10、2、9の全てで0 km/hから開始する。途中チェックポイントのSCS評価は学習済みシード1、5、10を使用する。診断としてファインチューニング開始前のPをSXSの4条件でも評価する。
 
-`_evaluate` は学習側の実効設定からVecNormalizeの有無を確認し、`PPO.load(..., device="cpu")`、先読み設定の照合、観測・行動空間の一致確認を行う。学習・評価用の同じ `make_env` に評価マップ、固定シード、初速を渡す。`_rollout` は毎ステップ `model.predict(..., deterministic=True)` を呼び、ZIPのSHA-256を評価前後で照合する。ケース単位で結果を保存し、同じモデルと条件で成果物が揃っている評価は再実行時に再利用する。
+`_evaluate` は学習側の実効設定からVecNormalizeの有無を確認し、`PPO.load(..., device="cpu")`、先読み設定の照合、観測・行動空間の一致確認を行う。学習・評価用の同じ `make_env` に評価マップ、固定シード、初速を渡す。`_rollout` は毎ステップ `model.predict(..., deterministic=True)` を呼び、ZIPのSHA-256を評価前後で照合する。離散行動は最高確率の操作、連続行動は正規分布の平均を行動範囲に収めた結果を使う。連続行動の要求値 `requested_action` は2成分の操舵・ペダル指令で、適用値の操舵・アクセル・ブレーキとともに保存する。ケース単位で結果を保存し、同じモデルと条件で成果物が揃っている評価は再実行時に再利用する。
 
 ## 走行指標
 
@@ -38,9 +38,9 @@ MPLCONFIGDIR=/tmp/scs-transfer-mpl OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
 
 `--model P` などで完了済みのモデルを指定できる。各最終条件の `evaluation/<case_id>/result.json` には使用モデル、ステップ数、終端、GIFの検証情報を記録する。`steps.jsonl.gz` にリセットから終端までの行を保存し、`timeseries.png` と `trajectory.png` を作る。横断集計は `summary.csv`、`diagnostics.csv`、`episodes.csv`、`termination_reasons.csv`、`phase_rewards.csv` に保存する。
 
-`checkpoint_comparisons.csv` は、途中評価で旋回通過後に旋回内停止が観測された条件、および旋回に進入できた後に初期位置・進入前・旋回内のいずれかで停止して時間切れとなった条件の代表ペアを記録する。各種類について後の評価時点を優先し、その時点より前で最も新しい該当チェックポイントと対にする。既存の診断にGIFを追加する際は、再走行した初回観測と全ステップのログを保存済みの値と照合し、走行ログを保持したままGIFと図の参照を追記する。
+`checkpoint_comparisons.csv` は、同じ道路と初速で評価したモデルのうち、旋回通過から旋回内停止へ、旋回進入から持続停止での時間切れへ、旋回進入から進入前の道路逸脱へと走行結果が変化した代表ペアを記録する。各種類について後の評価時点を優先し、その時点より前で最も新しい該当チェックポイントと対にする。既存の診断にGIFを追加する際は、再走行した初回観測と全ステップのログを保存済みの値と照合し、走行ログを保持したままGIFと図の参照を追記する。
 
-`python -m experiments.scs_transfer.replay_check --output-dir "$SCS_TRANSFER_OUTPUT" --require-complete` は各最終評価と同じZIP・マップ・初速で1回再走行する。初回観測、全行動ID、座標軌跡、返却報酬、終了理由の差と件数を `report/replay_check.csv` に逐次保存する。再走行は再現性確認用で、成功率などの分母は元の1回を用いる。
+`python -m experiments.scs_transfer.replay_check --output-dir "$SCS_TRANSFER_OUTPUT" --require-complete` は各最終評価と同じZIP・マップ・初速で1回再走行する。初回観測、全ステップの操作指令、座標軌跡、返却報酬、終了理由の差と件数を `report/replay_check.csv` に逐次保存する。再走行は再現性確認用で、成功率などの分母は元の1回を用いる。
 
 ### 道路逸脱終端の再走行確認
 

@@ -20,6 +20,7 @@ from .evaluate import (
     METRICS_VERSION,
     SCS_SEEDS,
     Case,
+    _action_space_type,
     _cases,
     _csv,
     _load_policy,
@@ -28,7 +29,7 @@ from .evaluate import (
     _sha256_file,
 )
 
-REPLAY_CHECK_VERSION = 2
+REPLAY_CHECK_VERSION = 3
 POSITION_TOLERANCE_M = 1e-6
 OBSERVATION_TOLERANCE = 1e-7
 REWARD_TOLERANCE = 1e-8
@@ -113,12 +114,19 @@ def _replay(root: Path, case: Case, original: dict[str, Any]) -> dict[str, Any]:
     same_initial_shape = initial.shape == replay_initial.shape
     initial_error = float(np.max(np.abs(replay_initial - initial))) if same_initial_shape else None
     same_length = len(reference) == len(replay)
-    differing_actions = [observed["step"] for expected, observed in zip(reference, replay)
-                         if expected["action_id"] != observed["action_id"]]
+    action_field = "requested_action" if original.get("action_space_type") == "Box" else "action_id"
+    differing_actions = []
+    applied_mismatches = 0
+    for expected, observed in zip(reference, replay):
+        if expected[action_field] != observed[action_field]:
+            differing_actions.append(observed["step"])
+        if any(expected[field] != observed[field] for field in ("steering", "accelerator", "brake")):
+            applied_mismatches += 1
     first_mismatch = next(iter(differing_actions), None)
     if first_mismatch is None and not same_length:
         first_mismatch = min(len(reference), len(replay))
     action_equal = same_length and not differing_actions
+    applied_equal = same_length and not applied_mismatches
     position_error = max(math.hypot(observed["x_m"] - expected["x_m"],
                                     observed["y_m"] - expected["y_m"])
                          for expected, observed in zip(reference, replay))
@@ -137,7 +145,7 @@ def _replay(root: Path, case: Case, original: dict[str, Any]) -> dict[str, Any]:
     offset_difference = abs(original_offset - end_checks["end_target_lane_center_offset_m"])
     out_of_road_equal = reference[-1]["out_of_road"] == end_checks["end_native_out_of_road"]
     matches = (
-        action_equal and termination_equal
+        action_equal and applied_equal and termination_equal
         and initial_error is not None and initial_error <= OBSERVATION_TOLERANCE
         and position_error <= POSITION_TOLERANCE_M
         and reward_difference <= REWARD_TOLERANCE
@@ -152,6 +160,8 @@ def _replay(root: Path, case: Case, original: dict[str, Any]) -> dict[str, Any]:
         "action_sequence_exact": action_equal,
         "action_mismatch_count": len(differing_actions) + abs(len(reference) - len(replay)),
         "first_differing_action_step": first_mismatch,
+        "applied_action_sequence_exact": applied_equal,
+        "applied_action_mismatch_count": applied_mismatches + abs(len(reference) - len(replay)),
         "reference_steps": len(reference) - 1,
         "replay_steps": len(replay) - 1,
         "trajectory_exact": same_length and position_error == 0.0,
@@ -191,12 +201,15 @@ def _verify_case(
             raise RuntimeError(f"replay case metadata does not match saved evaluation: {key}")
     if original["evaluation_episodes"] != 1 or not original["deterministic"]:
         raise RuntimeError("expected one deterministic reference episode")
+    if original.get("action_space_type", "Discrete") != _action_space_type():
+        raise RuntimeError("reference action space does not match the active profile")
     input_hashes = {
         "model_sha256": checkpoint_sha,
         "reference_trace_sha256": _sha256_file(root / original["step_trace"]),
         "reference_result_sha256": result_sha256,
     }
     if (previous.get("verification_status") == "complete"
+            and previous.get("replay_matches") == "True"
             and previous.get("replay_check_version") == str(REPLAY_CHECK_VERSION)
             and all(previous.get(key) == value for key, value in input_hashes.items())):
         return previous
@@ -233,11 +246,12 @@ def _run(root: Path, path: Path, models: list[str], require_complete: bool) -> i
         try:
             row = _verify_case(root, case, original, _sha256_file(reference_path), rows.get(case.id, {}))
         except Exception as exc:
-            failures.append(case.id)
             row = {"case_id": case.id, "verification_status": "failed",
                    "error": f"{type(exc).__name__}: {exc}"}
-        else:
+        if row.get("replay_matches") in (True, "True"):
             complete += 1
+        else:
+            failures.append(case.id)
         rows[case.id] = row
         _csv(path, [rows[key] for key in sorted(rows)])
         print(f"{case.id} verification_status={row['verification_status']} "

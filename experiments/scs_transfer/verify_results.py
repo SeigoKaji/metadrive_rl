@@ -12,6 +12,7 @@ from pathlib import Path
 import tomllib
 from zipfile import ZipFile
 
+import numpy as np
 from PIL import Image
 
 from .report_assets import expected_cases
@@ -38,6 +39,12 @@ def verify(root: Path) -> dict:
     reference = _json(root / "preflight/preflight.json")["effective_config"]
     reference_dt = reference["control_dt"]
     lookahead = reference["lookahead"]
+    action_space = reference["action_space"]
+    continuous = action_space["type"] == "Box"
+    if continuous:
+        _check(action_space == {"type": "Box", "shape": [2], "dtype": "float32",
+                                "low": [-1.0, -1.0], "high": [1.0, 1.0]}, "continuous control bounds")
+    continuous_models = {}
     profile_sha = reference["source"]["sha256"]
     frozen = root / "input_profile.toml"
     if frozen.exists():
@@ -45,12 +52,14 @@ def verify(root: Path) -> dict:
         with frozen.open("rb") as file:
             profile = tomllib.load(file)
         _check(all(lookahead[k] == v for k, v in profile["lookahead"].items()), "preflight vs TOML")
+        _check(profile["environment"]["common"]["discrete_action"] == (not continuous), "TOML control mode")
     for model in ("P", *(f"{group}-{n:02d}" for group in ("A", "C") for n in range(1, 5))):
         run = root / model
         summary = _json(run / "training_summary.json")
         config = _json(run / "effective_config.json")
         _check(config["environment"]["source"]["sha256"] == profile_sha
                and config["environment"]["lookahead"] == lookahead, f"{model}: source and reward settings")
+        _check(config["environment"]["action_space"] == action_space, f"{model}: action space")
         _check(config["requested_total_timesteps"] == (150000 if model.startswith("C") else 600000),
                f"{model}: requested stage budget")
         target = 163840 if model.startswith("C") else 606208
@@ -62,9 +71,20 @@ def verify(root: Path) -> dict:
             path = run / "checkpoints" / f"{step:08d}.zip"
             _check(_sha(path) == _json(path.with_suffix(".json"))["model_sha256"], str(path))
             with ZipFile(path) as archive:
-                _check(json.loads(archive.read("data"))["lookahead_config"] == lookahead,
-                       f"{model}: saved checkpoint lookahead at {step}")
+                data = json.loads(archive.read("data"))
+                _check(data["lookahead_config"] == lookahead, f"{model}: saved checkpoint lookahead at {step}")
+                _check(data["action_space"][":type:"].endswith(f".{action_space['type']}'>"),
+                       f"{model}: saved checkpoint action space at {step}")
         models[model] = _sha(run / "final.zip")
+        if continuous:
+            from stable_baselines3 import PPO
+            from stable_baselines3.common.distributions import DiagGaussianDistribution
+
+            trained = PPO.load(run / "final.zip", device="cpu")
+            _check(isinstance(trained.policy.action_dist, DiagGaussianDistribution)
+                   and tuple(trained.policy.log_std.shape) == (2,)
+                   and not trained.policy.squash_output, f"{model}: Gaussian action head")
+            continuous_models[model] = trained
         last_checkpoint = run / "checkpoints" / f"{target:08d}.zip"
         _check(models[model] == summary["model_sha256"] == _sha(last_checkpoint),
                f"{model}: final archive")
@@ -90,6 +110,7 @@ def verify(root: Path) -> dict:
     prediction_samples = 0
     max_prediction_difference = 0.0
     max_reward_difference = 0.0
+    fractional_controls = 0
     for case, expected in expected_cases().items():
         result = _json(root / "evaluation" / case / "result.json")
         model = result["experiment_id"]
@@ -101,6 +122,11 @@ def verify(root: Path) -> dict:
         _check(len(initial) == 262 and reference_observation == initial, f"{case}: first observation")
         with gzip.open(root / result["step_trace"], "rt", encoding="utf-8") as file:
             rows = [json.loads(line) for line in file]
+        if continuous:
+            _check(result["action_space_type"] == "Box" and rows[0]["requested_action"] is None,
+                   f"{case}: continuous evaluation metadata")
+            predicted, _ = continuous_models[model].predict(np.asarray(initial, dtype=np.float32), deterministic=True)
+            _check(predicted.tolist() == rows[1]["requested_action"], f"{case}: saved model first action")
         _check(math.isclose(rows[0]["speed_kmh"], key[2], abs_tol=1e-4),
                f"{case}: initial speed")
         _check(len(rows) == 1 + result["episodes"][0]["episode_length"]
@@ -109,6 +135,13 @@ def verify(root: Path) -> dict:
         for i, row in enumerate(rows):
             _check(row["step"] == i and row["map_seed"] == key[1], f"{case}: trace step {i}")
             if i:
+                if continuous:
+                    controls = row["requested_action"]
+                    applied = [row["steering"], row["accelerator"] - row["brake"]]
+                    _check(row["action_id"] is None and isinstance(controls, list) and len(controls) == 2
+                           and all(-1 <= v <= 1 for v in controls) and controls == applied,
+                           f"{case}: steering and pedal at {i}")
+                    fractional_controls += int(any(v not in (-1, 0, 1) for v in controls))
                 actual = row["reward_total"]
                 effective = math.fsum(row["reward_" + term] for term in
                                       ("progress", "speed", "lateral_accel", "prediction", "terminal"))
@@ -138,7 +171,8 @@ def verify(root: Path) -> dict:
     with (root / "report/ppo_metrics.csv").open(encoding="utf-8") as file:
         _check(len(list(csv.DictReader(file))) == sum(rollouts.values()), "PPO metrics row count")
     return {"status": "passed", "final_model_sha256": models, "rollout_updates": rollouts,
-            "profile_sha256": profile_sha, "lookahead_settings": lookahead,
+            "profile_sha256": profile_sha, "lookahead_settings": lookahead, "action_space": action_space,
+            "steps_with_fractional_controls": fractional_controls if continuous else None,
             "evaluated_prediction_steps": prediction_samples, "max_prediction_reward_difference": max_prediction_difference,
             "max_five_term_reward_difference": max_reward_difference,
             "training_seed_transitions": usage, "initial_observation_groups": len(reset_observations),

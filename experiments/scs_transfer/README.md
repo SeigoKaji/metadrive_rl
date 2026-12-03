@@ -69,3 +69,27 @@ SCS_TRANSFER_PROFILE=experiments/scs_transfer/profiles/w0p6.toml \
 | ゴール到達 / 全条件 | 0/33 | 0/33 |
 
 全33条件が時間切れで終了し、うち30条件は両重みで全ステップの操作・位置・方位・速度も一致しました。各重みの学習乱数は1種類です。
+
+## 重み0.6で離散行動と連続行動を比較
+
+`experiments/scs_transfer/profiles/w0p6_continuous.toml` は、離散0.6の設定から `discrete_action` だけを `false` に変えたプロファイルです。連続PPOは操舵と符号付きペダルの2値を出力します。各値の範囲は −1〜1 で、ペダルは正がアクセル、負がブレーキです。評価では方策の平均をこの範囲にクリップします。PとAはそれぞれ新規学習し、Cの4条件は今回学習した連続Pを共通の初期モデルに使います。
+
+```bash
+SCS_TRANSFER_PROFILE=experiments/scs_transfer/profiles/w0p6_continuous.toml \
+  .venv/bin/python -B -m experiments.scs_transfer.run --jobs 3 \
+  --output-root outputs/scs_transfer_w0p6_continuous --compare-actions-to outputs/scs_transfer_w0p6
+```
+
+結果は `outputs/scs_transfer_w0p6_continuous/report/action_comparison.html` で離散版と1条件ずつ比較できます。同じフォルダの `driving_walkthrough.html` は映像付き解説、`gifs.html` は33条件の走行、`analysis.html` は学習と評価の詳細です。メディアは出力フォルダからの相対パスで参照します。
+
+### 2026-12-03 の連続行動での走行結果
+
+最終33条件では、離散と連続の双方で旋回進入・通過・ゴール到達が0件でした。連続PはSCSの学習済み3道路・未学習2道路すべてで発進し、約9.5～9.8 m前進したところで道路を逸脱しました。
+
+| 最終評価 | 離散0.6 | 連続0.6 |
+|---|---|---|
+| PのSCS 5条件 | 発進地点で時間切れ5 | 道路逸脱5 |
+| A・CのSXS 8条件 | 発進地点で時間切れ4、交差点手前で時間切れ4 | 交差点進入前の道路逸脱8 |
+| CのSCS再評価20条件 | 発進地点で時間切れ20 | 道路逸脱15、カーブ手前で時間切れ5 |
+
+連続版で時間切れになった5条件はいずれもC-04を初速0 km/hでSCS再評価した走行です。途中評価では、Pの147,456遷移時点で学習済みシード5・10のカーブに進入し、両方とも通過前に道路を逸脱しました。各方式で学習乱数は1種類、各条件の最終評価は決定論的な1走行です。

@@ -29,7 +29,7 @@ METADATA_FIELDS = (
     "case_id", "stage", "experiment_id", "map", "map_seed", "classification", "checkpoint",
     "training_map", "training_map_seeds", "pretraining_map_seeds", "training_initial_speed_kmh",
     "evaluation_initial_speed_kmh", "pretrained", "scs_timesteps", "sxs_timesteps",
-    "evaluation_episodes", "deterministic", "gif", "timeseries_plot", "trajectory_plot",
+    "evaluation_episodes", "deterministic", "action_space_type", "gif", "timeseries_plot", "trajectory_plot",
 )
 NON_METRIC_FIELDS = {
     "control_dt_s", "physics_dt_s", "evaluation_seed", "elapsed_seconds", "metrics_version",
@@ -114,6 +114,11 @@ def stored_config(root: Path) -> dict:
             return read_json(path)
     preflight = read_json(root / "preflight" / "preflight.json")
     return {"environment": preflight.get("effective_config", {})}
+
+
+def action_mode(environment: dict) -> str | None:
+    space = environment.get("action_space", {}).get("type")
+    return {"Box": "連続行動", "Discrete": "離散行動"}.get(space)
 
 
 def display_path(path: Path) -> str:
@@ -699,6 +704,8 @@ def _audit_context(directory: Path, config: dict, profile: Path | None) -> str:
     environment = config.get("environment", {})
     lookahead = environment.get("lookahead", {})
     rows = (
+        ("操作方式", action_mode(environment)),
+        ("行動空間", config.get("ppo", {}).get("action_space")),
         ("先読みモデル", lookahead.get("prediction_motion_model")),
         ("先読み誤差重み", lookahead.get("prediction_reward_weight")),
         ("先読み時間 [s]", lookahead.get("lookahead_time_s")),

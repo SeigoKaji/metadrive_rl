@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import deque
 import csv
 import fcntl
 import gzip
@@ -26,6 +27,7 @@ from evaluation_visualization import (
     ACTION_HISTORY_SECONDS,
     ActionSwitchTracker,
     compose_telemetry_panel,
+    decode_continuous_action,
     decode_discrete_action,
     derive_timing,
     make_step_telemetry,
@@ -159,7 +161,6 @@ def _record(
     error = math.fsum(terms.values()) - (0.0 if reward is None else reward)
     if abs(error) > 1e-8:
         raise RuntimeError(f"{case.id}, step {step}: environment reward mismatch {error}")
-    requested_action = None if decoded_action is None else decoded_action.action_id
     steering = None if decoded_action is None else float(info.get("steering", decoded_action.steering))
     pedal = None if decoded_action is None else float(info.get("acceleration", decoded_action.throttle_brake))
     navigation = vehicle.navigation
@@ -168,7 +169,9 @@ def _record(
     return {
         "episode": 1, "step": step, "time_s": step * dt, "map_seed": int(info["env_seed"]),
         "x_m": state["position_xy"][0], "y_m": state["position_xy"][1],
-        "heading_rad": state["heading_theta"], "action_id": requested_action,
+        "heading_rad": state["heading_theta"],
+        "action_id": None if decoded_action is None else decoded_action.action_id,
+        "requested_action": None if decoded_action is None else [decoded_action.steering, decoded_action.throttle_brake],
         "steering": steering,
         "accelerator": None if pedal is None else max(0.0, pedal),
         "brake": None if pedal is None else max(0.0, -pedal),
@@ -252,6 +255,8 @@ def _reset_panel(row, timing, horizon):
 
 def _rollout(model, env, case: Case, frame_directory: Path | None):
     host = env.unwrapped
+    discrete = bool(host.config["discrete_action"])
+    decode_action = decode_discrete_action if discrete else decode_continuous_action
     timing = derive_timing(host.config)
     dt = timing.action_duration_seconds
     horizon = int(host.config["horizon"])
@@ -263,14 +268,16 @@ def _rollout(model, env, case: Case, frame_directory: Path | None):
                     terminated=False, truncated=False, vehicle=host.agent)]
     if not math.isclose(rows[0]["speed_kmh"], case.speed_kmh, abs_tol=1e-4):
         raise RuntimeError(f"{case.id}: reset did not produce the requested speed: {rows[0]['speed_kmh']}")
-    tracker = ActionSwitchTracker(history_length=math.ceil(ACTION_HISTORY_SECONDS / dt))
+    history_length = math.ceil(ACTION_HISTORY_SECONDS / dt)
+    tracker = ActionSwitchTracker(history_length=history_length) if discrete else None
+    history = deque(maxlen=history_length)
     frames = EpisodeFrames(host, env.geometry, frame_directory) if frame_directory is not None else None
     if frames is not None:
         frames.capture(_reset_panel(rows[0], timing, horizon), [])
     accumulated = 0.0
     while True:
         action, _ = model.predict(observation, deterministic=True)
-        decoded = decode_discrete_action(action, host.config)
+        decoded = decode_action(action, host.config)
         observation, reward, terminated, truncated, info = env.step(action)
         reward = float(reward)
         accumulated += reward
@@ -278,7 +285,7 @@ def _rollout(model, env, case: Case, frame_directory: Path | None):
         rows.append(_record(info, case, step=step, dt=dt, reward=reward, terminated=bool(terminated),
                             truncated=bool(truncated), vehicle=host.agent, decoded_action=decoded))
         if frames is not None:
-            switches, rate = tracker.observe(decoded.action_id, sim_time_seconds=step * dt)
+            switches, rate = tracker.observe(decoded.action_id, sim_time_seconds=step * dt) if tracker else (0, 0.0)
             telemetry = make_step_telemetry(
                 episode=1, scenario_seed=case.map_seed, step=step, horizon=horizon, timing=timing,
                 decoded_action=decoded, info=info, reward=reward, cumulative_reward=accumulated,
@@ -286,7 +293,7 @@ def _rollout(model, env, case: Case, frame_directory: Path | None):
                 action_switch_count=switches, action_switches_per_second=rate,
             )
             preview = info["lookahead_learning"]["pre_step"]["preview"]
-            history = [decode_discrete_action(action_id, host.config) for action_id in tracker.history]
+            history.append(decoded)
             frames.capture(telemetry, history, preview["q_xy"] if preview["preview_valid"] else None)
         if terminated or truncated:
             break
@@ -377,6 +384,10 @@ def _load_policy(checkpoint: Path):
     return model
 
 
+def _action_space_type() -> str:
+    return "Discrete" if base_selection().profile.train_env_config["discrete_action"] else "Box"
+
+
 def _evaluate(case: Case, root: Path, *, record_media: bool) -> dict[str, Any]:
     from stable_baselines3.common.utils import check_for_correct_spaces
 
@@ -387,10 +398,12 @@ def _evaluate(case: Case, root: Path, *, record_media: bool) -> dict[str, Any]:
     if case.expected_sha256 and case.expected_sha256 != sha256:
         raise RuntimeError(f"{case.id}: ZIP does not match training metadata")
     metadata = case.metadata(root)
+    action_space_type = _action_space_type()
     cached_metrics = None
     if destination.is_file():
         existing = json.loads(destination.read_text(encoding="utf-8"))
         if (existing.get("metrics_version") == METRICS_VERSION and existing.get("model_sha256") == sha256
+                and existing.get("action_space_type", "Discrete") == action_space_type
                 and all(existing.get(k) == v for k, v in metadata.items())
                 and (root / existing["step_trace"]).is_file()):
             if not record_media or all(existing[k] and (root / existing[k]).is_file()
@@ -403,17 +416,24 @@ def _evaluate(case: Case, root: Path, *, record_media: bool) -> dict[str, Any]:
     gif = timeseries = trajectory = gif_verification = None
     try:
         check_for_correct_spaces(env, model.observation_space, model.action_space)
+        if type(env.action_space).__name__ != action_space_type:
+            raise RuntimeError(f"{case.id}: unexpected action space {env.action_space}")
         if model.get_vec_normalize_env() is not None:
             raise RuntimeError(f"{case.id}: unexpected VecNormalize")
         with TemporaryDirectory(prefix="scs-transfer-frames-") as scratch:
             rows, episode, timing, reset_state, frames = _rollout(
                 model, env, case, Path(scratch) if record_media else None,
             )
-            if cached_metrics is not None and (
-                reset_state != cached_metrics["initial_observation"]
-                or _json_value(rows) != _read_step_trace(root, cached_metrics)
-            ):
-                raise RuntimeError(f"{case.id}: representative media rollout differs from saved evaluation")
+            if cached_metrics is not None:
+                reference_rows = _read_step_trace(root, cached_metrics)
+                if "action_space_type" not in cached_metrics:
+                    # Discrete traces from before this field already record the integer ID.
+                    comparison_rows = [{key: value for key, value in row.items() if key != "requested_action"}
+                                       for row in rows]
+                else:
+                    comparison_rows = rows
+                if reset_state != cached_metrics["initial_observation"] or _json_value(comparison_rows) != reference_rows:
+                    raise RuntimeError(f"{case.id}: representative media rollout differs from saved evaluation")
             if frames is not None:
                 gif = directory / "episode_0001.gif"
                 timeseries = directory / "timeseries.png"
@@ -449,7 +469,7 @@ def _evaluate(case: Case, root: Path, *, record_media: bool) -> dict[str, Any]:
     tmp.replace(step_trace)
     result = {
         **metadata, **aggregate_episodes([episode]), **media,
-        "metrics_version": METRICS_VERSION, "model_sha256": sha256,
+        "metrics_version": METRICS_VERSION, "model_sha256": sha256, "action_space_type": action_space_type,
         "deterministic": True, "evaluation_seed": EVALUATION_SEED, "status": "success",
         "vec_observation_normalization": False, "vec_reward_normalization": False,
         "physics_dt_s": timing.physics_step_seconds, "control_dt_s": timing.action_duration_seconds,
@@ -600,17 +620,24 @@ def _deterioration_pairs(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for (experiment, map_name, seed, speed), history in histories.items():
         latest_pass = None
         latest_entry = None
+        latest_diagnostic_entry = None
         pairs = {}
         ranked = sorted(history, key=lambda row: row["scs_timesteps"] + row["sxs_timesteps"])
         for result in ranked:
             episode = result["episodes"][0]
+            entered = episode["turn_enter_speed_kmh"] is not None
             if episode["turn_stop"] and latest_pass is not None:
                 pairs["turn_pass_to_turn_stop"] = (latest_pass, result)
             if _terminal_stop(episode) is not None and latest_entry is not None:
                 pairs["turn_entry_to_stopped_timeout"] = (latest_entry, result)
+            if result["stage"] == "diagnostics":
+                if entered:
+                    latest_diagnostic_entry = result
+            elif latest_diagnostic_entry is not None and not entered and episode["termination_reason"] == "out_of_road":
+                pairs["turn_entry_to_pre_turn_out_of_road"] = (latest_diagnostic_entry, result)
             if episode["turn_pass"] and not episode["turn_stop"]:
                 latest_pass = result
-            if episode["turn_enter_speed_kmh"] is not None and not episode["stopped_until_timeout"]:
+            if entered and not episode["stopped_until_timeout"]:
                 latest_entry = result
         for kind, (before, after) in pairs.items():
             before_episode = before["episodes"][0]

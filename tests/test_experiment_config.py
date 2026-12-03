@@ -898,6 +898,13 @@ def test_loader_rejects_action_settings_unsupported_by_evaluation(
         load_experiment_config(path)
 
 
+def test_continuous_action_opt_in_applies_to_training_and_evaluation(tmp_path: Path) -> None:
+    path = _write_config(tmp_path, VALID_TOML.replace("discrete_action = true", "discrete_action = false", 1))
+    profile = load_experiment_config(path, allow_continuous_actions=True).profile
+    assert profile.train_env_config["discrete_action"] is False
+    assert profile.evaluation_env_config["discrete_action"] is False
+
+
 @pytest.mark.parametrize(
     ("before", "after", "match"),
     [
