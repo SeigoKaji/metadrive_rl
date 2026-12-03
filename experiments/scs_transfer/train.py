@@ -30,12 +30,14 @@ from evaluation_results import _termination_reason
 from lookahead_learning.checkpoint import set_lookahead_model_metadata, validate_lookahead_model_metadata
 from train import _runtime_versions, _sha256_file, _write_json
 
+from . import round6_settings
 from .environment import BASE_PROFILE, base_selection, env_description, make_env
 
 
 DEFAULT_OUTPUT = Path("outputs/scs_transfer")
 ROLLOUT_STEPS = 4096
 SMOKE_ROLLOUT_STEPS = 512
+ROUND6_SMOKE_ROLLOUT_STEPS = 8
 EPSILON = 1e-8
 
 
@@ -62,6 +64,7 @@ UPDATE_FIELDS = (
     "mean_episode_reward", "mean_episode_length", "value_loss", "explained_variance",
     "entropy", "approx_kl", "clip_fraction", "policy_gradient_loss", "learning_rate", "fps",
 )
+ROUND6_UPDATE_FIELDS = ("gradient_updates_this_rollout", "gradient_updates")
 EPISODE_FIELDS = (
     "experiment_id", "stage_timesteps", "worker", "env_seed", "episode_length",
     "episode_reward", "goal_reached", "turn_stopped", "lane_maintained",
@@ -208,8 +211,26 @@ class RecordedPPO(PPO):
             self.recorder(self)
 
 
+class Round6PPO(RecordedPPO):
+    """Measure the number of completed optimizer steps for each rollout."""
+
+    gradient_updates_this_rollout = 0
+
+    def train(self) -> None:
+        self.gradient_updates_this_rollout = 0
+
+        def count_step(_optimizer, _args, _kwargs):
+            self.gradient_updates_this_rollout += 1
+
+        hook = self.policy.optimizer.register_step_post_hook(count_step)
+        try:
+            super().train()
+        finally:
+            hook.remove()
+
+
 class TrainingRun:
-    def __init__(self, condition: Condition, root: Path, resume: bool, smoke: bool):
+    def __init__(self, condition: Condition, root: Path, resume: bool, smoke: bool, trial: str | None = None):
         self.condition = condition
         self.root = root
         self.run_dir = root / condition.id
@@ -219,6 +240,7 @@ class TrainingRun:
         self.final_model = self.run_dir / "final.zip"
         self.resume = resume
         self.smoke = smoke
+        self.trial = trial
         profile = base_selection().profile
         self.training = profile.training_config
         self.eval_config = profile.evaluation_defaults
@@ -226,15 +248,35 @@ class TrainingRun:
         self.n_envs = int(self.training["num_envs"])
         self.seed = int(self.training["seed"])
         self.n_steps = SMOKE_ROLLOUT_STEPS if smoke else ROLLOUT_STEPS
-        self.rollout_size = self.n_envs * self.n_steps
-        self.requested = self.rollout_size if smoke else condition.requested_total_timesteps
+        self.learning_rate_schedule = "constant"
         self.ppo_kwargs = {
             **{key: self.training[key] for key in PPO_COMMON_SCALAR_KEYS},
             "learning_rate": 0.0003,
             "batch_size": 64,
             "n_epochs": 10,
-            "n_steps": self.n_steps,
         }
+        self.final_learning_rate = self.ppo_kwargs["learning_rate"]
+        if trial is not None:
+            if not condition.id.startswith("A-"):
+                raise ValueError("The round 6 trials use only the SXS A series")
+            if (profile.train_env_config["discrete_action"]
+                    or self.lookahead_config["prediction_reward_weight"] != 0.6):
+                raise ValueError("Set SCS_TRANSFER_PROFILE to the round 4 continuous PPO profile at weight 0.6")
+            settings = round6_settings.TRIALS[trial]
+            self.n_envs = round6_settings.NUM_ENVS
+            self.n_steps = ROUND6_SMOKE_ROLLOUT_STEPS if smoke else round6_settings.N_STEPS
+            self.final_learning_rate = settings.final_learning_rate
+            self.ppo_kwargs.update(batch_size=settings.batch_size, n_epochs=settings.n_epochs,
+                                   learning_rate=round6_settings.INITIAL_LEARNING_RATE)
+            if self.final_learning_rate != self.ppo_kwargs["learning_rate"]:
+                self.learning_rate_schedule = "linear_by_rollout"
+        self.ppo_kwargs["n_steps"] = self.n_steps
+        self.rollout_size = self.n_envs * self.n_steps
+        self.requested = condition.requested_total_timesteps
+        if smoke:
+            self.requested = self.rollout_size if trial is None else 2 * self.rollout_size
+        self.expected_rollouts = (self.requested + self.rollout_size - 1) // self.rollout_size
+        self.expected_steps = self.expected_rollouts * self.rollout_size
         self.history: list[dict] = []
         self.started_at = time.perf_counter()
         self.elapsed_before_resume = 0.0
@@ -266,8 +308,12 @@ class TrainingRun:
         latest = self.history[-1] if self.history else {}
         update = latest.get("update", {})
         step = update.get("stage_timesteps", 0)
+        trial_details = {}
+        if self.trial is not None:
+            trial_details = {"trial": self.trial, "gradient_updates": update.get("gradient_updates", 0)}
         _write_json(self.summary_path, {
             **asdict(self.condition),
+            **trial_details,
             "status": status,
             "smoke": self.smoke,
             "requested_total_timesteps": self.requested,
@@ -283,7 +329,8 @@ class TrainingRun:
         })
 
     def _refresh_csv(self) -> None:
-        _write_csv(self.run_dir / "ppo_updates.csv", UPDATE_FIELDS, [entry["update"] for entry in self.history])
+        fields = UPDATE_FIELDS if self.trial is None else (*UPDATE_FIELDS, *ROUND6_UPDATE_FIELDS)
+        _write_csv(self.run_dir / "ppo_updates.csv", fields, [entry["update"] for entry in self.history])
         _write_csv(self.run_dir / "training_episodes.csv", EPISODE_FIELDS, [
             row for entry in self.history for row in entry["episodes"]
         ])
@@ -325,6 +372,10 @@ class TrainingRun:
         }
         if not math.isfinite(update["explained_variance"]):
             update["explained_variance"] = None
+        if isinstance(model, Round6PPO):
+            previous_total = self.history[-1]["update"]["gradient_updates"] if self.history else 0
+            update["gradient_updates_this_rollout"] = model.gradient_updates_this_rollout
+            update["gradient_updates"] = previous_total + model.gradient_updates_this_rollout
         if sum(row["steps"] for row in self.ledger.usage.values()) != step:
             raise RuntimeError("Logged scenario transitions differ from SB3 num_timesteps")
         checkpoint = self.checkpoints / f"{step:08d}.zip"
@@ -367,8 +418,18 @@ class TrainingRun:
         return source
 
     def _effective(self, model: PPO, environment: dict, source: Path | None) -> dict:
+        trial_details = {}
+        trial_ppo = {}
+        if self.trial is not None:
+            trial_details = {"trial": self.trial}
+            trial_ppo = {
+                "learning_rate_final": self.final_learning_rate,
+                "planned_rollouts": self.expected_rollouts,
+                "planned_gradient_updates_per_rollout": self.rollout_size // model.batch_size * model.n_epochs,
+            }
         return {
             "condition": asdict(self.condition),
+            **trial_details,
             "environment": environment,
             "smoke": self.smoke,
             "requested_total_timesteps": self.requested,
@@ -376,12 +437,13 @@ class TrainingRun:
             "profile": str(BASE_PROFILE),
             "ppo": {
                 **self.ppo_kwargs,
+                **trial_ppo,
                 "policy": self.training["policy"],
                 "num_envs": self.n_envs,
                 "device": str(model.device),
                 "rl_seed": self.seed,
                 "ppo_seed_argument": None,
-                "learning_rate_schedule": "constant",
+                "learning_rate_schedule": self.learning_rate_schedule,
                 "clip_range_vf": model.clip_range_vf,
                 "use_sde": model.use_sde,
                 "sde_sample_freq": model.sde_sample_freq,
@@ -414,10 +476,16 @@ class TrainingRun:
 
     def _create_model(self, env: SubprocVecEnv, source: Path | None) -> PPO:
         device = str(self.training["device"])
+        model_class = RecordedPPO if self.trial is None else Round6PPO
         if self.history:
             step = self.history[-1]["update"]["stage_timesteps"]
-            return RecordedPPO.load(self.checkpoints / f"{step:08d}.zip", env=env, device=device)
-        model = RecordedPPO(self.training["policy"], env, device=device, **self.ppo_kwargs)
+            return model_class.load(self.checkpoints / f"{step:08d}.zip", env=env, device=device)
+        ppo_kwargs = self.ppo_kwargs.copy()
+        if self.learning_rate_schedule == "linear_by_rollout":
+            ppo_kwargs["learning_rate"] = round6_settings.LinearRolloutLearningRate(
+                self.final_learning_rate, self.expected_rollouts
+            )
+        model = model_class(self.training["policy"], env, device=device, **ppo_kwargs)
         set_lookahead_model_metadata(model, self.lookahead_config)
         if source is not None:
             pretrained = PPO.load(source, device=device)
@@ -444,14 +512,18 @@ class TrainingRun:
         with _run_lock(self.run_dir):
             if not self.resume and any(path.name != ".training.lock" for path in self.run_dir.iterdir()):
                 raise FileExistsError(f"Use --resume for previously started runs: {self.run_dir}")
+            if self.config_path.exists():
+                config = _read_json(self.config_path)
+                if config.get("trial") != self.trial:
+                    raise ValueError(f"Trial differs from {self.config_path}. Use a new --output-root.")
+                if config["environment"]["source"]["sha256"] != base_selection().source_sha256:
+                    raise ValueError(f"Source TOML differs from {self.config_path}. Use a new --output-root.")
             if self.summary_path.exists():
                 previous = _read_json(self.summary_path)
+                if previous.get("trial") != self.trial:
+                    raise ValueError(f"Trial differs from {self.summary_path}. Use a new --output-root.")
                 if previous["smoke"] != self.smoke:
                     raise ValueError("A smoke run and a regular run cannot share the same directory")
-                if self.config_path.exists():
-                    saved_source = _read_json(self.config_path)["environment"]["source"]
-                    if saved_source["sha256"] != base_selection().source_sha256:
-                        raise ValueError(f"Source TOML differs from {self.config_path}. Use a new --output-root.")
                 if previous["status"] == "success":
                     if _sha256_file(self.final_model) != previous["model_sha256"]:
                         raise RuntimeError(f"Completed model digest is invalid: {self.final_model}")
@@ -503,7 +575,10 @@ class TrainingRun:
             actual = int(model.num_timesteps)
             self.ledger = TransitionLedger(self.condition, self.n_envs, float(metadata["control_dt"]), usage)
             self._refresh_csv()
-            remaining = self.requested - actual
+            # The trial schedule ends on a complete rollout even when the
+            # requested number of transitions is not a multiple of its size.
+            learn_target = self.requested if self.trial is None else self.expected_steps
+            remaining = learn_target - actual
             if remaining > 0:
                 session_dir = self.run_dir / "logs" / f"from_{actual:08d}_{time.time_ns()}"
                 logger = configure(str(session_dir), ["stdout", "tensorboard"])
@@ -513,11 +588,10 @@ class TrainingRun:
                 model.learn(total_timesteps=remaining, callback=self.ledger,
                             reset_num_timesteps=not self.history,
                             log_interval=int(self.training["log_interval"]))
-            expected = ((self.requested + self.rollout_size - 1) // self.rollout_size) * self.rollout_size
-            if int(model.num_timesteps) != expected:
-                raise RuntimeError(f"{self.condition.id}: expected {expected} optimized transitions")
+            if int(model.num_timesteps) != self.expected_steps:
+                raise RuntimeError(f"{self.condition.id}: expected {self.expected_steps} optimized transitions")
             pending = self.final_model.with_suffix(".tmp.zip")
-            shutil.copyfile(self.checkpoints / f"{expected:08d}.zip", pending)
+            shutil.copyfile(self.checkpoints / f"{self.expected_steps:08d}.zip", pending)
             reloaded = PPO.load(pending, device=str(model.device))
             validate_lookahead_model_metadata(reloaded, self.lookahead_config)
             if _weights_sha256(model.policy) != _weights_sha256(reloaded.policy):
@@ -535,16 +609,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--id", action="append", choices=(*CONDITIONS, "all"), required=True)
     parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--trial", choices=round6_settings.TRIALS, help="Use a round 6 PPO hyperparameter trial")
     parser.add_argument("--resume", action="store_true", help="Continue from the last fully updated checkpoint")
-    parser.add_argument("--smoke", action="store_true", help="Use one 512-step rollout on a separate output root")
+    parser.add_argument("--smoke", action="store_true",
+                        help="Run one 512-step rollout, or two 8-step rollouts with --trial")
     args = parser.parse_args(argv)
-    if args.smoke and args.output_root.resolve() == DEFAULT_OUTPUT.resolve():
-        parser.error("--smoke requires a separate --output-root")
-    ids = list(CONDITIONS) if "all" in args.id else list(dict.fromkeys(args.id))
+    if (args.smoke or args.trial is not None) and args.output_root.resolve() == DEFAULT_OUTPUT.resolve():
+        parser.error("--smoke and --trial require a separate --output-root")
+    supported_ids = list(CONDITIONS) if args.trial is None else [name for name in CONDITIONS if name.startswith("A-")]
+    if any(name not in supported_ids and name != "all" for name in args.id):
+        parser.error("--trial supports only A-01 through A-04")
+    ids = supported_ids if "all" in args.id else list(dict.fromkeys(args.id))
     torch.set_num_threads(1)
     for condition_id in ids:
         try:
-            TrainingRun(CONDITIONS[condition_id], args.output_root, args.resume, args.smoke).run()
+            TrainingRun(CONDITIONS[condition_id], args.output_root, args.resume, args.smoke, args.trial).run()
         except KeyboardInterrupt:
             print(f"{condition_id} interrupted; the last saved update can be resumed", file=sys.stderr)
             return 130
