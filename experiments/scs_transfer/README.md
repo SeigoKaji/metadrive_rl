@@ -8,6 +8,8 @@
 
 ## 実施順8　Xの右折・左折
 
+[第8回の途中結果ZIP](../../docs/round8_artifacts/round8_progress.zip)には、7モデル・133走行の評価を収録しています。会社PCでは展開後、直下の `index.html` から結果とコース図を開けます。
+
 右折は道路seed 0の右端車線（番号2）、左折は道路seed 5の左端車線（番号0）から、各30 km/hで発進します。どちらも旋回入口は発進地点から45 m先です。試験D・Aの256幅を両方向で独立に学習し、方向ごとに選定した試験で経路5点を追加します。幅の比較用に同じX・同じ車線からD・Aの64幅も新規学習します。計10モデルとも学習乱数seedは0、指定600,000遷移、実収集622,592遷移です。
 
 [学習・評価結果と最終走行GIF](../../outputs/ppo_round8/report/index.html) · [コースと発進車線の比較図](../../outputs/ppo_round8/seed_preview/index.html) · [入力・報酬・終了条件の事前確認](../../outputs/ppo_round8/lane_preflight.json)
