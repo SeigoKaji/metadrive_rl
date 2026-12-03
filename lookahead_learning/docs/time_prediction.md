@@ -309,7 +309,7 @@ lateral_error_m、du、steering_rate、prediction_episode.valid_time_ratio、停
 減速・停止や幾何無効化で罰を減らす可能性があります。成功・進捗・速度・横ずれ・操舵変化・無効率で比較し、
 学習改善や最適方策不変性は保証しません。
 
-再現用の通常コマンド（既存環境で実行。学習は300,000stepのため軽量検証とは別）:
+以下のコマンドは既存環境で通常学習または評価を実行します。等加速度と横加速度を併用する設定の通常学習は600,000ステップ、ほかの掲載例は300,000ステップです。
 
 ```bash
 python train.py --config lookahead_learning/examples/distance.toml

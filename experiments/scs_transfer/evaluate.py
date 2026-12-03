@@ -1,0 +1,700 @@
+"""Evaluate the fixed final and intermediate PPO checkpoints."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import fcntl
+import gzip
+import json
+import math
+import time
+import traceback
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any
+
+import numpy as np
+
+from .telemetry import REWARD_TERMS, STOP_SPEED_KMH, aggregate_episodes, reward_windows, summarize_episode
+from .train import CONDITIONS, DEFAULT_OUTPUT
+from .environment import base_selection, make_env
+from evaluate import _sha256_file
+from evaluation_results import _json_value, _termination_reason, _write_json, _write_jsonl_record
+from evaluation_visualization import (
+    ACTION_HISTORY_SECONDS,
+    ActionSwitchTracker,
+    compose_telemetry_panel,
+    decode_discrete_action,
+    derive_timing,
+    make_step_telemetry,
+    overlay_lookahead_bev,
+    read_runtime_road_metrics,
+)
+from input_attribution.visuals import render_rollout_gif
+
+SCS_SEEDS = (1, 5, 10, 2, 9)
+EVALUATION_EPISODES = 1
+EVALUATION_SEED = 0
+SCREEN_SIZE = (520, 570)
+METRICS_VERSION = 3
+
+
+@dataclass(frozen=True)
+class Case:
+    experiment: str
+    map_name: str
+    map_seed: int
+    speed_kmh: int
+    stage: str
+    checkpoint: Path
+    scs_timesteps: int
+    sxs_timesteps: int
+    suffix: str = ""
+    expected_sha256: str | None = None
+
+    @property
+    def id(self) -> str:
+        return f"{self.experiment}-{self.map_name}-{self.map_seed}{self.suffix}"
+
+    @property
+    def classification(self) -> str:
+        if self.map_name == "SXS":
+            return "sxs"
+        return "seen" if self.map_seed in CONDITIONS["P"].map_seeds else "unseen"
+
+    def metadata(self, root: Path) -> dict[str, Any]:
+        condition = CONDITIONS[self.experiment]
+        return {
+            "case_id": self.id, "stage": self.stage, "experiment_id": self.experiment,
+            "map": self.map_name, "map_seed": self.map_seed, "classification": self.classification,
+            "checkpoint": self.checkpoint.relative_to(root).as_posix(),
+            "training_map": condition.map_name,
+            "training_map_seeds": list(condition.map_seeds),
+            "pretraining_map_seeds": list(CONDITIONS["P"].map_seeds) if self.scs_timesteps else [],
+            "training_initial_speed_kmh": condition.speed_kmh,
+            "evaluation_initial_speed_kmh": self.speed_kmh,
+            "pretrained": condition.pretrained,
+            "scs_timesteps": self.scs_timesteps, "sxs_timesteps": self.sxs_timesteps,
+        }
+
+
+def _training_summary(root: Path, experiment: str) -> dict[str, Any] | None:
+    path = root / experiment / "training_summary.json"
+    if not path.is_file():
+        return None
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if data["status"] != "success":
+        return None
+    effective = json.loads((path.parent / "effective_config.json").read_text(encoding="utf-8"))
+    if effective["ppo"]["vec_normalize"] is not False:
+        raise RuntimeError(f"{experiment}: expected the base PPO configuration without VecNormalize")
+    return data
+
+
+def _cases(root: Path, models: list[str], diagnostics: bool) -> tuple[list[Case], list[str]]:
+    cases, missing = [], []
+    pretraining = _training_summary(root, "P")
+    for experiment in models:
+        summary = _training_summary(root, experiment)
+        if summary is None:
+            missing.append(experiment)
+            continue
+        condition = CONDITIONS[experiment]
+        directory = root / experiment
+        model = directory / "final.zip"
+        scs, sxs = int(summary["scs_timesteps"]), int(summary["sxs_timesteps"])
+        sha256 = summary["model_sha256"]
+        if experiment != "P":
+            sxs_seed = condition.map_seeds[0]
+            cases.append(Case(experiment, "SXS", sxs_seed, condition.speed_kmh,
+                              "comparison_sxs", model, scs, sxs, expected_sha256=sha256))
+        if experiment == "P" or condition.pretrained:
+            stage = "pretraining_scs" if experiment == "P" else "retention_scs"
+            cases.extend(Case(experiment, "SCS", seed, 0, stage, model, scs, sxs,
+                              expected_sha256=sha256) for seed in SCS_SEEDS)
+        if not diagnostics:
+            continue
+        # Intermediate SCS checkpoint diagnostics are restricted to the seen maps.
+        for checkpoint in sorted((directory / "checkpoints").glob("*.zip")):
+            if not checkpoint.stem.isdecimal():
+                continue
+            stage_steps = int(checkpoint.stem)
+            if not 0 < stage_steps < int(summary["actual_stage_timesteps"]):
+                continue
+            ledger_path = checkpoint.with_suffix(".json")
+            if not ledger_path.is_file():
+                continue
+            ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+            if ledger["update"]["stage_timesteps"] != stage_steps:
+                raise RuntimeError(f"checkpoint steps do not match its ledger: {checkpoint}")
+            for seed in condition.map_seeds:
+                cases.append(Case(experiment, condition.map_name, seed, condition.speed_kmh,
+                                  "diagnostics", checkpoint,
+                                  stage_steps if experiment == "P" else scs,
+                                  0 if experiment == "P" else stage_steps, f"-{checkpoint.stem}",
+                                  ledger["model_sha256"]))
+        if condition.pretrained and pretraining is not None:
+            cases.append(Case("P", "SXS", condition.map_seeds[0], condition.speed_kmh,
+                              "diagnostics", root / "P" / "final.zip",
+                              int(pretraining["scs_timesteps"]), 0, f"-via-{experiment}",
+                              pretraining["model_sha256"]))
+    return cases, missing
+
+
+def _record(
+    info: dict[str, Any], case: Case, *, step: int, dt: float, reward: float | None,
+    terminated: bool, truncated: bool, vehicle, decoded_action=None,
+) -> dict[str, Any]:
+    measured = info["scs_transfer"]
+    lookahead = info["lookahead_learning"]
+    state = lookahead["state_after"]
+    prediction = lookahead["prediction"]
+    turn = measured["turn_footprint"] if case.map_name == "SCS" else measured["intersection_footprint"]
+    phase = measured["turn_region"]
+    on_route_road = measured["on_route_road"]
+    region = "turn" if turn else phase if phase != "turn" and on_route_road else "outside"
+    terms = measured["rewards"]
+    error = math.fsum(terms.values()) - (0.0 if reward is None else reward)
+    if abs(error) > 1e-8:
+        raise RuntimeError(f"{case.id}, step {step}: environment reward mismatch {error}")
+    requested_action = None if decoded_action is None else decoded_action.action_id
+    steering = None if decoded_action is None else float(info.get("steering", decoded_action.steering))
+    pedal = None if decoded_action is None else float(info.get("acceleration", decoded_action.throttle_brake))
+    navigation = vehicle.navigation
+    reference_lanes = navigation.current_ref_lanes
+    reward_lane = vehicle.lane if vehicle.lane in reference_lanes else reference_lanes[0]
+    return {
+        "episode": 1, "step": step, "time_s": step * dt, "map_seed": int(info["env_seed"]),
+        "x_m": state["position_xy"][0], "y_m": state["position_xy"][1],
+        "heading_rad": state["heading_theta"], "action_id": requested_action,
+        "steering": steering,
+        "accelerator": None if pedal is None else max(0.0, pedal),
+        "brake": None if pedal is None else max(0.0, -pedal),
+        "speed_kmh": measured["speed_kmh"], "previous_speed_kmh": measured["previous_speed_kmh"],
+        "acceleration_mps2": measured["acceleration_mps2"],
+        "measured_lateral_accel_mps2": measured["measured_lateral_accel_mps2"],
+        "required_lateral_accel_mps2": measured["required_lateral_accel_mps2"],
+        "prediction_error_m": measured["prediction_error_m"],
+        "prediction_acceleration_mps2": prediction["acceleration_mps2"],
+        "predicted_position_xy": prediction["predicted_xy"], "prediction_goal_xy": prediction["goal_xy"],
+        "prediction_s_proj_m": prediction["s_proj_m"], "prediction_s_goal_m": prediction["s_goal_m"],
+        "prediction_distance_m": prediction["distance_m"],
+        "prediction_end_speed_mps": prediction["end_speed_mps"],
+        "prediction_skip_reason": prediction["skip_reason"],
+        "lateral_accel_skip_reason": lookahead["lateral_accel"]["skip_reason"],
+        "route_s_m": measured["reference_s_m"], "lateral_offset_m": measured["lateral_offset_m"],
+        "turn_start_s_m": measured["turn_start_s_m"], "turn_end_s_m": measured["turn_end_s_m"],
+        "in_target_lane": measured["in_target_lane"], "region": region, "turn_phase": phase,
+        "turn_footprint": measured["turn_footprint"], "intersection_footprint": measured["intersection_footprint"],
+        "on_route_road": on_route_road,
+        "vehicle_lane_index": vehicle.lane_index,
+        "navigation_reference_road": reference_lanes[0].index[:2],
+        "reward_lane_index": reward_lane.index,
+        "terminated": terminated, "truncated": truncated,
+        **{flag: bool(info.get(flag, False)) for flag in ("arrive_dest", "crash", "crash_vehicle",
+           "crash_object", "out_of_road", "max_step", "start_lane_departure", "wrong_lane_arrival")},
+        **{f"reward_{term}": amount if reward is not None else None for term, amount in terms.items()},
+        "reward_total": reward, "reward_abs_error": abs(error) if reward is not None else None,
+    }
+
+
+class EpisodeFrames:
+    """Apply the existing BEV and telemetry overlays before GIF encoding."""
+
+    def __init__(self, host, route, directory: Path):
+        self.host = host
+        self.route_xy = route.centerline
+        self.directory = directory
+        self.records: list[dict[str, Any]] = []
+        x_min, x_max, y_min, y_max = host.current_map.road_network.get_bounding_box()
+        span = max(x_max - x_min, y_max - y_min, 1.0) + 12
+        self.view = {
+            "mode": "topdown", "window": False, "screen_record": False, "num_stack": 10,
+            "screen_size": SCREEN_SIZE, "film_size": (600, 600),
+            "camera_position": ((x_min + x_max) / 2, (y_min + y_max) / 2),
+            "scaling": min(SCREEN_SIZE) / span, "draw_target_vehicle_trajectory": True,
+            "history_smooth": 4,
+        }
+
+    def capture(self, telemetry, history, preview=None) -> None:
+        from PIL import Image
+
+        frame = self.host.render(**self.view)
+        frame = overlay_lookahead_bev(
+            frame, self.host.top_down_renderer, route_xy=self.route_xy, preview_goal_xy=preview
+        )
+        panel = compose_telemetry_panel(frame, telemetry, history, decision_lookahead_valid=preview is not None)
+        name = f"frame_{telemetry['step']:04d}.png"
+        Image.fromarray(panel).save(self.directory / name, compress_level=1)
+        self.records.append({"step": telemetry["step"], "executed": True, "frame": name})
+
+    def save(self, destination: Path, dt: float) -> dict[str, Any]:
+        result = render_rollout_gif(self.records, self.directory, destination, dt)
+        if result.status != "complete":
+            raise RuntimeError(f"GIF {destination.name} failed: {result.errors}")
+        return {key: result.metadata[key] for key in (
+            "gif_frame_count", "source_frame_count", "duration_ms", "total_duration_seconds",
+            "correspondence",
+        )}
+
+
+def _reset_panel(row, timing, horizon):
+    return {
+        "step": 0, "horizon": horizon, "sim_time_seconds": 0.0, "interval_start_seconds": 0.0,
+        "physics_hz": timing.physics_hz, "control_hz": timing.control_hz, "speed_km_h": row["speed_kmh"],
+        "speed_m_s": row["speed_kmh"] / 3.6, "action_id": "—", "action_label": "Initial state",
+        "applied_steering": 0.0, "applied_throttle_brake": 0.0, "action_switch_count": 0,
+        "action_switches_per_second": 0.0, "step_reward": 0.0, "cumulative_reward": 0.0, "status": "RESET",
+    }
+
+
+def _rollout(model, env, case: Case, frame_directory: Path | None):
+    host = env.unwrapped
+    timing = derive_timing(host.config)
+    dt = timing.action_duration_seconds
+    horizon = int(host.config["horizon"])
+    observation, info = env.reset(seed=EVALUATION_SEED)
+    if int(info["env_seed"]) != case.map_seed:
+        raise RuntimeError(f"{case.id}: unexpected reset seed {info['env_seed']}")
+    reset_state = np.asarray(observation).tolist()
+    rows = [_record(info, case, step=0, dt=dt, reward=None,
+                    terminated=False, truncated=False, vehicle=host.agent)]
+    if not math.isclose(rows[0]["speed_kmh"], case.speed_kmh, abs_tol=1e-4):
+        raise RuntimeError(f"{case.id}: reset did not produce the requested speed: {rows[0]['speed_kmh']}")
+    tracker = ActionSwitchTracker(history_length=math.ceil(ACTION_HISTORY_SECONDS / dt))
+    frames = EpisodeFrames(host, env.geometry, frame_directory) if frame_directory is not None else None
+    if frames is not None:
+        frames.capture(_reset_panel(rows[0], timing, horizon), [])
+    accumulated = 0.0
+    while True:
+        action, _ = model.predict(observation, deterministic=True)
+        decoded = decode_discrete_action(action, host.config)
+        observation, reward, terminated, truncated, info = env.step(action)
+        reward = float(reward)
+        accumulated += reward
+        step = len(rows)
+        rows.append(_record(info, case, step=step, dt=dt, reward=reward, terminated=bool(terminated),
+                            truncated=bool(truncated), vehicle=host.agent, decoded_action=decoded))
+        if frames is not None:
+            switches, rate = tracker.observe(decoded.action_id, sim_time_seconds=step * dt)
+            telemetry = make_step_telemetry(
+                episode=1, scenario_seed=case.map_seed, step=step, horizon=horizon, timing=timing,
+                decoded_action=decoded, info=info, reward=reward, cumulative_reward=accumulated,
+                terminated=terminated, truncated=truncated, road=read_runtime_road_metrics(host.agent),
+                action_switch_count=switches, action_switches_per_second=rate,
+            )
+            preview = info["lookahead_learning"]["pre_step"]["preview"]
+            history = [decode_discrete_action(action_id, host.config) for action_id in tracker.history]
+            frames.capture(telemetry, history, preview["q_xy"] if preview["preview_valid"] else None)
+        if terminated or truncated:
+            break
+    reason = _termination_reason(terminated=terminated, truncated=truncated, flags=rows[-1])
+    episode = summarize_episode(rows, dt=dt, termination_reason=reason)
+    return rows, episode, timing, reset_state, frames
+
+
+def _plot_timeseries(rows, episode, destination: Path, title: str, horizon: float):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    t = [row["time_s"] for row in rows]
+    fig, axes = plt.subplots(6, 1, figsize=(9.6, 9.5), sharex=True, layout="constrained")
+    fig.suptitle(title)
+    series = (
+        (("speed_kmh", "Speed"),),
+        (("steering", "Steering"), ("accelerator", "Accelerator"), ("brake", "Brake")),
+        (("required_lateral_accel_mps2", "Reference demand"),
+         ("measured_lateral_accel_mps2", "Measured signed lateral")),
+        (("prediction_error_m", "Prediction error"), ("lateral_offset_m", "Signed lane offset")),
+        tuple((f"reward_{term}", term) for term in REWARD_TERMS if term not in {"terminal", "total"}),
+        (("reward_terminal", "terminal"), ("reward_total", "total")),
+    )
+    labels = ("Speed [km/h]", "Control [−1…1]", "Lateral accel. [m/s²]", "Error / offset [m]",
+              "Dense reward / step", "Reward / step")
+    for ax, entries, label in zip(axes, series, labels):
+        for key, name in entries:
+            ax.plot(t, [float("nan") if row[key] is None else row[key] for row in rows], label=name, lw=1.1)
+        for stop in episode["stops"]:
+            start = rows[max(0, stop["first_step"] - 1)]["time_s"]
+            end = rows[stop["last_step"]]["time_s"]
+            ax.axvspan(start, end, color="#c74032", alpha=.12)
+        ax.grid(alpha=.22)
+        ax.set_ylabel(label)
+        ax.legend(loc="upper right", ncol=3, fontsize=8)
+    axes[0].set_ylim(0, max(60, math.ceil(max(row["speed_kmh"] for row in rows) / 5) * 5))
+    axes[2].axhline(.8, color="#727272", lw=.8, ls=":")
+    axes[2].axhline(-.8, color="#727272", lw=.8, ls=":")
+    axes[-1].set_xlim(0, horizon)
+    axes[-1].set_xlabel("Elapsed simulation time [s] · red band = sustained stop")
+    fig.savefig(destination, dpi=145)
+    plt.close(fig)
+
+
+def _plot_trajectory(host, route, rows, episode, destination: Path, title: str):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(8, 5.6), layout="constrained")
+    graph = host.current_map.road_network.graph
+    for successors in graph.values():
+        for lanes in successors.values():
+            for lane in lanes:
+                path = np.asarray([lane.position(s, 0) for s in np.linspace(
+                    0.0, lane.length, max(2, math.ceil(lane.length / 2) + 1)
+                )])
+                ax.plot(*path.T, color="#d3d9e0", lw=.8)
+    ax.plot(*route.centerline.T, color="#126d9e", lw=1.5, ls="--", label="Target lane center")
+    ax.plot(*route.turn_centerline.T, color="#59a3c2", lw=4, alpha=.6, label="Turn segment")
+    ax.plot([r["x_m"] for r in rows], [r["y_m"] for r in rows], color="#233b39", lw=1.25, label="Ego")
+    ax.scatter(*route.spawn_position, s=30, marker="o", color="#168655", zorder=5, label="Reset")
+    ax.scatter(rows[-1]["x_m"], rows[-1]["y_m"], s=35, marker="x", color="#23283b",
+               zorder=5, label="Episode end")
+    for index, stop in enumerate(episode["stops"]):
+        ax.scatter(*stop["position_xy"], s=44, marker="s", color="#c74032",
+                   zorder=5, label="Sustained stop" if index == 0 else None)
+    if episode["first_lane_departure_xy"] is not None:
+        ax.scatter(*episode["first_lane_departure_xy"], s=45, marker="^", color="#ed8e35",
+                   zorder=5, label="First lane departure")
+    ax.set(title=title, xlabel="World x [m]", ylabel="World y [m]", aspect="equal")
+    ax.legend(fontsize=8, loc="best")
+    ax.grid(alpha=.18)
+    fig.savefig(destination, dpi=145)
+    plt.close(fig)
+
+
+def _load_policy(checkpoint: Path):
+    from stable_baselines3 import PPO
+    from stable_baselines3.common.utils import set_random_seed
+    from lookahead_learning.checkpoint import validate_lookahead_model_metadata
+
+    set_random_seed(EVALUATION_SEED)
+    model = PPO.load(str(checkpoint), device="cpu")
+    validate_lookahead_model_metadata(model, base_selection().profile.lookahead_config)
+    return model
+
+
+def _evaluate(case: Case, root: Path, *, record_media: bool) -> dict[str, Any]:
+    from stable_baselines3.common.utils import check_for_correct_spaces
+
+    directory = root / "evaluation" / case.id
+    directory.mkdir(parents=True, exist_ok=True)
+    destination = directory / "result.json"
+    sha256 = _sha256_file(case.checkpoint)
+    if case.expected_sha256 and case.expected_sha256 != sha256:
+        raise RuntimeError(f"{case.id}: ZIP does not match training metadata")
+    metadata = case.metadata(root)
+    cached_metrics = None
+    if destination.is_file():
+        existing = json.loads(destination.read_text(encoding="utf-8"))
+        if (existing.get("metrics_version") == METRICS_VERSION and existing.get("model_sha256") == sha256
+                and all(existing.get(k) == v for k, v in metadata.items())
+                and (root / existing["step_trace"]).is_file()):
+            if not record_media or all(existing[k] and (root / existing[k]).is_file()
+                                       for k in ("gif", "trajectory_plot", "timeseries_plot")):
+                return existing
+            cached_metrics = existing
+    start = time.monotonic()
+    model = _load_policy(case.checkpoint)
+    env = make_env(case.map_name, (case.map_seed,), case.speed_kmh)
+    gif = timeseries = trajectory = gif_verification = None
+    try:
+        check_for_correct_spaces(env, model.observation_space, model.action_space)
+        if model.get_vec_normalize_env() is not None:
+            raise RuntimeError(f"{case.id}: unexpected VecNormalize")
+        with TemporaryDirectory(prefix="scs-transfer-frames-") as scratch:
+            rows, episode, timing, reset_state, frames = _rollout(
+                model, env, case, Path(scratch) if record_media else None,
+            )
+            if cached_metrics is not None and (
+                reset_state != cached_metrics["initial_observation"]
+                or _json_value(rows) != _read_step_trace(root, cached_metrics)
+            ):
+                raise RuntimeError(f"{case.id}: representative media rollout differs from saved evaluation")
+            if frames is not None:
+                gif = directory / "episode_0001.gif"
+                timeseries = directory / "timeseries.png"
+                trajectory = directory / "trajectory.png"
+                gif_verification = frames.save(gif, timing.action_duration_seconds)
+                title = f"{case.id} · {episode['termination_reason']} · episode 1"
+                _plot_timeseries(rows, episode, timeseries, title,
+                                 env.unwrapped.config["horizon"] * timing.action_duration_seconds)
+                _plot_trajectory(env.unwrapped, env.geometry, rows, episode, trajectory, title)
+    finally:
+        env.close()
+    if _sha256_file(case.checkpoint) != sha256:
+        raise RuntimeError(f"{case.id}: checkpoint changed during evaluation")
+    step_trace = directory / "steps.jsonl.gz"
+    media = {
+        name: path.relative_to(root).as_posix() if path is not None else None
+        for name, path in (("gif", gif), ("timeseries_plot", timeseries), ("trajectory_plot", trajectory))
+    }
+    outcome = episode["termination_reason"]
+    representative = {k: episode[k] for k in ("episode", "termination_reason", "turn_stop",
+                                               "lane_departure", "total_reward", "success")}
+    representatives = [{**representative, **media, "outcome": outcome,
+                        "gif_verification": gif_verification}] if record_media else []
+    if cached_metrics is not None:
+        result = {**cached_metrics, **media, "representatives": representatives}
+        _write_json(destination, result)
+        return result
+
+    tmp = step_trace.with_name("steps.jsonl.gz.tmp")
+    with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=4) as file:
+        for row in rows:
+            _write_jsonl_record(file, row)
+    tmp.replace(step_trace)
+    result = {
+        **metadata, **aggregate_episodes([episode]), **media,
+        "metrics_version": METRICS_VERSION, "model_sha256": sha256,
+        "deterministic": True, "evaluation_seed": EVALUATION_SEED, "status": "success",
+        "vec_observation_normalization": False, "vec_reward_normalization": False,
+        "physics_dt_s": timing.physics_step_seconds, "control_dt_s": timing.action_duration_seconds,
+        "episodes": [episode], "phase_rewards": reward_windows(rows, episode, timing.action_duration_seconds),
+        "representatives": representatives,
+        "step_trace": step_trace.relative_to(root).as_posix(), "initial_observation": reset_state,
+        "elapsed_seconds": time.monotonic() - start,
+    }
+    _write_json(destination, result)
+    return result
+
+
+def _csv(path: Path, rows: list[dict[str, Any]]) -> None:
+    fields = list(dict.fromkeys(key for row in rows for key in row))
+    temporary = path.with_suffix(".csv.tmp")
+    with temporary.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows({key: json.dumps(value, ensure_ascii=False) if isinstance(value, (list, dict))
+                          else value for key, value in row.items()} for row in rows)
+    temporary.replace(path)
+
+
+def _read_step_trace(root: Path, result: dict[str, Any]) -> list[dict[str, Any]]:
+    with gzip.open(root / result["step_trace"], "rt", encoding="utf-8") as file:
+        return [json.loads(line) for line in file]
+
+
+def _matched_stop_rewards(root: Path, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Compare observed stop rewards with moving runs at the same route position."""
+
+    groups: dict[tuple, list[dict[str, Any]]] = {}
+    for result in results:
+        if result["stage"] != "diagnostics":
+            key = (result["map"], result["map_seed"], result["evaluation_initial_speed_kmh"])
+            groups.setdefault(key, []).append(result)
+    comparisons = []
+    for (map_name, seed, initial_speed), group in groups.items():
+        stopped = [result for result in group if result["episodes"][0]["stops"]]
+        if not stopped:
+            continue
+        traces = {result["case_id"]: _read_step_trace(root, result) for result in group}
+        for source in stopped:
+            stop_positions = {(max(1, stop["first_step"]), stop["last_step"]): stop["region"]
+                              for stop in source["episodes"][0]["stops"]}
+            for window in source["phase_rewards"]:
+                if window["phase"] != "stopped":
+                    continue
+                stop_region = stop_positions[(window["start_step"], window["end_step"])]
+                stop_end = traces[source["case_id"]][window["end_step"]]
+                low = min(window["start_s_m"], window["end_s_m"]) - 2.5
+                high = max(window["start_s_m"], window["end_s_m"]) + 2.5
+                for target in group:
+                    if target["case_id"] == source["case_id"]:
+                        continue
+                    moving = [
+                        row for row in traces[target["case_id"]]
+                        if row["step"] > 0 and row["region"] == window["region"] and row["on_route_road"]
+                        and low <= row["route_s_m"] <= high and row["speed_kmh"] >= STOP_SPEED_KMH
+                    ]
+                    comparison = {
+                        "map": map_name, "map_seed": seed, "initial_speed_kmh": initial_speed,
+                        "stopped_case": source["case_id"], "moving_case": target["case_id"],
+                        "comparison_status": "observed" if moving else "no_moving_sample_in_window",
+                        "stop_region": stop_region, "matched_physical_region": window["region"],
+                        "matched_s_min_m": low, "matched_s_max_m": high,
+                        "stopped_start_s_m": window["start_s_m"], "stopped_end_s_m": window["end_s_m"],
+                        "stopped_start_x_m": window["start_x_m"], "stopped_start_y_m": window["start_y_m"],
+                        "stopped_end_x_m": stop_end["x_m"], "stopped_end_y_m": stop_end["y_m"],
+                        "stopped_start_step": window["start_step"], "stopped_end_step": window["end_step"],
+                        "stopped_start_time_s": window["start_time_s"], "stopped_end_time_s": window["end_time_s"],
+                        "stopped_seconds": window["seconds"],
+                        "stopped_steps": window["steps"], "stopped_mean_speed_kmh": window["mean_speed_kmh"],
+                        "stopped_start_speed_kmh": window["start_speed_kmh"],
+                        "stopped_end_speed_kmh": window["end_speed_kmh"],
+                        "moving_start_s_m": moving[0]["route_s_m"] if moving else None,
+                        "moving_end_s_m": moving[-1]["route_s_m"] if moving else None,
+                        "moving_start_step": moving[0]["step"] if moving else None,
+                        "moving_end_step": moving[-1]["step"] if moving else None,
+                        "moving_samples": len(moving),
+                        "moving_seconds": len(moving) * target["control_dt_s"],
+                        "moving_mean_speed_kmh": (
+                            math.fsum(row["speed_kmh"] for row in moving) / len(moving) if moving else None
+                        ),
+                    }
+                    for label, row in (("start", moving[0] if moving else None),
+                                       ("end", moving[-1] if moving else None)):
+                        for key in ("x_m", "y_m", "time_s", "speed_kmh"):
+                            comparison[f"moving_{label}_{key}"] = row[key] if row is not None else None
+                    for term in REWARD_TERMS:
+                        stopped_mean = window[f"reward_{term}_mean"]
+                        moving_sum = math.fsum(row[f"reward_{term}"] for row in moving) if moving else None
+                        moving_mean = moving_sum / len(moving) if moving_sum is not None else None
+                        comparison[f"stopped_{term}_sum"] = window[f"reward_{term}_sum"]
+                        comparison[f"stopped_{term}_mean"] = stopped_mean
+                        comparison[f"moving_{term}_sum"] = moving_sum
+                        comparison[f"moving_{term}_mean"] = moving_mean
+                        comparison[f"stopped_minus_moving_{term}_mean"] = (
+                            stopped_mean - moving_mean if moving_mean is not None else None
+                        )
+                    comparisons.append(comparison)
+    return comparisons
+
+
+def _rebuild_indexes(directory: Path) -> list[dict[str, Any]]:
+    results = [json.loads(path.read_text(encoding="utf-8"))
+               for path in sorted(directory.glob("*/result.json"))]
+    results = [result for result in results if result.get("metrics_version") == METRICS_VERSION]
+    final_rows, diagnostics, episodes, endings, rewards = [], [], [], [], []
+    for result in results:
+        metadata = {key: result[key] for key in ("case_id", "stage", "experiment_id",
+                                                   "map", "map_seed", "classification", "sxs_timesteps")}
+        scalar = {key: value for key, value in result.items()
+                  if value is None or isinstance(value, (int, float, bool, str))}
+        scalar["training_map_seeds"] = result["training_map_seeds"]
+        scalar["pretraining_map_seeds"] = result["pretraining_map_seeds"]
+        (diagnostics if result["stage"] == "diagnostics" else final_rows).append(scalar)
+        episodes.extend({**metadata, **episode} for episode in result["episodes"])
+        for reason, count in result["termination_reason_counts"].items():
+            endings.append({**metadata, "termination_reason": reason, "count": count,
+                            "rate": count / result["evaluation_episodes"]})
+        rewards.extend({**metadata, **window} for window in result["phase_rewards"])
+    for filename, rows in (("summary.csv", final_rows), ("diagnostics.csv", diagnostics),
+                           ("episodes.csv", episodes), ("termination_reasons.csv", endings),
+                           ("phase_rewards.csv", rewards)):
+        _csv(directory / filename, rows)
+    _csv(directory / "matched_stop_rewards.csv", _matched_stop_rewards(directory.parent, results))
+    _csv(directory / "checkpoint_comparisons.csv", _deterioration_pairs(results))
+    return results
+
+
+def _terminal_stop(episode: dict[str, Any]) -> dict[str, Any] | None:
+    if not episode["stopped_until_timeout"]:
+        return None
+    return next((stop for stop in episode["stops"] if stop["last_step"] == episode["episode_length"]
+                 and stop["region"] in {"initial", "before", "turn"}), None)
+
+
+def _deterioration_pairs(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Choose the last observed deterioration of each kind for each condition."""
+
+    histories: dict[tuple, list[dict[str, Any]]] = {}
+    for result in results:
+        key = (result["experiment_id"], result["map"], result["map_seed"],
+               result["evaluation_initial_speed_kmh"])
+        histories.setdefault(key, []).append(result)
+    comparisons = []
+    for (experiment, map_name, seed, speed), history in histories.items():
+        latest_pass = None
+        latest_entry = None
+        pairs = {}
+        ranked = sorted(history, key=lambda row: row["scs_timesteps"] + row["sxs_timesteps"])
+        for result in ranked:
+            episode = result["episodes"][0]
+            if episode["turn_stop"] and latest_pass is not None:
+                pairs["turn_pass_to_turn_stop"] = (latest_pass, result)
+            if _terminal_stop(episode) is not None and latest_entry is not None:
+                pairs["turn_entry_to_stopped_timeout"] = (latest_entry, result)
+            if episode["turn_pass"] and not episode["turn_stop"]:
+                latest_pass = result
+            if episode["turn_enter_speed_kmh"] is not None and not episode["stopped_until_timeout"]:
+                latest_entry = result
+        for kind, (before, after) in pairs.items():
+            before_episode = before["episodes"][0]
+            after_episode = after["episodes"][0]
+            stop = _terminal_stop(after_episode)
+            comparisons.append({
+                "comparison_kind": kind, "experiment_id": experiment, "map": map_name, "map_seed": seed,
+                "evaluation_initial_speed_kmh": speed,
+                "before_case_id": before["case_id"], "after_case_id": after["case_id"],
+                "before_scs_timesteps": before["scs_timesteps"], "after_scs_timesteps": after["scs_timesteps"],
+                "before_sxs_timesteps": before["sxs_timesteps"], "after_sxs_timesteps": after["sxs_timesteps"],
+                "before_entered_turn": before_episode["turn_enter_speed_kmh"] is not None,
+                "after_entered_turn": after_episode["turn_enter_speed_kmh"] is not None,
+                "before_turn_pass": before_episode["turn_pass"], "after_turn_pass": after_episode["turn_pass"],
+                "before_termination_reason": before_episode["termination_reason"],
+                "after_termination_reason": after_episode["termination_reason"],
+                "after_terminal_stop_region": stop["region"] if stop is not None else None,
+                "after_terminal_stop_first_step": stop["first_step"] if stop is not None else None,
+                "after_terminal_stop_route_s_m": stop["route_s_m"] if stop is not None else None,
+                "before_gif": before["gif"], "after_gif": after["gif"],
+            })
+    return comparisons
+
+
+def _deteriorating_checkpoints(cases: list[Case], results: list[dict[str, Any]]) -> list[Case]:
+    """Generate media for selected intermediate cases, with each case rendered once."""
+
+    by_id = {case.id: case for case in cases if case.stage == "diagnostics"}
+    selected = {}
+    for pair in _deterioration_pairs(results):
+        for key in ("before_case_id", "after_case_id"):
+            case_id = pair[key]
+            if case_id in by_id:
+                selected[case_id] = by_id[case_id]
+    return list(selected.values())
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--model", choices=CONDITIONS, nargs="+", default=list(CONDITIONS))
+    parser.add_argument("--diagnostics", action="store_true",
+                        help="also evaluate saved rollout checkpoints and pre-fine-tuning P on SXS")
+    args = parser.parse_args(argv)
+    root = args.output_dir.resolve()
+    directory = root / "evaluation"
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / ".evaluation.lock").open("a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _evaluate_selected(args, root, directory)
+
+
+def _evaluate_selected(args, root: Path, directory: Path) -> int:
+    cases, missing = _cases(root, list(dict.fromkeys(args.model)), args.diagnostics)
+
+    import torch
+    torch.set_num_threads(1)
+    failures = {}
+    for case in sorted(cases, key=lambda condition: condition.stage == "diagnostics"):
+        try:
+            result = _evaluate(case, root, record_media=case.stage != "diagnostics")
+            print(f"{case.id} steps={result['mean_episode_length']:.0f} "
+                  f"end={result['episodes'][0]['termination_reason']} "
+                  f"reward={result['mean_total_reward']:.3f}", flush=True)
+        except Exception as exc:
+            failures[case.id] = f"{type(exc).__name__}: {exc}"
+            traceback.print_exc()
+    results = _rebuild_indexes(directory)
+    for case in _deteriorating_checkpoints(cases, results):
+        try:
+            _evaluate(case, root, record_media=True)
+        except Exception as exc:
+            failures[case.id] = f"{type(exc).__name__}: {exc}"
+            traceback.print_exc()
+    results = _rebuild_indexes(directory)
+    _write_json(directory / "status.json", {
+        "missing_requested_models": missing, "failed_cases": failures,
+        "completed_final_cases": sorted(result["case_id"] for result in results if result["stage"] != "diagnostics"),
+        "completed_diagnostic_cases": sorted(result["case_id"] for result in results if result["stage"] == "diagnostics"),
+        "evaluation_episodes_per_condition": EVALUATION_EPISODES,
+        "expected_final_conditions": 33, "deterministic": True,
+    })
+    return int(bool(missing or failures))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

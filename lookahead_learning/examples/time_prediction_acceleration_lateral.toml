@@ -13,7 +13,7 @@ lookahead_m = 6.0
 lookahead_time_s = 1.0
 prediction_reward_enabled = true
 prediction_motion_model = "constant_acceleration"
-prediction_reward_weight = 0.1
+prediction_reward_weight = 1.0
 prediction_error_scale_m = 1.0
 # PP操舵不一致ペナルティ係数。0ならPP項はOff。必要横加速度の新項とは独立。
 pp_weight = 0.0
@@ -27,7 +27,7 @@ policy = "MlpPolicy"
 seed = 0
 num_envs = 4
 n_steps = 4096
-total_timesteps = 300000
+total_timesteps = 600000
 log_interval = 4
 device = "cpu"
 learning_rate = 0.0003

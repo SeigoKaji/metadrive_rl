@@ -145,7 +145,7 @@ def test_stage_factories_forward_the_same_lookahead_config_and_keep_monitor_oute
     assert raw_envs[1].observation_space.seeds == [12]
 
 
-def test_portable_examples_use_normal_cli_and_identical_experiment_conditions():
+def test_portable_examples_use_normal_cli_and_expected_experiment_conditions():
     from pathlib import Path
     from configs.experiment_config import load_experiment_config
     from train import parse_args as train_args
@@ -168,11 +168,16 @@ def test_portable_examples_use_normal_cli_and_identical_experiment_conditions():
             old = load_experiment_config("configs/official_start_lane_return_lookahead_lateral_accel.toml").profile.lookahead_config
             for key in ("pp_weight", "lateral_accel_reward_enabled", "max_lateral_accel", "lateral_accel_weight"):
                 assert config[key] == old[key]
-        for key in ("train_env_config", "evaluation_env_config", "training_config"):
+        for key in ("train_env_config", "evaluation_env_config"):
             assert getattr(training.experiment.profile, key) == getattr(base, key)
+        expected_training = dict(base.training_config)
+        if filename == "time_prediction_acceleration_lateral.toml":
+            expected_training["total_timesteps"] = 600000
+            assert config["prediction_reward_weight"] == 1.0
+        assert training.experiment.profile.training_config == expected_training
 
 
-def test_acceleration_examples_only_change_model_and_output_name():
+def test_acceleration_examples_preserve_settings_outside_documented_changes():
     import tomllib
     from pathlib import Path
     root = Path('lookahead_learning/examples')
@@ -182,4 +187,9 @@ def test_acceleration_examples_only_change_model_and_output_name():
         after = tomllib.loads((root / (new + '.toml')).read_text())
         assert before.pop('name') != after.pop('name')
         assert after['lookahead'].pop('prediction_motion_model') == 'constant_acceleration'
+        if new == 'time_prediction_acceleration_lateral':
+            assert before['lookahead'].pop('prediction_reward_weight') == 0.1
+            assert after['lookahead'].pop('prediction_reward_weight') == 1.0
+            assert before['training'].pop('total_timesteps') == 300000
+            assert after['training'].pop('total_timesteps') == 600000
         assert before == after

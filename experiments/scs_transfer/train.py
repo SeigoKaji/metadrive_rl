@@ -1,0 +1,555 @@
+"""Run and resume the matched SCS-to-SXS PPO training conditions."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import fcntl
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
+from functools import partial
+import hashlib
+import json
+import math
+from pathlib import Path
+import shutil
+from statistics import fmean
+import sys
+import time
+
+import torch
+from stable_baselines3 import PPO
+from stable_baselines3.common.callbacks import BaseCallback
+from stable_baselines3.common.logger import configure
+from stable_baselines3.common.monitor import Monitor
+from stable_baselines3.common.utils import set_random_seed
+from stable_baselines3.common.vec_env import SubprocVecEnv, unwrap_vec_normalize
+
+from configs.experiment_config import PPO_COMMON_SCALAR_KEYS
+from evaluation_results import _termination_reason
+from lookahead_learning.checkpoint import set_lookahead_model_metadata, validate_lookahead_model_metadata
+from train import _runtime_versions, _sha256_file, _write_json
+
+from .environment import BASE_PROFILE, base_selection, env_description, make_env
+
+
+DEFAULT_OUTPUT = Path("outputs/scs_transfer")
+ROLLOUT_STEPS = 4096
+SMOKE_ROLLOUT_STEPS = 512
+EPSILON = 1e-8
+
+
+@dataclass(frozen=True)
+class Condition:
+    id: str
+    map_name: str
+    map_seeds: tuple[int, ...]
+    speed_kmh: int
+    requested_total_timesteps: int
+    pretrained: bool = False
+
+
+CONDITIONS = {"P": Condition("P", "SCS", (1, 5, 10), 0, 600_000)}
+for group, target in (("A", 600_000), ("C", 150_000)):
+    for index, (seed, speed) in enumerate(((0, 0), (0, 30), (1, 0), (1, 30)), start=1):
+        condition_id = f"{group}-{index:02d}"
+        CONDITIONS[condition_id] = Condition(condition_id, "SXS", (seed,), speed, target, group == "C")
+
+UPDATE_FIELDS = (
+    "experiment_id", "stage_timesteps", "scs_timesteps", "sxs_timesteps",
+    "rollout_updates", "optimizer_epochs", "elapsed_seconds", "rollout_episodes",
+    "success_rate", "turn_stop_rate", "lane_maintenance_rate", "lane_step_rate",
+    "mean_episode_reward", "mean_episode_length", "value_loss", "explained_variance",
+    "entropy", "approx_kl", "clip_fraction", "policy_gradient_loss", "learning_rate", "fps",
+)
+EPISODE_FIELDS = (
+    "experiment_id", "stage_timesteps", "worker", "env_seed", "episode_length",
+    "episode_reward", "goal_reached", "turn_stopped", "lane_maintained",
+    "lane_step_rate", "termination_reason",
+)
+SEED_FIELDS = ("worker", "env_seed", "steps", "episodes_started", "episodes_completed")
+
+
+def _read_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _write_csv(path: Path, fields: tuple, rows: list[dict]) -> None:
+    pending = path.with_suffix(".csv.tmp")
+    with pending.open("w", encoding="utf-8", newline="") as file:
+        writer = csv.DictWriter(file, fields)
+        writer.writeheader()
+        writer.writerows(rows)
+    pending.replace(path)
+
+
+def _weights_sha256(policy: torch.nn.Module) -> str:
+    digest = hashlib.sha256()
+    for name, tensor in sorted(policy.state_dict().items()):
+        array = tensor.detach().cpu().contiguous().numpy()
+        digest.update(name.encode())
+        digest.update(str(array.dtype).encode())
+        digest.update(str(array.shape).encode())
+        digest.update(array.tobytes())
+    return digest.hexdigest()
+
+
+def _save_model(model: PPO, path: Path) -> str:
+    pending = path.with_suffix(".tmp.zip")
+    model.save(pending)
+    digest = _sha256_file(pending)
+    pending.replace(path)
+    return digest
+
+
+@contextmanager
+def _run_lock(run_dir: Path):
+    if run_dir.is_symlink():
+        raise ValueError(f"Run directory is a symlink: {run_dir}")
+    run_dir.mkdir(parents=True, exist_ok=True)
+    with (run_dir / ".training.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def _training_env(condition: Condition, seed: int, rank: int, scenario_steps: dict[int, int]) -> Monitor:
+    env = make_env(condition.map_name, condition.map_seeds, condition.speed_kmh, rank=rank)
+    env.action_space.seed(seed + rank)
+    env.observation_space.seed(seed + rank)
+    env.set_compact_training_info(True)
+    if scenario_steps:
+        env.restore_scenario_step_counts(scenario_steps)
+    return Monitor(env)
+
+
+@dataclass
+class EpisodeCounter:
+    steps: int = 0
+    lane_steps: int = 0
+    stop_seconds: float = 0.0
+    turn_stopped: bool = False
+
+
+class TransitionLedger(BaseCallback):
+    """Record actual seeds on transitions before SB3 applies timeout bootstrapping."""
+
+    def __init__(self, condition: Condition, n_envs: int, control_dt: float, usage: list[dict]):
+        super().__init__()
+        self.condition = condition
+        self.control_dt = control_dt
+        self.stop_region = "intersection_footprint" if condition.map_name == "SXS" else "turn_footprint"
+        self.episodes = [EpisodeCounter() for _ in range(n_envs)]
+        self.finished: list[dict] = []
+        self.usage = {
+            (row["worker"], row["env_seed"]): row.copy()
+            for row in (usage or [
+                {"worker": rank, "env_seed": seed, "steps": 0, "episodes_started": 0,
+                 "episodes_completed": 0}
+                for rank in range(n_envs)
+                for seed in condition.map_seeds
+            ])
+        }
+
+    def _on_step(self) -> bool:
+        for rank, (info, done, reward) in enumerate(zip(
+            self.locals["infos"], self.locals["dones"], self.locals["rewards"], strict=True
+        )):
+            seed = int(info["env_seed"])
+            if seed not in self.condition.map_seeds:
+                raise RuntimeError(f"{self.condition.id} worker {rank}: unexpected map seed {seed}")
+            sample = info["scs_transfer"]
+            if not math.isclose(math.fsum(sample["rewards"].values()), float(reward), rel_tol=1e-6, abs_tol=1e-6):
+                raise RuntimeError(f"{self.condition.id} worker {rank}: reward ledger differs from VecEnv reward")
+            episode = self.episodes[rank]
+            counter = self.usage[(rank, seed)]
+            if not episode.steps:
+                counter["episodes_started"] += 1
+            counter["steps"] += 1
+            episode.steps += 1
+            episode.lane_steps += bool(sample["in_target_lane"])
+            if sample[self.stop_region] and sample["speed_kmh"] < 1.0:
+                episode.stop_seconds += self.control_dt
+                episode.turn_stopped |= episode.stop_seconds + EPSILON >= 2.0
+            else:
+                episode.stop_seconds = 0.0
+            if not done:
+                continue
+            counter["episodes_completed"] += 1
+            truncated = bool(info.get("TimeLimit.truncated", False))
+            reason = _termination_reason(terminated=not truncated, truncated=truncated, flags=info)
+            self.finished.append({
+                "experiment_id": self.condition.id,
+                "stage_timesteps": int(self.num_timesteps),
+                "worker": rank,
+                "env_seed": seed,
+                "episode_length": episode.steps,
+                "episode_reward": info["episode"]["r"],
+                "goal_reached": reason == "success",
+                "turn_stopped": episode.turn_stopped,
+                "lane_maintained": episode.lane_steps == episode.steps,
+                "lane_step_rate": episode.lane_steps / episode.steps,
+                "termination_reason": reason,
+            })
+            self.episodes[rank] = EpisodeCounter()
+        return True
+
+
+class RecordedPPO(PPO):
+    """Attach experiment persistence immediately after SB3 optimizes each rollout."""
+
+    recorder = None
+
+    def _excluded_save_params(self) -> list[str]:
+        return [*super()._excluded_save_params(), "recorder"]
+
+    def train(self) -> None:
+        super().train()
+        if self.recorder is not None:
+            self.recorder(self)
+
+
+class TrainingRun:
+    def __init__(self, condition: Condition, root: Path, resume: bool, smoke: bool):
+        self.condition = condition
+        self.root = root
+        self.run_dir = root / condition.id
+        self.checkpoints = self.run_dir / "checkpoints"
+        self.summary_path = self.run_dir / "training_summary.json"
+        self.config_path = self.run_dir / "effective_config.json"
+        self.final_model = self.run_dir / "final.zip"
+        self.resume = resume
+        self.smoke = smoke
+        profile = base_selection().profile
+        self.training = profile.training_config
+        self.eval_config = profile.evaluation_defaults
+        self.lookahead_config = profile.lookahead_config
+        self.n_envs = int(self.training["num_envs"])
+        self.seed = int(self.training["seed"])
+        self.n_steps = SMOKE_ROLLOUT_STEPS if smoke else ROLLOUT_STEPS
+        self.rollout_size = self.n_envs * self.n_steps
+        self.requested = self.rollout_size if smoke else condition.requested_total_timesteps
+        self.ppo_kwargs = {
+            **{key: self.training[key] for key in PPO_COMMON_SCALAR_KEYS},
+            "learning_rate": 0.0003,
+            "batch_size": 64,
+            "n_epochs": 10,
+            "n_steps": self.n_steps,
+        }
+        self.history: list[dict] = []
+        self.started_at = time.perf_counter()
+        self.elapsed_before_resume = 0.0
+        self.scs_source_steps = 0
+        self.source_model_sha256 = None
+        self.ledger: TransitionLedger | None = None
+
+    def _read_history(self) -> None:
+        for path in sorted(self.checkpoints.glob("*.json")):
+            if not path.stem.isdigit():
+                continue
+            entry = _read_json(path)
+            archive = path.with_suffix(".zip")
+            expected_step = (len(self.history) + 1) * self.rollout_size
+            if (
+                int(path.stem) != expected_step
+                or entry["update"]["stage_timesteps"] != expected_step
+                or _sha256_file(archive) != entry["model_sha256"]
+            ):
+                raise RuntimeError(f"Invalid saved checkpoint or missing transition interval: {path}")
+            self.history.append(entry)
+
+    def _stage_split(self, step: int) -> dict[str, int]:
+        scs = step if self.condition.id == "P" else self.scs_source_steps
+        sxs = step if self.condition.map_name == "SXS" else 0
+        return {"scs_timesteps": scs, "sxs_timesteps": sxs, "cumulative_timesteps": scs + sxs}
+
+    def _write_summary(self, status: str, **extra) -> None:
+        latest = self.history[-1] if self.history else {}
+        update = latest.get("update", {})
+        step = update.get("stage_timesteps", 0)
+        _write_json(self.summary_path, {
+            **asdict(self.condition),
+            "status": status,
+            "smoke": self.smoke,
+            "requested_total_timesteps": self.requested,
+            "actual_stage_timesteps": step,
+            **self._stage_split(step),
+            "rollout_updates": len(self.history),
+            "optimizer_epochs": update.get("optimizer_epochs", 0),
+            "elapsed_seconds": self.elapsed_before_resume + time.perf_counter() - self.started_at,
+            "source_model_sha256": self.source_model_sha256,
+            "seed_usage": latest.get("seed_usage", []),
+            "checkpoints": [entry["update"]["stage_timesteps"] for entry in self.history],
+            **extra,
+        })
+
+    def _refresh_csv(self) -> None:
+        _write_csv(self.run_dir / "ppo_updates.csv", UPDATE_FIELDS, [entry["update"] for entry in self.history])
+        _write_csv(self.run_dir / "training_episodes.csv", EPISODE_FIELDS, [
+            row for entry in self.history for row in entry["episodes"]
+        ])
+        _write_csv(self.run_dir / "seed_usage.csv", SEED_FIELDS, self.history[-1]["seed_usage"] if self.history else [])
+
+    def _record(self, model: RecordedPPO) -> None:
+        assert self.ledger is not None
+        step = int(model.num_timesteps)
+        episodes = self.ledger.finished
+        stage_split = self._stage_split(step)
+        values = model.logger.name_to_value
+        update = {
+            "experiment_id": self.condition.id,
+            "stage_timesteps": step,
+            "scs_timesteps": stage_split["scs_timesteps"],
+            "sxs_timesteps": stage_split["sxs_timesteps"],
+            "rollout_updates": len(self.history) + 1,
+            "optimizer_epochs": int(model._n_updates),
+            "elapsed_seconds": self.elapsed_before_resume + time.perf_counter() - self.started_at,
+            "rollout_episodes": len(episodes),
+            "success_rate": fmean(row["goal_reached"] for row in episodes) if episodes else None,
+            "turn_stop_rate": fmean(row["turn_stopped"] for row in episodes) if episodes else None,
+            "lane_maintenance_rate": fmean(row["lane_maintained"] for row in episodes) if episodes else None,
+            "lane_step_rate": fmean(row["lane_step_rate"] for row in episodes) if episodes else None,
+            "mean_episode_reward": fmean(row["episode_reward"] for row in episodes) if episodes else None,
+            "mean_episode_length": fmean(row["episode_length"] for row in episodes) if episodes else None,
+            "value_loss": float(values["train/value_loss"]),
+            "explained_variance": float(values["train/explained_variance"]),
+            "entropy": -float(values["train/entropy_loss"]),
+            "approx_kl": float(values["train/approx_kl"]),
+            "clip_fraction": float(values["train/clip_fraction"]),
+            "policy_gradient_loss": float(values["train/policy_gradient_loss"]),
+            "learning_rate": float(values["train/learning_rate"]),
+            "fps": (
+                self.rollout_size
+                / (time.perf_counter() - self.started_at + self.elapsed_before_resume
+                   - (self.history[-1]["update"]["elapsed_seconds"] if self.history else 0))
+            ),
+        }
+        if not math.isfinite(update["explained_variance"]):
+            update["explained_variance"] = None
+        if sum(row["steps"] for row in self.ledger.usage.values()) != step:
+            raise RuntimeError("Logged scenario transitions differ from SB3 num_timesteps")
+        checkpoint = self.checkpoints / f"{step:08d}.zip"
+        digest = _save_model(model, checkpoint)
+        entry = {
+            "update": update,
+            "episodes": episodes,
+            "seed_usage": [row.copy() for row in self.ledger.usage.values()],
+            "model_sha256": digest,
+        }
+        _write_json(checkpoint.with_suffix(".json"), entry)
+        self.history.append(entry)
+        self.ledger.finished = []
+        self._refresh_csv()
+        self._write_summary("running")
+        for name, value in update.items():
+            if name != "experiment_id" and value is not None:
+                model.logger.record(f"experiment/{name}", value)
+        model.logger.dump(step)
+        print(
+            f"{self.condition.id} transitions={step}/{self.requested} "
+            f"updates={len(self.history)} fps={update['fps']:.1f}",
+            flush=True,
+        )
+
+    def _source(self) -> Path | None:
+        if not self.condition.pretrained:
+            return None
+        source_run = self.root / "P"
+        source = source_run / "final.zip"
+        details = _read_json(source_run / "training_summary.json")
+        self.source_model_sha256 = _sha256_file(source)
+        self.scs_source_steps = int(details["actual_stage_timesteps"])
+        if (
+            details["status"] != "success"
+            or bool(details["smoke"]) != self.smoke
+            or self.source_model_sha256 != details["model_sha256"]
+        ):
+            raise ValueError("Pretraining requires the verified completed P/final.zip from this run collection")
+        return source
+
+    def _effective(self, model: PPO, environment: dict, source: Path | None) -> dict:
+        return {
+            "condition": asdict(self.condition),
+            "environment": environment,
+            "smoke": self.smoke,
+            "requested_total_timesteps": self.requested,
+            "versions": _runtime_versions(),
+            "profile": str(BASE_PROFILE),
+            "ppo": {
+                **self.ppo_kwargs,
+                "policy": self.training["policy"],
+                "num_envs": self.n_envs,
+                "device": str(model.device),
+                "rl_seed": self.seed,
+                "ppo_seed_argument": None,
+                "learning_rate_schedule": "constant",
+                "clip_range_vf": model.clip_range_vf,
+                "use_sde": model.use_sde,
+                "sde_sample_freq": model.sde_sample_freq,
+                "target_kl": model.target_kl,
+                "policy_architecture": str(model.policy),
+                "net_arch": model.policy.net_arch,
+                "policy_kwargs": model.policy_kwargs,
+                "optimizer": type(model.policy.optimizer).__name__,
+                "optimizer_kwargs": model.policy.optimizer_kwargs,
+                "observation_space": str(model.observation_space),
+                "action_space": str(model.action_space),
+                "vec_normalize": unwrap_vec_normalize(model.get_env()) is not None,
+                "checkpoint_interval_transitions": self.rollout_size,
+            },
+            "evaluation": {
+                "deterministic": bool(self.eval_config["deterministic"]),
+                "episodes_per_condition": 1,
+                "basis": "Existing evaluate.py runs one episode for each configured scenario in deterministic mode.",
+            },
+            "transfer": {
+                "source": None if source is None else str(source.relative_to(self.root)),
+                "source_model_sha256": self.source_model_sha256,
+                "scs_source_timesteps": self.scs_source_steps,
+                "actor_and_critic": "fresh initialization" if source is None else "copied from P",
+                "optimizer": "fresh Adam with empty moment state",
+                "observation_reward_normalization_statistics": None,
+                "sxs_counter": "stage starts at 0",
+            },
+        }
+
+    def _create_model(self, env: SubprocVecEnv, source: Path | None) -> PPO:
+        device = str(self.training["device"])
+        if self.history:
+            step = self.history[-1]["update"]["stage_timesteps"]
+            return RecordedPPO.load(self.checkpoints / f"{step:08d}.zip", env=env, device=device)
+        model = RecordedPPO(self.training["policy"], env, device=device, **self.ppo_kwargs)
+        set_lookahead_model_metadata(model, self.lookahead_config)
+        if source is not None:
+            pretrained = PPO.load(source, device=device)
+            validate_lookahead_model_metadata(pretrained, self.lookahead_config)
+            if (pretrained.observation_space != env.observation_space
+                    or pretrained.action_space != env.action_space):
+                raise ValueError("P and SXS use different observation or action spaces")
+            initial_digest = _weights_sha256(model.policy)
+            source_digest = _weights_sha256(pretrained.policy)
+            model.policy.load_state_dict(pretrained.policy.state_dict(), strict=True)
+            target_digest = _weights_sha256(model.policy)
+            if source_digest != target_digest or model.policy.optimizer.state:
+                raise RuntimeError("C initialization did not copy P weights with a fresh optimizer")
+            _write_json(self.run_dir / "transfer_verification.json", {
+                "source_model_sha256": self.source_model_sha256,
+                "source_policy_sha256": source_digest,
+                "new_policy_sha256_before_loading": initial_digest,
+                "new_policy_sha256_after_loading": target_digest,
+                "optimizer_state_entries": len(model.policy.optimizer.state),
+            })
+        return model
+
+    def run(self) -> None:
+        with _run_lock(self.run_dir):
+            if not self.resume and any(path.name != ".training.lock" for path in self.run_dir.iterdir()):
+                raise FileExistsError(f"Use --resume for previously started runs: {self.run_dir}")
+            if self.summary_path.exists():
+                previous = _read_json(self.summary_path)
+                if previous["smoke"] != self.smoke:
+                    raise ValueError("A smoke run and a regular run cannot share the same directory")
+                if self.config_path.exists():
+                    saved_source = _read_json(self.config_path)["environment"]["source"]
+                    if saved_source["sha256"] != base_selection().source_sha256:
+                        raise ValueError(f"Source TOML differs from {self.config_path}. Use a new --output-root.")
+                if previous["status"] == "success":
+                    if _sha256_file(self.final_model) != previous["model_sha256"]:
+                        raise RuntimeError(f"Completed model digest is invalid: {self.final_model}")
+                    print(f"{self.condition.id} already complete: {self.final_model}", flush=True)
+                    return
+            self.checkpoints.mkdir(exist_ok=True)
+            self._read_history()
+            if self.history:
+                self.elapsed_before_resume = self.history[-1]["update"]["elapsed_seconds"]
+            self._write_summary("running")
+            try:
+                source = self._source()
+                self._write_summary("running")
+                self._learn(source)
+            except KeyboardInterrupt:
+                self._write_summary("interrupted")
+                raise
+            except Exception as error:
+                self._write_summary("failed", error=f"{type(error).__name__}: {error}")
+                raise
+
+    def _learn(self, source: Path | None) -> None:
+        metadata = env_description(
+            self.condition.map_name, self.condition.map_seeds, self.condition.speed_kmh
+        )
+        set_random_seed(self.seed)
+        usage = self.history[-1]["seed_usage"] if self.history else []
+        factories = []
+        for rank in range(self.n_envs):
+            scenario_steps = {row["env_seed"]: row["steps"] for row in usage if row["worker"] == rank}
+            factories.append(partial(_training_env, self.condition, self.seed, rank, scenario_steps))
+        # Use anonymous pipes on Linux, where the workspace sandbox blocks
+        # forkserver's local socket. Each child initializes its own physics engine.
+        env = SubprocVecEnv(factories, start_method="fork")
+        logger = None
+        try:
+            model = self._create_model(env, source)
+            validate_lookahead_model_metadata(model, self.lookahead_config)
+            config = self._effective(model, metadata, source)
+            if self.config_path.exists():
+                saved = _read_json(self.config_path)
+                # The same source TOML may have been moved with its output directory.
+                saved["profile"] = config["profile"]
+                saved["environment"]["source"]["path"] = config["environment"]["source"]["path"]
+                if saved != json.loads(json.dumps(config)):
+                    raise ValueError(f"Existing run configuration differs: {self.config_path}")
+            else:
+                _write_json(self.config_path, config)
+            actual = int(model.num_timesteps)
+            self.ledger = TransitionLedger(self.condition, self.n_envs, float(metadata["control_dt"]), usage)
+            self._refresh_csv()
+            remaining = self.requested - actual
+            if remaining > 0:
+                session_dir = self.run_dir / "logs" / f"from_{actual:08d}_{time.time_ns()}"
+                logger = configure(str(session_dir), ["stdout", "tensorboard"])
+                model.set_logger(logger)
+                model.recorder = self._record
+                set_random_seed((self.seed + actual) % 2**32)
+                model.learn(total_timesteps=remaining, callback=self.ledger,
+                            reset_num_timesteps=not self.history,
+                            log_interval=int(self.training["log_interval"]))
+            expected = ((self.requested + self.rollout_size - 1) // self.rollout_size) * self.rollout_size
+            if int(model.num_timesteps) != expected:
+                raise RuntimeError(f"{self.condition.id}: expected {expected} optimized transitions")
+            pending = self.final_model.with_suffix(".tmp.zip")
+            shutil.copyfile(self.checkpoints / f"{expected:08d}.zip", pending)
+            reloaded = PPO.load(pending, device=str(model.device))
+            validate_lookahead_model_metadata(reloaded, self.lookahead_config)
+            if _weights_sha256(model.policy) != _weights_sha256(reloaded.policy):
+                raise RuntimeError(f"Reloaded policy does not match in-memory policy: {pending}")
+            digest = _sha256_file(pending)
+            pending.replace(self.final_model)
+            self._write_summary("success", model_sha256=digest, model=str(self.final_model))
+        finally:
+            env.close()
+            if logger is not None:
+                logger.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--id", action="append", choices=(*CONDITIONS, "all"), required=True)
+    parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--resume", action="store_true", help="Continue from the last fully updated checkpoint")
+    parser.add_argument("--smoke", action="store_true", help="Use one 512-step rollout on a separate output root")
+    args = parser.parse_args(argv)
+    if args.smoke and args.output_root.resolve() == DEFAULT_OUTPUT.resolve():
+        parser.error("--smoke requires a separate --output-root")
+    ids = list(CONDITIONS) if "all" in args.id else list(dict.fromkeys(args.id))
+    torch.set_num_threads(1)
+    for condition_id in ids:
+        try:
+            TrainingRun(CONDITIONS[condition_id], args.output_root, args.resume, args.smoke).run()
+        except KeyboardInterrupt:
+            print(f"{condition_id} interrupted; the last saved update can be resumed", file=sys.stderr)
+            return 130
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

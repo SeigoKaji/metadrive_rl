@@ -40,7 +40,7 @@ python train.py --config lookahead_learning/examples/time_prediction_lateral.tom
 python evaluate.py --config lookahead_learning/examples/time_prediction_lateral.toml
 ```
 
-上記trainは比較実験を実行するコマンドで、軽量テストではありません（設定の300,000stepを学習します）。
+等加速度予測と横加速度を併用する `time_prediction_acceleration_lateral.toml` は先読みの重み1.0、通常学習600,000ステップです。ほかの掲載例の通常学習は300,000ステップです。
 この変更の検証では長時間学習を実行しません。別PCでは固有の学習・環境条件を保ち、比較用に別名TOMLを作ってください。
 通常出力は `models/<name>.zip`、`outputs/<name>/training/` と `outputs/<name>/evaluation/` です。
 同じ実験名での再実行は既存成果物を更新するため、保持する実験には別名を使います。
