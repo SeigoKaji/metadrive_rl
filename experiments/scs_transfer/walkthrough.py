@@ -717,6 +717,7 @@ def build_walkthrough(output_root: Path, *, require_complete: bool = False) -> P
     links = "".join((
         source_link(root, "report/analysis.html", "詳しい分析レポート"),
         source_link(root, "report/gifs.html", "すべての走行GIF"),
+        source_link(root, "report/weight_comparison.html", "先読み重みの比較"),
     ))
     navigation = list(NAVIGATION)
     sections = [

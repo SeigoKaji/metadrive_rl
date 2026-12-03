@@ -27,6 +27,7 @@ DEFAULT_ROOT = Path(__file__).resolve().parents[2] / "outputs" / "scs_transfer"
 REPORT = "report/analysis.html"
 GALLERY = "report/gifs.html"
 WALKTHROUGH = "report/driving_walkthrough.html"
+WEIGHT_COMPARISON = "report/weight_comparison.html"
 STATUS = {"running": "学習中", "success": "完了", "interrupted": "中断", "failed": "エラー"}
 CLASSIFICATION = {"seen": "学習済み", "unseen": "未学習", "held_out": "未学習", "sxs": "同一SXS"}
 REASONS = {
@@ -176,8 +177,10 @@ def page(
     navigation: tuple[tuple[str, str], ...],
 ) -> str:
     opposite = (GALLERY, "走行GIF比較") if current == REPORT else (REPORT, "分析レポート")
-    walkthrough = ((WALKTHROUGH, "走行を追う解説"),) if local_path(root, WALKTHROUGH) else ()
-    top_links = (opposite, *walkthrough, *((f"{current}#{anchor}", label) for anchor, label in navigation))
+    related = [(href, label) for href, label in (
+        (WALKTHROUGH, "走行を追う解説"), (WEIGHT_COMPARISON, "先読み重みの比較"),
+    ) if local_path(root, href)]
+    top_links = (opposite, *related, *((f"{current}#{anchor}", label) for anchor, label in navigation))
     nav = "".join(f'<a href="{href}">{escaped(label)}</a>' for href, label in top_links)
     return f"""<!doctype html>
 <html lang="ja"><head>
@@ -1353,6 +1356,9 @@ def build_report(root: Path) -> dict:
                                        geometry, plots, audits, progress, config, profile))
     _write_text(pages[1], gallery_html(root, final, diagnostics, progress))
     linked_pages = [*pages, *audits, *source_evidence]
+    for relative in (WALKTHROUGH, WEIGHT_COMPARISON):
+        if local_path(root, relative):
+            linked_pages.append(root / relative)
     if geometry:
         linked_pages.append(root / "route_analysis/index.html")
     missing_links = broken_links(root, linked_pages, gifs)

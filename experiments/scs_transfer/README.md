@@ -37,3 +37,22 @@ export SCS_TRANSFER_PROFILE="$SCS_TRANSFER_OUTPUT/report/experiment_profile.toml
 ```
 
 各固定条件の正式評価は、既存の評価入口と同じく決定論的な1エピソードです。確認用の再推論は別に数えます。先読み誤差重み0.1の保存済み結果からHTMLを再生成する場合は、`report --output-root outputs/scs_transfer` を使います。レポートは指定先の実効設定から重みを読み取ります。
+
+## 先読み誤差重み0.6を1.0と比較
+
+重み0.6の設定は `experiments/scs_transfer/profiles/w0p6.toml` にあります。検証済みの重み1.0の出力を参照して、別の出力先に学習・評価・比較を作成します。
+
+```bash
+SCS_TRANSFER_PROFILE=experiments/scs_transfer/profiles/w0p6.toml \
+  .venv/bin/python -B -m experiments.scs_transfer.run --jobs 3 \
+  --output-root outputs/scs_transfer_w0p6 --compare-to outputs/scs_transfer_w1
+```
+
+保存済みの評価ログから比較だけを再生成できます。
+
+```bash
+.venv/bin/python -B -m experiments.scs_transfer.compare_weights \
+  --baseline outputs/scs_transfer_w1 --output-root outputs/scs_transfer_w0p6 --require-complete
+```
+
+比較ページは `outputs/scs_transfer_w0p6/report/weight_comparison.html`、対応する33条件のCSVは同じフォルダの `weight_comparison.csv` です。出力フォルダごと移せば、比較値・CSV・重み0.6の分析、GIF、走行解説をローカルで開けます。

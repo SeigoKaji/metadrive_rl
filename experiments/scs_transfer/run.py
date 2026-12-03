@@ -39,7 +39,7 @@ def freeze_profile(root: Path) -> Path:
     return frozen
 
 
-def run_experiment(root: Path, jobs: int) -> None:
+def run_experiment(root: Path, jobs: int, baseline: Path | None = None) -> None:
     root.mkdir(parents=True, exist_ok=True)
     logs = root / "commands"
     logs.mkdir(exist_ok=True)
@@ -70,6 +70,9 @@ def run_experiment(root: Path, jobs: int) -> None:
 
     def report(final: bool = False) -> None:
         options = ["--require-complete"] if final else []
+        if baseline is not None:
+            command("weight-comparison", "compare_weights", "--baseline", str(baseline),
+                    "--output-root", output, *options)
         command("report", "report", "--output-root", output, *options)
 
     with (root / ".workflow.lock").open("a") as lock:
@@ -100,10 +103,22 @@ def run_experiment(root: Path, jobs: int) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-root", type=Path, default=DEFAULT_ROOT)
+    parser.add_argument("--compare-to", type=Path, help="Completed baseline run for the paired weight comparison")
     parser.add_argument("--jobs", type=int, default=2, choices=(1, 2, 3),
                         help="Independent SXS conditions trained concurrently after P evaluation")
     args = parser.parse_args()
-    run_experiment(args.output_root.resolve(), args.jobs)
+    root = args.output_root.resolve()
+    baseline = args.compare_to.resolve() if args.compare_to else None
+    if baseline is not None:
+        if baseline == root or baseline in root.parents or root in baseline.parents:
+            parser.error("--compare-to and --output-root must be separate experiment directories")
+        try:
+            verification = json.loads((baseline / "report/verification.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            parser.error(f"--compare-to requires a verified baseline: {error}")
+        if not isinstance(verification, dict) or verification.get("status") != "passed":
+            parser.error("--compare-to baseline did not pass verification")
+    run_experiment(root, args.jobs, baseline)
 
 
 if __name__ == "__main__":
