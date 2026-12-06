@@ -37,6 +37,7 @@ from evaluation_visualization import (
 )
 from input_attribution.visuals import render_rollout_gif
 from lookahead_learning.checkpoint import resolve_lookahead_config
+from lookahead_learning.geometry import NORMALIZATION_DISTANCE_M
 
 SCS_SEEDS = (1, 5, 10, 2, 9)
 A_IDS = tuple(name for name in CONDITIONS if name.startswith("A-"))
@@ -212,7 +213,12 @@ def _record(
     measured = info["scs_transfer"]
     lookahead = info["lookahead_learning"]
     state = lookahead["state_after"]
-    prediction = lookahead["prediction"]
+    prediction_diagnostics = lookahead["prediction"]
+    prediction = prediction_diagnostics
+    time_observation = lookahead.get("time_preview_observation")
+    if time_observation is not None:
+        horizons = prediction_diagnostics.get("horizons", [prediction_diagnostics])
+        prediction = horizons[-1]
     turn = measured["turn_footprint"] if case.map_name == "SCS" else measured["intersection_footprint"]
     phase = measured["turn_region"]
     on_route_road = measured["on_route_road"]
@@ -239,7 +245,7 @@ def _record(
         "acceleration_mps2": measured["acceleration_mps2"],
         "measured_lateral_accel_mps2": measured["measured_lateral_accel_mps2"],
         "required_lateral_accel_mps2": measured["required_lateral_accel_mps2"],
-        "prediction_error_m": measured["prediction_error_m"],
+        "prediction_error_m": prediction["error_m"] if time_observation is not None else measured["prediction_error_m"],
         "prediction_acceleration_mps2": prediction["acceleration_mps2"],
         "predicted_position_xy": prediction["predicted_xy"], "prediction_goal_xy": prediction["goal_xy"],
         "prediction_s_proj_m": prediction["s_proj_m"], "prediction_s_goal_m": prediction["s_goal_m"],
@@ -261,6 +267,24 @@ def _record(
         **{f"reward_{term}": amount if reward is not None else None for term, amount in terms.items()},
         "reward_total": reward, "reward_abs_error": abs(error) if reward is not None else None,
     }
+    if time_observation is not None:
+        if len(time_observation) != 3 * len(horizons):
+            raise RuntimeError(f"{case.id}, step {step}: time preview observation and diagnostics differ in size")
+        valid = [point for point in horizons if point["valid"]]
+        mean_penalty = math.fsum(point["reward"] for point in valid) / len(valid) if valid else 0.0
+        if reward is not None and not math.isclose(terms["prediction"], mean_penalty, rel_tol=1e-12, abs_tol=1e-12):
+            raise RuntimeError(f"{case.id}, step {step}: forecast penalties do not match the effective reward")
+        record.update(
+            time_preview_observation=time_observation,
+            prediction_horizons=[
+                {key: point[key] for key in ("time_s", "valid", "error_m", "reward", "skip_reason")}
+                for point in horizons
+            ],
+            prediction_reference_time_s=prediction["time_s"],
+            prediction_error_mean_m=prediction_diagnostics["error_m"],
+            lateral_lookahead_s=lookahead.get("lateral_lookahead_s", lookahead["lookahead_time_s"]),
+            observation_normalization_m=lookahead.get("observation_normalization_m", NORMALIZATION_DISTANCE_M),
+        )
     if "route_point_observation" in lookahead:
         record["route_point_observation"] = lookahead["route_point_observation"]
         record["route_point_clipped"] = lookahead["route_point_clipped"]
@@ -387,13 +411,20 @@ def _plot_timeseries(rows, episode, destination: Path, title: str, horizon: floa
     t = [row["time_s"] for row in rows]
     fig, axes = plt.subplots(6, 1, figsize=(9.6, 9.5), sharex=True, layout="constrained")
     fig.suptitle(title)
+    prediction_time = rows[0].get("prediction_reference_time_s")
+    error_name = "Prediction error" if prediction_time is None else f"Prediction error ({prediction_time:g} s)"
+    error_series = [("prediction_error_m", error_name), ("lateral_offset_m", "Signed lane offset")]
+    reward_labels = {}
+    if len(rows[0].get("prediction_horizons", ())) > 1:
+        error_series.append(("prediction_error_mean_m", "Prediction error (valid-point mean)"))
+        reward_labels["prediction"] = "prediction (valid-point mean)"
     series = (
         (("speed_kmh", "Speed"),),
         (("steering", "Steering"), ("accelerator", "Accelerator"), ("brake", "Brake")),
         (("required_lateral_accel_mps2", "Reference demand"),
          ("measured_lateral_accel_mps2", "Measured signed lateral")),
-        (("prediction_error_m", "Prediction error"), ("lateral_offset_m", "Signed lane offset")),
-        tuple((f"reward_{term}", term) for term in REWARD_TERMS if term not in {"terminal", "total"}),
+        error_series,
+        tuple((f"reward_{term}", reward_labels.get(term, term)) for term in REWARD_TERMS if term not in {"terminal", "total"}),
         (("reward_terminal", "terminal"), ("reward_total", "total")),
     )
     labels = ("Speed [km/h]", "Control [−1…1]", "Lateral accel. [m/s²]", "Error / offset [m]",

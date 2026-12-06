@@ -9,14 +9,14 @@ be pure reads of the host state.  They are called once per state and are never
 used to alter the action.
 
 The wrapper requires an :class:`~lookahead_learning.adapter.ObservationContract`
-for the concrete host space.  The raw prefix remains opaque and is copied at
-its host-defined width ``D``; the lookahead observation is always ``D + 3``.
+for the concrete host space. The raw prefix remains opaque. Each preview point
+adds three values, followed by the optional fixed-distance route points.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 import math
 from typing import Any, Protocol, TypeAlias
@@ -34,7 +34,6 @@ from .adapter import (
     UnsupportedHostError,
     get_single_agent,
     invalid_preview_values,
-    normalize_preview_coordinate,
     read_applied_action,
     read_applied_steering,
     read_vehicle_state,
@@ -44,7 +43,7 @@ from .adapter import (
 from .checkpoint import LOOKAHEAD_DEFAULTS, resolve_lookahead_config
 from .geometry import (
     NORMALIZATION_DISTANCE_M, ROUTE_POINT_FEATURE_DIM, ReferencePath, RoutePointFeatures,
-    pp_penalty_result,
+    normalize_preview_value, pp_penalty_result,
 )
 from .prediction import MotionState, PredictionEpisodeMetrics, PredictionResult, prediction_penalty
 from .lateral_acceleration import (
@@ -170,6 +169,7 @@ class PreviewState:
     details: tuple[tuple[str, object], ...] = ()
     lateral_reference: LateralReference | None = None
     route_points: RoutePointFeatures | None = None
+    normalization_m: float = NORMALIZATION_DISTANCE_M
 
     def __post_init__(self) -> None:
         reference = self.lateral_reference
@@ -223,9 +223,11 @@ class PreviewState:
         )
 
     @classmethod
-    def from_object(cls, value: object) -> "PreviewState":
+    def from_object(
+        cls, value: object, *, normalization_m: float = NORMALIZATION_DISTANCE_M,
+    ) -> "PreviewState":
         if isinstance(value, cls):
-            return value
+            return value if value.normalization_m == normalization_m else replace(value, normalization_m=normalization_m)
         valid_value = _field(value, "preview_valid", "valid", default=None)
         if valid_value is None:
             raise HostContractError(
@@ -262,6 +264,7 @@ class PreviewState:
                 "details",
                 "lateral_reference",
                 "route_points",
+                "time_previews",
             }
             details.extend(
                 (str(key), item)
@@ -285,6 +288,7 @@ class PreviewState:
             details=tuple(details),
             lateral_reference=_field(value, "lateral_reference", default=None),
             route_points=_field(value, "route_points", default=None),
+            normalization_m=normalization_m,
         )
 
     @property
@@ -293,8 +297,8 @@ class PreviewState:
             return invalid_preview_values()
         assert self.x_g_m is not None and self.y_g_m is not None
         return (
-            normalize_preview_coordinate(self.x_g_m),
-            normalize_preview_coordinate(self.y_g_m),
+            normalize_preview_value(self.x_g_m, self.normalization_m),
+            normalize_preview_value(self.y_g_m, self.normalization_m),
             1.0,
         )
 
@@ -469,6 +473,13 @@ class PreviewSnapshot:
     preview: PreviewState | None
     pp: PPReference | None
     state: tuple[tuple[str, object], ...] = ()
+    time_previews: tuple[PreviewState, ...] = ()
+
+    @property
+    def observation_previews(self) -> tuple[PreviewState, ...]:
+        if self.time_previews:
+            return self.time_previews
+        return () if self.preview is None else (self.preview,)
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -644,8 +655,7 @@ class LookaheadEnv(gym.Wrapper):
         mode: ``baseline``, ``lookahead_obs``, or ``lookahead_obs_pp_reward``.  The
             legacy ``obs`` and ``obs_pp`` spellings are accepted and normalized.
         contract: Observation space shape, dtype and finite Box bounds.  The
-            host prefix is opaque and remains unchanged in the augmented
-            ``D + 3`` observation.
+            host prefix is copied into the augmented observation.
         preview_provider: Required for ``lookahead_obs`` and
             ``lookahead_obs_pp_reward``.  It must return
             a mapping accepted by :meth:`PreviewState.from_object`.
@@ -656,6 +666,12 @@ class LookaheadEnv(gym.Wrapper):
         lookahead_time_s: Optional positive horizon. The preview provider must
             use this same horizon from each snapshot's planar speed. Omission
             preserves the existing distance-provider contract.
+        lookahead_times_s: Optional ordered horizons supplied by the provider
+            in its ``time_previews`` field. The scalar horizon is the last one.
+        lateral_lookahead_s: Optional independent lateral-preview horizon read
+            from the provider's ``lateral_reference``.
+        observation_normalization_m: Optional metric normalization distance
+            shared by the time preview coordinates.
         prediction_reward_enabled: Opt in to post-origin position prediction.
         prediction_reward_weight: Non-negative coefficient; zero skips prediction.
         prediction_error_scale_m: Positive metre scale for the unnormalized error.
@@ -679,6 +695,9 @@ class LookaheadEnv(gym.Wrapper):
         pp_provider: PPProvider | None = None,
         pp_weight: float | None = None,
         lookahead_time_s: float | None = None,
+        lookahead_times_s: Sequence[float] | None = None,
+        lateral_lookahead_s: float | None = None,
+        observation_normalization_m: float | None = None,
         prediction_reward_enabled: bool = LOOKAHEAD_DEFAULTS["prediction_reward_enabled"],
         prediction_reward_weight: float = LOOKAHEAD_DEFAULTS["prediction_reward_weight"],
         prediction_error_scale_m: float = LOOKAHEAD_DEFAULTS["prediction_error_scale_m"],
@@ -705,6 +724,10 @@ class LookaheadEnv(gym.Wrapper):
             wrapped = wrapped.env
         prediction_config = resolve_lookahead_config({
             "lookahead_time_s": lookahead_time_s,
+            **({"lookahead_times_s": lookahead_times_s} if lookahead_times_s is not None else {}),
+            **({"lateral_lookahead_s": lateral_lookahead_s} if lateral_lookahead_s is not None else {}),
+            **({"observation_normalization_m": observation_normalization_m}
+               if observation_normalization_m is not None else {}),
             "prediction_reward_enabled": prediction_reward_enabled,
             "prediction_reward_weight": prediction_reward_weight,
             "prediction_error_scale_m": prediction_error_scale_m,
@@ -712,6 +735,10 @@ class LookaheadEnv(gym.Wrapper):
         })
         assert prediction_config is not None
         self._lookahead_time_s = prediction_config["lookahead_time_s"]
+        self._lookahead_times_s = tuple(prediction_config.get("lookahead_times_s", ()))
+        self._lateral_lookahead_s = prediction_config.get("lateral_lookahead_s")
+        self._observation_normalization_m = prediction_config.get("observation_normalization_m")
+        self._preview_normalization_m = self._observation_normalization_m or NORMALIZATION_DISTANCE_M
         self._prediction_enabled = prediction_config["prediction_reward_enabled"]
         self._prediction_weight = prediction_config["prediction_reward_weight"]
         self._prediction_scale = prediction_config["prediction_error_scale_m"]
@@ -797,7 +824,8 @@ class LookaheadEnv(gym.Wrapper):
         )
         self._run_id = str(run_id)
         self._route_points_enabled = route_points_enabled
-        self._preview_dim = PREVIEW_FEATURE_DIM + (ROUTE_POINT_FEATURE_DIM if route_points_enabled else 0)
+        self._time_preview_dim = PREVIEW_FEATURE_DIM * (len(self._lookahead_times_s) or 1)
+        self._preview_dim = self._time_preview_dim + (ROUTE_POINT_FEATURE_DIM if route_points_enabled else 0)
         self._augmented_observation_space = (
             contract.augmented_space(self._preview_dim) if mode != "baseline" else actual_space
         )
@@ -899,12 +927,25 @@ class LookaheadEnv(gym.Wrapper):
     def _make_snapshot(self, *, decision: int, time_seconds: float) -> PreviewSnapshot:
         preview: PreviewState | None = None
         pp: PPReference | None = None
+        time_previews: tuple[PreviewState, ...] = ()
         # A baseline run may receive a provider solely for common geometry
         # diagnostics.  It still returns the raw host vector and host reward;
         # the provider is only read once to produce the shared snapshot.
         if self._preview_provider is not None:
-            preview = PreviewState.from_object(self._preview_provider(self.env))
-            if self._prediction_effective and preview.preview_valid and preview.q_xy is None:
+            supplied = self._preview_provider(self.env)
+            preview = PreviewState.from_object(supplied, normalization_m=self._preview_normalization_m)
+            if self._lookahead_times_s:
+                points = _field(supplied, "time_previews")
+                if (not isinstance(points, Sequence) or isinstance(points, (str, bytes))
+                        or len(points) != len(self._lookahead_times_s)):
+                    raise HostContractError("preview provider must supply one time_previews entry per horizon")
+                time_previews = tuple(
+                    PreviewState.from_object(point, normalization_m=self._preview_normalization_m)
+                    for point in points
+                )
+            if self._prediction_effective and any(
+                point.preview_valid and point.q_xy is None for point in time_previews or (preview,)
+            ):
                 raise HostContractError("prediction reward requires the shared preview world goal q_xy")
             if self._lateral_effective:
                 reference = preview.lateral_reference
@@ -912,7 +953,7 @@ class LookaheadEnv(gym.Wrapper):
                     raise UnsupportedHostError(
                         "lateral reward requires lateral_reference from the shared preview provider"
                     )
-                if reference.valid and (
+                if reference.valid and self._lateral_lookahead_s is None and (
                     reference.s_proj_m != preview.s_proj_m
                     or reference.s_goal_m != preview.s_goal_m
                 ):
@@ -929,6 +970,7 @@ class LookaheadEnv(gym.Wrapper):
             preview=preview,
             pp=pp,
             state=self._read_state_snapshot(initial=decision == 0),
+            time_previews=time_previews,
         )
 
     def _lateral_diagnostic(
@@ -985,46 +1027,75 @@ class LookaheadEnv(gym.Wrapper):
     def _prediction_diagnostic(
         self, pre: PreviewSnapshot | None, post: PreviewSnapshot, *, episode_end: bool
     ) -> dict[str, object]:
-        preview = post.preview
-        time = self._lookahead_time_s
-        result = PredictionResult()
-        diagnostic: dict[str, object] = {
+        common: dict[str, object] = {
             "enabled": self._prediction_enabled,
             "effective_enabled": self._prediction_effective,
             "motion_model": self._prediction_motion_model,
-            "time_s": time,
             "origin_time_s": post.t_seconds,
-            "target_time_s": None if time is None else _finite(post.t_seconds + time, name="prediction target time"),
-            "goal_xy": None if preview is None else preview.q_xy,
-            "preview_invalid_reason": None if preview is None else preview.invalid_reason,
             "weight": self._prediction_weight,
             "error_scale_m": self._prediction_scale,
             "dt_seconds": self._dt_seconds,
         }
         if not self._prediction_enabled:
-            result = PredictionResult(skip_reason="disabled")
+            reason = "disabled"
         elif not self._prediction_effective:
-            result = PredictionResult(skip_reason="zero_weight")
+            reason = "zero_weight"
         elif pre is None:
-            result = PredictionResult(skip_reason="reset")
+            reason = "reset"
         elif episode_end:
-            result = PredictionResult(skip_reason="episode_end")
+            reason = "episode_end"
         else:
-            assert time is not None and self._dt_seconds is not None
+            reason = None
+        if reason is None:
+            assert pre is not None
             try:
+                pre_motion = MotionState.from_mapping(dict(pre.state))
                 post_motion = MotionState.from_mapping(dict(post.state))
+            except ValueError as error:
+                raise HostContractError(str(error)) from error
+        else:
+            pre_motion = post_motion = None
+
+        if not self._lookahead_times_s:
+            return {**common, **self._prediction_at(
+                pre_motion, post_motion, post.preview, self._lookahead_time_s, post.t_seconds, reason,
+            )}
+        horizons = [
+            self._prediction_at(pre_motion, post_motion, preview, time, post.t_seconds, reason)
+            for time, preview in zip(self._lookahead_times_s, post.time_previews, strict=True)
+        ]
+        valid = [point for point in horizons if point["valid"]]
+        diagnostic = {**common, **(valid or horizons)[-1], "horizons": horizons, "valid_horizon_count": len(valid)}
+        if valid:
+            diagnostic["reward"] = math.fsum(point["reward"] for point in valid) / len(valid)
+            diagnostic["error_m"] = math.fsum(point["error_m"] for point in valid) / len(valid)
+        return diagnostic
+
+    def _prediction_at(
+        self, pre: MotionState | None, post: MotionState | None, preview: PreviewState | None,
+        time: float | None, origin: float, skip_reason: str | None,
+    ) -> dict[str, object]:
+        diagnostic: dict[str, object] = {
+            "time_s": time,
+            "target_time_s": None if time is None else _finite(origin + time, name="prediction target time"),
+            "preview_invalid_reason": None if preview is None else preview.invalid_reason,
+        }
+        if skip_reason is None:
+            assert pre is not None and post is not None and time is not None and self._dt_seconds is not None
+            try:
                 result = prediction_penalty(
-                    MotionState.from_mapping(dict(pre.state)), post_motion,
-                    None if preview is None else preview.q_xy,
+                    pre, post, None if preview is None else preview.q_xy,
                     preview_valid=preview is not None and preview.preview_valid,
                     time_s=time, dt_seconds=self._dt_seconds,
                     weight=self._prediction_weight, error_scale_m=self._prediction_scale,
                     motion_model=self._prediction_motion_model,
                     reference_at_distance=(None if self._prediction_reference_reader is None else
-                        lambda distance: self._prediction_reference_reader(post_motion, distance_m=distance)),
+                        lambda distance: self._prediction_reference_reader(post, distance_m=distance)),
                 )
             except ValueError as error:
                 raise HostContractError(str(error)) from error
+        else:
+            result = PredictionResult(skip_reason=skip_reason)
         diagnostic.update(result.as_dict())
         if self._prediction_motion_model == "constant_speed" and preview is not None:
             # Keep the legacy diagnostic point even on reset/invalid transitions.
@@ -1034,13 +1105,12 @@ class LookaheadEnv(gym.Wrapper):
         return diagnostic
 
     def _observe_preview_saturation(self, snapshot: PreviewSnapshot) -> None:
-        preview = snapshot.preview
-        if preview is not None:
+        for preview in snapshot.observation_previews:
             self._prediction_metrics.observe_preview(
                 valid=preview.preview_valid,
                 saturated=preview.preview_valid and (
-                    abs(preview.x_g_m) > NORMALIZATION_DISTANCE_M
-                    or abs(preview.y_g_m) > NORMALIZATION_DISTANCE_M
+                    abs(preview.x_g_m) > preview.normalization_m
+                    or abs(preview.y_g_m) > preview.normalization_m
                 ),
             )
 
@@ -1053,7 +1123,7 @@ class LookaheadEnv(gym.Wrapper):
             # Preserve the host array and values exactly for baseline.
             return self._contract.validate_raw(raw_observation)
         assert snapshot.preview is not None
-        values: tuple[float, ...] = snapshot.preview.observation_values
+        values = tuple(value for preview in snapshot.observation_previews for value in preview.observation_values)
         if self._route_points_enabled:
             if snapshot.preview.route_points is None:
                 raise HostContractError("enabled route points require features from the preview provider")
@@ -1226,6 +1296,15 @@ class LookaheadEnv(gym.Wrapper):
             "truncated": truncated,
         }
         namespace.update(transition_fields)
+        if self._lookahead_times_s:
+            namespace["lookahead_times_s"] = list(self._lookahead_times_s)
+        if self._lateral_lookahead_s is not None:
+            namespace["lateral_lookahead_s"] = self._lateral_lookahead_s
+        if self._observation_normalization_m is not None:
+            namespace["observation_normalization_m"] = self._observation_normalization_m
+        if self._mode != "baseline" and (self._lookahead_times_s or self._observation_normalization_m is not None):
+            start = self._contract.shape[0]
+            namespace["time_preview_observation"] = observation[start:start + self._time_preview_dim].tolist()
         if self._route_points_enabled:
             assert post_snapshot.preview is not None and post_snapshot.preview.route_points is not None
             route_points = post_snapshot.preview.route_points

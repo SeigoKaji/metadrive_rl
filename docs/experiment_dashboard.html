@@ -168,12 +168,16 @@
     </div>
     <section class="latest" id="latest" aria-labelledby="latest-title">
       <div class="lead">
-        <div class="meta"><span class="stage">最新の評価 · 第10回</span><time class="date" datetime="2026-12-06">2026年12月6日</time></div>
-        <p class="label">指定経路を基準にした進捗報酬</p>
-        <h2 id="latest-title">第10回　旋回通過0件、停止したまま時間切れが増加</h2>
+        <div class="meta"><span class="stage">最新の評価 · 第10回</span><time class="date" datetime="2026-12-07">2026年12月7日</time></div>
+        <p class="label">時間先読みの比較 · 60万ステップ</p>
+        <h2 id="latest-title">5秒先の1点版・1〜5秒先の5点版とも、交差点に進入できず</h2>
+        <p class="context">各版で試験A・Dの右折と左折を学習し、各モデルを19時点で評価しました。新しい2条件はそれぞれ76走行すべてが入口の手前で停止し、時間切れになりました。</p>
+        <p class="context">以下の第9回との比較とグラフは、第10回の最初の実験（1秒先の1点、右折D・左折A、60万ステップ）の結果です。両方向で試験A・Dをそろえた結果は「60万・120万比較」で確認できます。</p>
         <p class="context">出発時に決めた経路を基準に前進を測り、経路中心から離れるほど前進の加点を減らしました。対照は第9回の280次元入力・Roach速度報酬・横加速度ペナルティありの38走行です。右折・左折を同じ19時点ずつ評価しました。</p>
         <p class="context">右折の進入は6件から0件になりました。左折の進入は14件から8件になり、そのうち指定車線を保った進入は6件から8件に増えました。通過・ゴールは第9回の対照38走行、第10回の38走行とも0件で、別PCでの標準採用は保留です。</p>
         <div class="sources">
+          <a href="round10_lookahead.html">予測点の比較（1秒・5秒・1〜5秒）と走行GIF</a>
+          <a href="round10_matrix.html">左右・試験A/Dの60万・120万比較と走行GIF</a>
           <a href="round10_report.html">第9回との比較結果</a>
           <a href="round10_gifs.html">最終モデルの走行GIF</a>
           <a href="round10_progress_reward.html">進捗報酬の計算式</a>
@@ -227,8 +231,11 @@
           <h3>進捗報酬を指定経路の基準に変更</h3>
           <div class="record-result">
             <p>38走行で旋回進入8件はすべて左折で、指定車線を保って進入しました。通過・ゴールは0件。停止したまま時間切れは第9回の対照5/38走行から28/38走行に増加しました。</p>
+            <p>12月7日の先読み比較では、5秒先の1点版と1〜5秒先の5点版はいずれも76走行中、進入0件・停止時間切れ76件でした。</p>
           </div>
           <div class="sources">
+            <a href="round10_lookahead.html">予測点の比較（1秒・5秒・1〜5秒）と走行GIF</a>
+            <a href="round10_matrix.html">左右・試験A/Dの60万・120万比較と走行GIF</a>
             <a href="round10_report.html">詳細結果</a>
             <a href="round10_gifs.html">最終モデルの走行GIF</a>
             <a href="round10_progress_reward.html">進捗報酬の計算式</a>

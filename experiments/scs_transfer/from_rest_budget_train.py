@@ -42,8 +42,13 @@ def _freeze_profile(root: Path, source: Path | None) -> Path:
 
 
 def _train(
-    root: Path, model_id: str, budget: int, *, resume: bool, smoke: bool, **environment_options,
+    root: Path, model_id: str, budget: int, *, resume: bool, smoke: bool, trial: str | None = None,
+    require_cuda: bool = False, **environment_options,
 ) -> None:
+    selected_trial = TRIALS[model_id] if trial is None else trial
+    if selected_trial not in TRIALS.values():
+        raise ValueError(f"Standing-start budget trials support A or D, got {selected_trial!r}")
+
     import torch
 
     from .train import ROUND8_CONDITIONS, TrainingRun, _weights_sha256, _write_json
@@ -53,6 +58,12 @@ def _train(
             if source is not None:
                 raise RuntimeError("Standing-start budget trials require a fresh PPO model")
             model = super()._create_model(env, source)
+            if require_cuda and (
+                model.device.type != "cuda"
+                or model.rollout_buffer.device.type != "cuda"
+                or any(parameter.device.type != "cuda" for parameter in model.policy.parameters())
+            ):
+                raise RuntimeError("This experiment requires GPU PPO training. CPU fallback is disabled.")
             if self.history:
                 return model
             log_std = model.policy.log_std
@@ -77,12 +88,34 @@ def _train(
             })
             return model
 
+        def _record(self, model):
+            if require_cuda and not self.history:
+                optimizer = model.policy.optimizer
+                states = list(optimizer.state.values())
+                moment_devices = {
+                    str(state[key].device)
+                    for state in states for key in ("exp_avg", "exp_avg_sq")
+                }
+                parameter_device = str(next(model.policy.parameters()).device)
+                if moment_devices != {parameter_device}:
+                    raise RuntimeError(f"Expected Adam moments on {parameter_device}, got {moment_devices}")
+                _write_json(self.run_dir / "training_devices.json", {
+                    "policy_parameters": parameter_device,
+                    "sampled_rollout_batches": str(model.rollout_buffer.device),
+                    "adam_moments": sorted(moment_devices),
+                    "adam_step_counters": sorted({str(state["step"].device) for state in states}),
+                    "first_verified_transitions": int(model.num_timesteps),
+                })
+            super()._record(model)
+
     torch.set_num_threads(1)
     condition = replace(ROUND8_CONDITIONS[model_id], speed_kmh=0, requested_total_timesteps=budget)
-    run = StandingStartRun(condition, root, resume, smoke, TRIALS[model_id], POINTS_VARIANT.hidden_width,
+    run = StandingStartRun(condition, root, resume, smoke, selected_trial, POINTS_VARIANT.hidden_width,
                            **environment_options)
     if run.seed != 0 or not run.lookahead_config.get("route_points_enabled"):
         raise ValueError("Expected the round 8 five-point input profile with RL seed 0")
+    if require_cuda and (run.training["device"] != "cuda" or torch.cuda.is_initialized()):
+        raise RuntimeError("CUDA training must be configured and initialized after the simulation workers fork")
     run.run()
 
 

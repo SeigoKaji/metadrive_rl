@@ -14,7 +14,7 @@ from collections.abc import Mapping
 import math
 from typing import NotRequired, TypedDict
 
-from .geometry import INVALID_POINT_OBSERVATION, ROUTE_POINT_DISTANCES_M, ROUTE_POINT_SCALE_M
+from .geometry import INVALID_POINT_OBSERVATION, NORMALIZATION_DISTANCE_M, ROUTE_POINT_DISTANCES_M, ROUTE_POINT_SCALE_M
 
 
 class CheckpointContractError(ValueError):
@@ -24,6 +24,9 @@ class CheckpointContractError(ValueError):
 class LookaheadConfig(TypedDict):
     lookahead_m: float
     lookahead_time_s: float | None
+    lookahead_times_s: NotRequired[list[float]]
+    lateral_lookahead_s: NotRequired[float]
+    observation_normalization_m: NotRequired[float]
     prediction_reward_enabled: bool
     prediction_motion_model: str
     prediction_reward_weight: float
@@ -52,10 +55,12 @@ LOOKAHEAD_DEFAULTS: LookaheadConfig = {
 PREDICTION_MOTION_MODELS = ("constant_speed", "constant_acceleration")
 LOOKAHEAD_MODEL_SCHEMA_VERSION = 4
 ROUTE_POINTS_MODEL_SCHEMA_VERSION = 5
+TIME_HORIZONS_MODEL_SCHEMA_VERSION = 6
 LOOKAHEAD_MODEL_CONFIG_ATTRIBUTE = "lookahead_config"
 LOOKAHEAD_MODEL_SCHEMA_ATTRIBUTE = "lookahead_schema_version"
 ROUTE_POINTS_SPEC_ATTRIBUTE = "route_points_spec"
-_LOOKAHEAD_KEYS = frozenset(LOOKAHEAD_DEFAULTS) | {"route_points_enabled"}
+_TIME_HORIZON_KEYS = {"lookahead_times_s", "lateral_lookahead_s", "observation_normalization_m"}
+_LOOKAHEAD_KEYS = frozenset(LOOKAHEAD_DEFAULTS) | {"route_points_enabled"} | _TIME_HORIZON_KEYS
 _MISSING = object()
 
 
@@ -97,6 +102,20 @@ def _lookahead_real(
         comparator = "以上" if minimum_inclusive else "より大きい"
         raise ValueError(f"{location}: {minimum} {comparator}の数値で指定してください")
     return number
+
+
+def resolve_lookahead_times(value: object, longest: float | None) -> list[float]:
+    """Resolve explicit ascending horizons, with the scalar as the longest."""
+
+    if not isinstance(value, (list, tuple)) or not value:
+        raise ValueError("lookahead.lookahead_times_s: 正の時点を空でない配列で指定してください")
+    times = [_lookahead_real(time, key="lookahead_times_s", minimum=0.0, minimum_inclusive=False)
+             for time in value]
+    if any(before >= after for before, after in zip(times, times[1:])):
+        raise ValueError("lookahead.lookahead_times_s: 重複のない昇順で指定してください")
+    if times[-1] != longest:
+        raise ValueError("lookahead.lookahead_times_s: 最後の値を lookahead_time_s と一致させてください")
+    return times
 
 
 def resolve_lookahead_config(value: object) -> LookaheadConfig | None:
@@ -175,6 +194,16 @@ def resolve_lookahead_config(value: object) -> LookaheadConfig | None:
 
     if route_points_enabled:
         resolved["route_points_enabled"] = True
+    if "lookahead_times_s" in value:
+        resolved["lookahead_times_s"] = resolve_lookahead_times(value["lookahead_times_s"], resolved["lookahead_time_s"])
+    if "lateral_lookahead_s" in value:
+        resolved["lateral_lookahead_s"] = _lookahead_real(
+            value["lateral_lookahead_s"], key="lateral_lookahead_s", minimum=0.0, minimum_inclusive=False,
+        )
+    if "observation_normalization_m" in value:
+        resolved["observation_normalization_m"] = _lookahead_real(
+            value["observation_normalization_m"], key="observation_normalization_m", minimum=0.0, minimum_inclusive=False,
+        )
     if (resolved["prediction_reward_enabled"] and resolved["prediction_reward_weight"] > 0
             and resolved["lookahead_time_s"] is None):
         raise ValueError("lookahead.lookahead_time_s: 実効Onの予測報酬には時間指定が必要です")
@@ -193,9 +222,10 @@ def set_lookahead_model_metadata(
         setattr(model, ROUTE_POINTS_SPEC_ATTRIBUTE, route_points_spec())
     elif hasattr(model, ROUTE_POINTS_SPEC_ATTRIBUTE):
         delattr(model, ROUTE_POINTS_SPEC_ATTRIBUTE)
-    setattr(model, LOOKAHEAD_MODEL_SCHEMA_ATTRIBUTE, (
-        ROUTE_POINTS_MODEL_SCHEMA_VERSION if route_points_enabled else LOOKAHEAD_MODEL_SCHEMA_VERSION
-    ))
+    schema = ROUTE_POINTS_MODEL_SCHEMA_VERSION if route_points_enabled else LOOKAHEAD_MODEL_SCHEMA_VERSION
+    if resolved is not None and _TIME_HORIZON_KEYS.intersection(resolved):
+        schema = TIME_HORIZONS_MODEL_SCHEMA_VERSION
+    setattr(model, LOOKAHEAD_MODEL_SCHEMA_ATTRIBUTE, schema)
     setattr(
         model,
         LOOKAHEAD_MODEL_CONFIG_ATTRIBUTE,
@@ -216,20 +246,25 @@ def validate_lookahead_model_metadata(
 
     actual = getattr(model, LOOKAHEAD_MODEL_CONFIG_ATTRIBUTE, _MISSING)
     schema = getattr(model, LOOKAHEAD_MODEL_SCHEMA_ATTRIBUTE, _MISSING)
-    if schema is not _MISSING and (type(schema) is not int or schema not in (1, 2, 3, 4, 5)):
+    if schema is not _MISSING and (type(schema) is not int or schema not in (1, 2, 3, 4, 5, 6)):
         raise CheckpointContractError(f"unsupported lookahead schema metadata: {schema!r}")
     if schema is not _MISSING and actual is _MISSING:
         raise CheckpointContractError("incomplete lookahead schema metadata: config is missing")
     saved_spec = getattr(model, ROUTE_POINTS_SPEC_ATTRIBUTE, _MISSING)
+    has_route_points = isinstance(actual, Mapping) and actual.get("route_points_enabled") is True
     if schema == ROUTE_POINTS_MODEL_SCHEMA_VERSION:
-        if not isinstance(actual, Mapping) or actual.get("route_points_enabled") is not True:
+        if not has_route_points:
             raise CheckpointContractError("schema v5 requires enabled route points")
+    if has_route_points and schema in (ROUTE_POINTS_MODEL_SCHEMA_VERSION, TIME_HORIZONS_MODEL_SCHEMA_VERSION):
         if saved_spec is _MISSING or saved_spec != route_points_spec():
             raise CheckpointContractError("checkpoint route points specification does not match")
     elif saved_spec is not _MISSING or (
         isinstance(actual, Mapping) and "route_points_enabled" in actual
     ):
-        raise CheckpointContractError("checkpoint route points require schema v5")
+        raise CheckpointContractError("checkpoint route points require schema v5 or v6")
+    has_time_horizons = isinstance(actual, Mapping) and bool(_TIME_HORIZON_KEYS.intersection(actual))
+    if has_time_horizons != (schema == TIME_HORIZONS_MODEL_SCHEMA_VERSION):
+        raise CheckpointContractError("checkpoint extended lookahead settings require schema v6")
     try:
         expected_config = resolve_lookahead_config(expected)
     except ValueError as error:
@@ -279,9 +314,12 @@ def _effective_settings(config: LookaheadConfig) -> tuple[object, ...]:
     active = config["lateral_accel_reward_enabled"] and config["lateral_accel_weight"] > 0.0
     prediction = config["prediction_reward_enabled"] and config["prediction_reward_weight"] > 0.0
     time = config["lookahead_time_s"]
+    lateral_time = config.get("lateral_lookahead_s", time)
     return (
-        ("distance", config["lookahead_m"]) if time is None else ("time", time),
+        ("distance", config["lookahead_m"]) if time is None else ("time", tuple(config.get("lookahead_times_s", [time]))),
+        config.get("observation_normalization_m", NORMALIZATION_DISTANCE_M),
         config["pp_weight"], active,
+        lateral_time if active else None,
         config["max_lateral_accel"] if active else None,
         config["lateral_accel_weight"] if active else None,
         prediction,

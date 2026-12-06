@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Final, Literal, TypeAlias, cast
 
 import numpy as np
 
-from .checkpoint import LOOKAHEAD_DEFAULTS, resolve_lookahead_config
+from .checkpoint import LOOKAHEAD_DEFAULTS, resolve_lookahead_config, resolve_lookahead_times
 from .geometry import (
     INVALID_ROUTE_POINT_FEATURES,
     NORMALIZATION_DISTANCE_M,
@@ -34,7 +34,7 @@ from .prediction import MotionState, PredictionReference, time_lookahead_distanc
 
 if TYPE_CHECKING:
     from .env import LookaheadEnv
-    from .geometry import ReferencePath, RouteBuildResult, RouteCurvatureProfile
+    from .geometry import PreviewResult, ReferencePath, RouteBuildResult, RouteCurvatureProfile
 
 
 PREVIEW_FEATURE_DIM: Final[int] = 3
@@ -1236,6 +1236,9 @@ class MetaDrivePreviewProvider:
         *,
         lookahead_m: float = 6.0,
         lookahead_time_s: float | None = None,
+        lookahead_times_s: Sequence[float] | None = None,
+        lateral_lookahead_s: float | None = None,
+        observation_normalization_m: float = NORMALIZATION_DISTANCE_M,
         include_lateral_accel: bool = False,
         route_points_enabled: bool = False,
         radius_reader: Callable[[object], float] | None = None,
@@ -1247,6 +1250,15 @@ class MetaDrivePreviewProvider:
         if lookahead_time_s is not None:
             time_lookahead_distance(0.0, lookahead_time_s)
         self.lookahead_time_s = lookahead_time_s
+        self.lookahead_times_s = (
+            () if lookahead_times_s is None else tuple(resolve_lookahead_times(lookahead_times_s, lookahead_time_s))
+        )
+        if lateral_lookahead_s is not None:
+            time_lookahead_distance(0.0, lateral_lookahead_s)
+        self.lateral_lookahead_s = lateral_lookahead_s
+        self.observation_normalization_m = finite_real(observation_normalization_m, "observation_normalization_m")
+        if self.observation_normalization_m <= 0.0:
+            raise ValueError("observation_normalization_m must be positive")
         self.include_lateral_accel = include_lateral_accel
         self.route_points_enabled = route_points_enabled
         self._radius_reader = radius_reader
@@ -1299,18 +1311,26 @@ class MetaDrivePreviewProvider:
         self._episode_key = tuple(state.get("checkpoints", ()))
 
     def _invalid(self, reason: str, **details: object) -> Mapping[str, object]:
-        return {
+        point: dict[str, object] = {
             "preview_valid": False,
             "x_g_m": 0.0,
             "y_g_m": 0.0,
             "invalid_reason": reason,
             "details": details,
+        }
+        preview = {
+            **point,
             **({"route_points": INVALID_ROUTE_POINT_FEATURES} if self.route_points_enabled else {}),
             "lateral_reference": (
                 LateralReference(False, invalid_reason=reason)
                 if self.include_lateral_accel else None
             ),
         }
+        if self.lookahead_times_s:
+            preview["time_previews"] = tuple(
+                {**point, "details": {"lookahead_time_s": time}} for time in self.lookahead_times_s
+            )
+        return preview
 
     def reference_at_distance(self, post: MotionState, *, distance_m: float) -> PredictionReference:
         """Read a reward goal using the last ordinary preview's fixed route.
@@ -1360,7 +1380,8 @@ class MetaDrivePreviewProvider:
 
         state = read_vehicle_state(
             env, require_planar_speed=self.include_lateral_accel,
-            require_motion=self.lookahead_time_s is not None,
+            require_motion=self.lookahead_time_s is not None
+            or (self.include_lateral_accel and self.lateral_lookahead_s is not None),
         )
         point = state.get("position_xy")
         psi = state.get("heading_theta")
@@ -1445,32 +1466,45 @@ class MetaDrivePreviewProvider:
             lookahead_m=distance,
             forward_speed_mps=speed,
             start_lane_valid=start_lane_valid,
+            normalization_distance_m=self.observation_normalization_m,
         )
         self._reference_projection = result.projection
-        if self.lookahead_time_s is not None and result.reason in {
-            "nonfinite_vehicle_geometry", "nonfinite_projection_geometry",
-            "projection_geometry_error", "goal_geometry_unavailable",
-        }:
-            raise HostContractError(f"invalid time preview geometry contract: {result.reason}")
+        if self.lookahead_time_s is not None:
+            self._check_geometry(result, "time preview")
+
+        time_results = {self.lookahead_time_s: (distance, result)}
+
+        def preview_at_time(time: float) -> tuple[float, PreviewResult]:
+            if time in time_results:
+                return time_results[time]
+            time_distance = time_lookahead_distance(state["speed_m_s"], time)
+            time_result = compute_preview(
+                route.path, point, psi,
+                lookahead_m=time_distance,
+                forward_speed_mps=speed,
+                start_lane_valid=start_lane_valid,
+                normalization_distance_m=self.observation_normalization_m,
+                projection=result.projection,
+            )
+            time_results[time] = time_distance, time_result
+            return time_distance, time_result
+
         lateral_reference = None
         if self.include_lateral_accel:
-            if result.reason in {
-                "nonfinite_vehicle_geometry", "nonfinite_projection_geometry",
-                "projection_geometry_error", "goal_geometry_unavailable",
-            }:
-                raise HostContractError(f"invalid lateral geometry contract: {result.reason}")
+            lateral = result if self.lateral_lookahead_s is None else preview_at_time(self.lateral_lookahead_s)[1]
+            self._check_geometry(lateral, "lateral")
             assert self._curvature_profile is not None
             lateral_reference = LateralReference(
-                valid=bool(result.valid),
-                s_proj_m=result.s_proj,
-                s_goal_m=result.s_goal,
+                valid=bool(lateral.valid),
+                s_proj_m=lateral.s_proj,
+                s_goal_m=lateral.s_goal,
                 kappa_abs_max_inv_m=(
-                    self._curvature_profile.max_abs_curvature(result.s_proj, result.s_goal)
-                    if result.valid else None
+                    self._curvature_profile.max_abs_curvature(lateral.s_proj, lateral.s_goal)
+                    if lateral.valid else None
                 ),
-                invalid_reason=None if result.valid else result.reason,
+                invalid_reason=None if lateral.valid else lateral.reason,
             )
-        details: dict[str, object] = {
+        common_details: dict[str, object] = {
             "p_xy": point,
             "psi_rad": psi,
             "route": route.diagnostics.as_dict(),
@@ -1485,12 +1519,42 @@ class MetaDrivePreviewProvider:
                 if result.projection is None
                 else result.projection.as_dict()
             ),
-            "heading_error_rad": result.heading_error_rad,
-            "distance_to_goal_m": result.distance_to_goal_m,
+            **target_fields,
+            **preview_settings,
         }
-        details.update(target_fields)
-        details.update(preview_settings)
-        preview: dict[str, object] = {
+        preview = self._point_mapping(result, common_details)
+        preview["lateral_reference"] = lateral_reference
+        if self.lookahead_times_s:
+            previews = []
+            for time in self.lookahead_times_s:
+                point_distance, point_result = preview_at_time(time)
+                self._check_geometry(point_result, "time preview")
+                previews.append(self._point_mapping(point_result, {
+                    "lookahead_time_s": time,
+                    "effective_lookahead_m": point_distance,
+                }))
+            preview["time_previews"] = tuple(previews)
+        if self.route_points_enabled:
+            projection = result.projection
+            # The ordinary speed-based preview can reject reverse motion before
+            # projecting. Its reward cache keeps that result, while the fixed
+            # geometry still describes the path ahead of the ego projection.
+            if result.reason == "reverse_motion" and start_lane_valid:
+                projection = project_to_path(route.path, point)
+            preview["route_points"] = sample_route_points(route.path, point, psi, projection)
+        return preview
+
+    @staticmethod
+    def _check_geometry(result: PreviewResult, reference: str) -> None:
+        if result.reason in {
+            "nonfinite_vehicle_geometry", "nonfinite_projection_geometry",
+            "projection_geometry_error", "goal_geometry_unavailable",
+        }:
+            raise HostContractError(f"invalid {reference} geometry contract: {result.reason}")
+
+    @staticmethod
+    def _point_mapping(result: PreviewResult, common_details: dict[str, object]) -> dict[str, object]:
+        return {
             "preview_valid": bool(result.valid),
             "x_g_m": result.x_g,
             "y_g_m": result.y_g,
@@ -1502,18 +1566,12 @@ class MetaDrivePreviewProvider:
             "invalid_reason": result.reason,
             "x_clipped": result.x_clipped,
             "y_clipped": result.y_clipped,
-            "details": details,
-            "lateral_reference": lateral_reference,
+            "details": {
+                **common_details,
+                "heading_error_rad": result.heading_error_rad,
+                "distance_to_goal_m": result.distance_to_goal_m,
+            },
         }
-        if self.route_points_enabled:
-            projection = result.projection
-            # The ordinary speed-based preview can reject reverse motion before
-            # projecting. Its reward cache keeps that result, while the fixed
-            # geometry still describes the path ahead of the ego projection.
-            if result.reason == "reverse_motion" and start_lane_valid:
-                projection = project_to_path(route.path, point)
-            preview["route_points"] = sample_route_points(route.path, point, psi, projection)
-        return preview
 
 
 class MetaDrivePPProvider:
@@ -1596,6 +1654,9 @@ def wrap_lookahead_env(
     lookahead_m: float = LOOKAHEAD_DEFAULTS["lookahead_m"],
     pp_weight: float = LOOKAHEAD_DEFAULTS["pp_weight"],
     lookahead_time_s: float | None = None,
+    lookahead_times_s: list[float] | None = None,
+    lateral_lookahead_s: float | None = None,
+    observation_normalization_m: float | None = None,
     prediction_reward_enabled: bool = LOOKAHEAD_DEFAULTS["prediction_reward_enabled"],
     prediction_reward_weight: float = LOOKAHEAD_DEFAULTS["prediction_reward_weight"],
     prediction_error_scale_m: float = LOOKAHEAD_DEFAULTS["prediction_error_scale_m"],
@@ -1619,6 +1680,10 @@ def wrap_lookahead_env(
     config = resolve_lookahead_config({
         "lookahead_m": lookahead_m, "pp_weight": pp_weight,
         "lookahead_time_s": lookahead_time_s,
+        **({"lookahead_times_s": lookahead_times_s} if lookahead_times_s is not None else {}),
+        **({"lateral_lookahead_s": lateral_lookahead_s} if lateral_lookahead_s is not None else {}),
+        **({"observation_normalization_m": observation_normalization_m}
+           if observation_normalization_m is not None else {}),
         "prediction_reward_enabled": prediction_reward_enabled,
         "prediction_reward_weight": prediction_reward_weight,
         "prediction_error_scale_m": prediction_error_scale_m,
@@ -1638,6 +1703,9 @@ def wrap_lookahead_env(
     provider = MetaDrivePreviewProvider(
         lookahead_m=config["lookahead_m"],
         lookahead_time_s=config["lookahead_time_s"],
+        lookahead_times_s=config.get("lookahead_times_s"),
+        lateral_lookahead_s=config.get("lateral_lookahead_s"),
+        observation_normalization_m=config.get("observation_normalization_m", NORMALIZATION_DISTANCE_M),
         include_lateral_accel=(
             config["lateral_accel_reward_enabled"] and config["lateral_accel_weight"] > 0.0
         ),
@@ -1652,6 +1720,9 @@ def wrap_lookahead_env(
         pp_provider=MetaDrivePPProvider() if weight > 0.0 else None,
         pp_weight=weight,
         lookahead_time_s=config["lookahead_time_s"],
+        lookahead_times_s=config.get("lookahead_times_s"),
+        lateral_lookahead_s=config.get("lateral_lookahead_s"),
+        observation_normalization_m=config.get("observation_normalization_m"),
         prediction_reward_enabled=config["prediction_reward_enabled"],
         prediction_reward_weight=config["prediction_reward_weight"],
         prediction_error_scale_m=config["prediction_error_scale_m"],

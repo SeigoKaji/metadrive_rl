@@ -1,0 +1,290 @@
+{
+  "actual_stage_timesteps": 1212416,
+  "checkpoints": [
+    32768,
+    65536,
+    98304,
+    131072,
+    163840,
+    196608,
+    229376,
+    262144,
+    294912,
+    327680,
+    360448,
+    393216,
+    425984,
+    458752,
+    491520,
+    524288,
+    557056,
+    589824,
+    622592,
+    655360,
+    688128,
+    720896,
+    753664,
+    786432,
+    819200,
+    851968,
+    884736,
+    917504,
+    950272,
+    983040,
+    1015808,
+    1048576,
+    1081344,
+    1114112,
+    1146880,
+    1179648,
+    1212416
+  ],
+  "cumulative_timesteps": 1212416,
+  "elapsed_seconds": 3643.158307054997,
+  "gradient_updates": 189440,
+  "id": "X-L",
+  "map_name": "X",
+  "map_seeds": [
+    5
+  ],
+  "model": "/home/seigo/workspace/metadrive_rl/metadrive-rl/outputs/ppo_round10_matrix/1200000/A/roach/X-L/final.zip",
+  "model_sha256": "971159a4bb62db5f0d0de3b0c5796b96a6b27aba383bfbdc583f8a7e1ad5da2f",
+  "optimizer_epochs": 370,
+  "pretrained": false,
+  "requested_total_timesteps": 1200000,
+  "rollout_updates": 37,
+  "scs_timesteps": 0,
+  "seed_usage": [
+    {
+      "env_seed": 5,
+      "episodes_completed": 84,
+      "episodes_started": 85,
+      "steps": 37888,
+      "worker": 0
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 101,
+      "episodes_started": 102,
+      "steps": 37888,
+      "worker": 1
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 99,
+      "episodes_started": 100,
+      "steps": 37888,
+      "worker": 2
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 103,
+      "episodes_started": 104,
+      "steps": 37888,
+      "worker": 3
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 109,
+      "episodes_started": 110,
+      "steps": 37888,
+      "worker": 4
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 94,
+      "episodes_started": 95,
+      "steps": 37888,
+      "worker": 5
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 112,
+      "episodes_started": 113,
+      "steps": 37888,
+      "worker": 6
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 97,
+      "episodes_started": 98,
+      "steps": 37888,
+      "worker": 7
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 99,
+      "episodes_started": 100,
+      "steps": 37888,
+      "worker": 8
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 108,
+      "episodes_started": 109,
+      "steps": 37888,
+      "worker": 9
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 102,
+      "episodes_started": 103,
+      "steps": 37888,
+      "worker": 10
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 108,
+      "episodes_started": 109,
+      "steps": 37888,
+      "worker": 11
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 93,
+      "episodes_started": 94,
+      "steps": 37888,
+      "worker": 12
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 116,
+      "episodes_started": 117,
+      "steps": 37888,
+      "worker": 13
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 106,
+      "episodes_started": 107,
+      "steps": 37888,
+      "worker": 14
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 97,
+      "episodes_started": 98,
+      "steps": 37888,
+      "worker": 15
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 112,
+      "episodes_started": 113,
+      "steps": 37888,
+      "worker": 16
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 108,
+      "episodes_started": 109,
+      "steps": 37888,
+      "worker": 17
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 94,
+      "episodes_started": 95,
+      "steps": 37888,
+      "worker": 18
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 106,
+      "episodes_started": 107,
+      "steps": 37888,
+      "worker": 19
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 101,
+      "episodes_started": 102,
+      "steps": 37888,
+      "worker": 20
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 95,
+      "episodes_started": 96,
+      "steps": 37888,
+      "worker": 21
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 99,
+      "episodes_started": 100,
+      "steps": 37888,
+      "worker": 22
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 103,
+      "episodes_started": 104,
+      "steps": 37888,
+      "worker": 23
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 98,
+      "episodes_started": 99,
+      "steps": 37888,
+      "worker": 24
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 111,
+      "episodes_started": 112,
+      "steps": 37888,
+      "worker": 25
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 105,
+      "episodes_started": 106,
+      "steps": 37888,
+      "worker": 26
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 102,
+      "episodes_started": 103,
+      "steps": 37888,
+      "worker": 27
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 104,
+      "episodes_started": 105,
+      "steps": 37888,
+      "worker": 28
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 95,
+      "episodes_started": 96,
+      "steps": 37888,
+      "worker": 29
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 106,
+      "episodes_started": 107,
+      "steps": 37888,
+      "worker": 30
+    },
+    {
+      "env_seed": 5,
+      "episodes_completed": 100,
+      "episodes_started": 101,
+      "steps": 37888,
+      "worker": 31
+    }
+  ],
+  "smoke": false,
+  "source_model_sha256": null,
+  "speed_kmh": 0,
+  "status": "success",
+  "sxs_timesteps": 0,
+  "trial": "A",
+  "x_timesteps": 1212416
+}

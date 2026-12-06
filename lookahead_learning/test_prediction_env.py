@@ -10,6 +10,7 @@ import numpy as np
 from .adapter import HostContractError, MetaDrivePreviewProvider, read_vehicle_state, wrap_lookahead_env
 from .env import LookaheadEnv
 from .test_env import FakeRawEnv, FakeNavigation, StraightLane, _contract
+from .test_lateral_acceleration import mixed_route
 
 
 class MotionHost(FakeRawEnv):
@@ -118,6 +119,86 @@ class TimePreviewTests(unittest.TestCase):
         provider.reset(raw)
         with self.assertRaises(HostContractError):
             provider(raw)
+
+
+class MultipleTimePreviewTests(unittest.TestCase):
+    times = [1, 2, 3, 4, 5]
+
+    def test_order_and_normalization_keep_fixed_distance_points_at_the_end(self):
+        options = dict(lookahead_time_s=5, observation_normalization_m=100, route_points_enabled=True)
+        with wrap(MotionHost(length=45), **options) as single, wrap(
+            MotionHost(length=45), lookahead_times_s=self.times, **options,
+        ) as multiple:
+            single_observation, single_info = single.reset(seed=42)
+            multiple_observation, multiple_info = multiple.reset(seed=42)
+        self.assertEqual(single_observation.shape, (25,))
+        self.assertEqual(multiple_observation.shape, (37,))
+        np.testing.assert_array_equal(single_observation[:7], multiple_observation[:7])
+        np.testing.assert_array_equal(single_observation[-15:], multiple_observation[-15:])
+        np.testing.assert_allclose(
+            multiple_observation[7:22].reshape(5, 3),
+            [(0.55, 0.5, 1), (0.60, 0.5, 1), (0.65, 0.5, 1), (0.5, 0.5, 0), (0.5, 0.5, 0)],
+        )
+        np.testing.assert_array_equal(single_observation[7:10], multiple_observation[19:22])
+        data = multiple_info["lookahead_learning"]
+        self.assertEqual(data["lookahead_times_s"], self.times)
+        self.assertEqual(data["time_preview_observation"], multiple_observation[7:22].tolist())
+        self.assertEqual(single_info["lookahead_learning"]["time_preview_observation"], single_observation[7:10].tolist())
+
+    def test_average_excludes_invalid_points_and_records_all_horizons_at_reset_and_end(self):
+        raw = MotionHost(length=45, offset=1, headings=(0, 0.04), terminal_after=2)
+        with wrap(raw, lookahead_time_s=5, lookahead_times_s=self.times,
+                  prediction_motion_model="constant_acceleration", prediction_reward_weight=0.6) as env:
+            _, reset = env.reset(seed=42)
+            _, reward, _, _, info = env.step(4)
+            _, terminal_reward, terminal, _, end = env.step(4)
+        prediction = info["lookahead_learning"]["prediction"]
+        horizons = prediction["horizons"]
+        self.assertEqual([point["time_s"] for point in horizons], self.times)
+        self.assertEqual([point["valid"] for point in horizons], [True, True, True, False, False])
+        errors = [math.dist(point["goal_xy"], point["predicted_xy"]) for point in horizons[:3]]
+        self.assertEqual(len(set(errors)), 3)
+        self.assertAlmostEqual(prediction["error_m"], sum(errors) / 3)
+        self.assertAlmostEqual(prediction["reward"], -0.6 * 0.1 * sum(errors) / 3)
+        self.assertAlmostEqual(reward, 2 + prediction["reward"])
+        self.assertEqual(prediction["valid_horizon_count"], 3)
+        self.assertTrue(terminal)
+        self.assertEqual(terminal_reward, 2)
+        for data, reason in ((reset, "reset"), (end, "episode_end")):
+            diagnostic = data["lookahead_learning"]["prediction"]
+            self.assertEqual(diagnostic["valid_horizon_count"], 0)
+            self.assertEqual([point["skip_reason"] for point in diagnostic["horizons"]], [reason] * 5)
+        json.dumps(info, allow_nan=False)
+
+    def test_all_invalid_returns_zero_and_keeps_short_lateral_interval(self):
+        for times in (None, self.times):
+            with self.subTest(times=times):
+                raw = MotionHost(positions=((2, 0), (3, 0)))
+                graph = {}
+                checkpoints = ("A", "B", "C", "D")
+                for lane, start, end in zip(mixed_route().path.lanes, checkpoints, checkpoints[1:]):
+                    lane.index = (start, end, 0)
+                    graph[start] = {end: [lane]}
+                raw.vehicle.navigation = FakeNavigation(checkpoints, graph)
+                with wrap(raw, lookahead_time_s=5, lookahead_times_s=times, lateral_lookahead_s=1,
+                          lateral_accel_reward_enabled=True, prediction_reward_enabled=False) as env:
+                    env.reset()
+                    _, reward, _, _, info = env.step(4)
+                data = info["lookahead_learning"]
+                self.assertFalse(data["preview_valid"])
+                self.assertTrue(data["lateral_accel"]["active"])
+                self.assertAlmostEqual(data["lateral_accel"]["s_goal_m"] - data["lateral_accel"]["s_proj_m"], 10)
+                self.assertAlmostEqual(data["r_lateral_accel"], -0.0225)
+                self.assertAlmostEqual(reward, 2 - 0.0225)
+        with wrap(MotionHost(length=15), lookahead_time_s=5, lookahead_times_s=self.times,
+                  prediction_motion_model="constant_acceleration") as env:
+            env.reset()
+            _, reward, _, _, info = env.step(4)
+        prediction = info["lookahead_learning"]["prediction"]
+        self.assertEqual(prediction["valid_horizon_count"], 0)
+        self.assertEqual(prediction["reward"], 0)
+        self.assertEqual(reward, 2)
+        self.assertTrue(all(point["skip_reason"] == "reward_reference_invalid" for point in prediction["horizons"]))
 
 
 class PredictionWrapperTests(unittest.TestCase):

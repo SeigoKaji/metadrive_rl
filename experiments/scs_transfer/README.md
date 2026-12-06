@@ -18,6 +18,39 @@
 .venv/bin/python -B -m experiments.scs_transfer.run_round10
 ```
 
+### 同じ試験設定で右折と左折を比べる（60万・120万ステップ）
+
+60万では既存の右折D・左折Aを使い、右折A・左折Dを追加します。60万の学習・評価が済んだ後、120万の右折A・左折A・右折D・左折Dをそれぞれステップ0から学習・評価します。`--jobs` は同時に動かす実験の数です。各モデルは従来と同じ32環境で学習します。新規結果は `outputs/ppo_round10_matrix` に保存します。[比較結果と最終モデルの走行GIF](../../docs/round10_matrix.html)
+
+```bash
+.venv/bin/python -B -m experiments.scs_transfer.run_round10_matrix --budget 600000 --jobs 4
+.venv/bin/python -B -m experiments.scs_transfer.run_round10_matrix --budget 1200000 --jobs 4
+.venv/bin/python -B -m experiments.scs_transfer.round10_matrix_report
+```
+
+### 5秒先の1点と、1〜5秒先の5点を比べる（60万ステップ）
+
+右折・左折の両方で試験AとDを行い、先読み2種類を合わせて8モデルを初速0から独立に学習します。学習はCUDA、評価はCPUで行います。各モデルは32環境×1,024ステップを19回、合計622,592遷移学習し、各時点を決定論的に1走行ずつ評価します。既存の1秒版は保存結果を参照します。1秒版は時間先読み座標を±10 mで正規化し、CPUで学習しています。今回の2種類はどちらも±100 mで正規化します。[観測と報酬の定義](../../lookahead_learning/docs/time_prediction.md)・[結果と走行GIF](../../docs/round10_lookahead.html)
+
+```bash
+.venv/bin/python -B -m experiments.scs_transfer.run_round10_lookahead --jobs 2
+.venv/bin/python -B -m experiments.scs_transfer.round10_lookahead_report
+```
+
+### 別PCで第10回の結果を開く
+
+リポジトリの `docs` にある[60万・120万の比較](../../docs/round10_matrix.html)と[先読み時点の比較](../../docs/round10_lookahead.html)をブラウザーで開けます。両ページで共有する `docs/round10_artifacts` に、走行GIF・グラフ・各時点の評価JSONと走行ログ・学習設定とCSV・最終モデルを収録しています。既定設定でレポートを再生成すると関連ファイルも更新されます。別のHTML出力先を指定した場合は、既定で学習・評価の出力ファイルを参照します。
+
+別PCで先読み比較の8モデルを新規学習するには、リポジトリ直下で第10回の入力プロファイルを復元してから、上の学習コマンドを実行します。
+
+```bash
+mkdir -p outputs/ppo_round10
+cp -n docs/round10_artifacts/ppo_round10/input_profile.toml outputs/ppo_round10/input_profile.toml
+cmp docs/round10_artifacts/ppo_round10/input_profile.toml outputs/ppo_round10/input_profile.toml
+```
+
+60万・120万の比較を新規学習から再実行する場合は、60万の既存2条件の照合に元の `outputs/ppo_round10` が必要です。別PCへ移す際は、元の環境からこのフォルダーをコピーしてください。配布用フォルダーには最終モデルと各時点の記録が入り、中間の重みファイルは学習出力フォルダーに保存されます。
+
 ## 初速0 km/hからの新規学習　60万・120万stepの比較
 
 R8で選んだ右折D（道路seed 0）と左折A（道路seed 5）で、それぞれ60万stepと120万stepのモデルを別々に初期化します。4本とも最初のエピソードから初速0 km/h、学習seed 0です。R8から使うのはコース・経路5点の入力・幅256のネットワーク構成とPPO設定です。操舵・ペダルの探索幅はどちらも標準偏差1.0から始まり、PPOが学習します。
