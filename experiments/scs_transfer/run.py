@@ -23,6 +23,7 @@ DEFAULT_ROOT = PROJECT / "outputs/scs_transfer"
 def freeze_profile(root: Path) -> Path:
     """Resume only with the original TOML and give all subprocesses the same bytes."""
     from .environment import BASE_PROFILE
+    from .train import _read_speed_compatible_config
 
     contents = BASE_PROFILE.read_bytes()
     digest = hashlib.sha256(contents).hexdigest()
@@ -30,7 +31,7 @@ def freeze_profile(root: Path) -> Path:
     if frozen.exists() and frozen.read_bytes() != contents:
         raise ValueError(f"Source TOML differs from {frozen}. Select the saved TOML or a new --output-root.")
     for path in root.glob("*/effective_config.json"):
-        saved = json.loads(path.read_text(encoding="utf-8"))["environment"]["source"]["sha256"]
+        saved = _read_speed_compatible_config(path)["environment"]["source"]["sha256"]
         if saved != digest:
             raise ValueError(f"Source TOML differs from {path}. Use a new --output-root for this experiment.")
     if not frozen.exists():

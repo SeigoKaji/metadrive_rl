@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Round 10｜指定経路に沿った進捗報酬</title>
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #172d37;
+    --subtle: #46606a;
+    --line: #cbd8da;
+    --surface: #f2f7f7;
+    --target: #007a68;
+    --target-dark: #005e50;
+    --target-light: #e2f4ee;
+    --other: #8b4e19;
+    --other-light: #fff1df;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #fff;
+    color: var(--ink);
+    font-family: "BIZ UDPGothic", "Noto Sans JP", Meiryo, sans-serif;
+    line-height: 1.72;
+  }
+  header { background: var(--surface); border-bottom: 1px solid var(--line); }
+  .wrap { width: min(100% - 36px, 1000px); margin-inline: auto; }
+  header .wrap { padding-block: clamp(25px, 5vw, 54px); }
+  h1, h2, h3 { margin: 0; line-height: 1.35; }
+  h1 { font-size: clamp(1.7rem, 4vw, 2.85rem); }
+  h2 { font-size: clamp(1.3rem, 3vw, 1.65rem); }
+  h3 { font-size: 1.1rem; }
+  p { margin: .65rem 0; }
+  header p { max-width: 44rem; margin-bottom: .9rem; font-size: 1.05rem; }
+  main { padding: 30px 0 48px; }
+  section + section { margin-top: 2.25rem; }
+  figure { margin: 1rem 0; }
+  figure svg {
+    width: 100%;
+    display: block;
+    height: auto;
+    background: #fbfdfd;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  figcaption { margin-top: .4rem; font-size: .9rem; color: var(--subtle); }
+  svg text { font-family: inherit; fill: var(--ink); font-weight: 600; }
+  a { color: var(--target-dark); text-underline-offset: .18em; font-weight: 650; }
+  .table-scroll { overflow-x: auto; }
+  table { width: 100%; min-width: 550px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: .58rem .8rem; text-align: left; border-bottom: 1px solid var(--line); }
+  thead th { background: var(--surface); }
+  thead th:last-child { background: var(--target-light); }
+  tbody td:last-child { color: var(--target-dark); font-weight: 700; }
+  .diagrams { display: grid; gap: 20px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .formula {
+    background: var(--surface);
+    border-radius: 10px;
+    overflow-x: auto;
+    padding: .65rem .85rem;
+    margin: .9rem 0;
+    font: clamp(.82rem, 2vw, 1rem)/1.65 ui-monospace, Consolas, monospace;
+  }
+  .formula code { font: inherit; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: .35rem .9rem; margin: .8rem 0; }
+  dt { font-weight: 700; }
+  dd { margin: 0; }
+  @media (max-width: 720px) { .diagrams { grid-template-columns: 1fr; gap: 8px; } }
+  @media print {
+    body, header, figure svg { background: #fff; color: #000; }
+    .wrap { width: 100%; }
+    figure, .table-scroll { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>Round 10｜指定経路に沿った進捗報酬</h1>
+    <p>直線の例では、Round 9は1 m前進すれば指定車線でも隣車線でも同じ進捗点が入りました（横ずれ補正OFF）。Round 10では、出発時に決めた指定経路を基準に進んだ距離を測り、経路の中心から外れるほど前進の点を減らします。</p>
+    <p><strong>進捗点 = 指定経路に沿って前進した距離 [m] × 横ずれに応じた係数</strong>（前進時、重み1）</p>
+    <a href="round10_report.html">Round 10の学習・評価結果と走行GIF</a>
+  </div>
+</header>
+<main class="wrap">
+  <section aria-labelledby="straight">
+    <h2 id="straight">同じ1 mの前進に何点入るか</h2>
+    <figure>
+      <svg viewBox="0 0 720 246" role="img" aria-labelledby="straight-title straight-desc">
+        <title id="straight-title">直線3車線の採点例</title>
+        <desc id="straight-desc">中央の緑色の帯が指定車線。指定車線の中央を進む車と上の隣車線の中央を進む車が、それぞれ右へ1メートル進む二つのケースを示す。</desc>
+        <defs>
+          <marker id="straight-target-arrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+            <path d="M0 0 L9 4.5 L0 9 Z" fill="#007a68"/>
+          </marker>
+          <marker id="straight-other-arrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+            <path d="M0 0 L9 4.5 L0 9 Z" fill="#8b4e19"/>
+          </marker>
+        </defs>
+        <rect x="22" y="34" width="676" height="180" rx="5" fill="#e9eff0"/>
+        <rect x="22" y="94" width="676" height="60" fill="#d5f1e8"/>
+        <path d="M22 34H698 M22 214H698" stroke="#59737a" stroke-width="2"/>
+        <path d="M22 94H698 M22 154H698" stroke="#59737a" stroke-width="2" stroke-dasharray="14 9"/>
+        <path d="M207 124H426 M530 124H698" stroke="#007a68" stroke-width="2" stroke-dasharray="6 7"/>
+        <g fill="#fff1df" stroke="#8b4e19" stroke-width="2.5">
+          <rect x="266" y="51" width="47" height="26" rx="7"/>
+          <path d="M302 54v20"/>
+        </g>
+        <g fill="#fff" stroke="#007a68" stroke-width="2.5">
+          <rect x="266" y="111" width="47" height="26" rx="7"/>
+          <path d="M302 114v20"/>
+        </g>
+        <path d="M329 64H402" stroke="#8b4e19" stroke-width="3" marker-end="url(#straight-other-arrow)"/>
+        <path d="M329 124H402" stroke="#007a68" stroke-width="3" marker-end="url(#straight-target-arrow)"/>
+        <text x="42" y="70" font-size="21">隣の車線の中央</text>
+        <text x="42" y="130" font-size="21" style="fill:#005e50">指定車線の中央</text>
+        <text x="431" y="72" font-size="21">1 m 前進</text>
+        <text x="431" y="132" font-size="21">1 m 前進</text>
+        <path d="M598 64H615V124H598" fill="none" stroke="#46606a" stroke-width="2"/>
+        <text x="625" y="87" font-size="19">3.5 m</text>
+        <text x="42" y="193" font-size="20">もう一方の隣の車線</text>
+        <text x="696" y="22" font-size="15" text-anchor="end">進行方向 →</text>
+      </svg>
+      <figcaption>幅3.5 mの3車線直線の模式図（車両と矢印の大きさは説明用の調整あり）。</figcaption>
+    </figure>
+    <div class="table-scroll" role="region" aria-label="1 m前進の採点比較" tabindex="0">
+      <table>
+        <thead>
+          <tr><th scope="col">1 m前進した位置</th><th scope="col">Round 9<br>（横ずれ補正OFF）</th><th scope="col">MetaDrive既存オプション<br>（現在車線基準）</th><th scope="col">Round 10<br>（指定経路基準）</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">指定車線の中央</th><td>+1.0</td><td>+1.0</td><td>+1.0</td></tr>
+          <tr><th scope="row">隣の車線の中央</th><td>+1.0</td><td>+1.0</td><td>0.0</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>表は進捗の重みを1とした<strong>進捗報酬だけ</strong>の比較です。Round 9は横ずれ補正OFFのため差がつきません。MetaDrive既存の横ずれ補正をONにしても、通常はその時点で走っている車線（現在車線）の中央が基準になるため、隣車線の中央でも+1.0になります。Round 10では、右左折を含めて出発時に決めた指定経路を基準にします。</p>
+  </section>
+
+  <section aria-labelledby="geometry">
+    <h2 id="geometry">交差点での指定経路と前進係数</h2>
+    <div class="diagrams">
+      <figure>
+        <svg viewBox="0 0 470 296" role="img" aria-labelledby="turn-title turn-desc">
+          <title id="turn-title">指定経路が右折する交差点の模式図</title>
+          <desc id="turn-desc">緑の中心線は左の入口から交差点で右折して下の出口へ続く。右折中の車両と中心線の間の点線が横ずれ。左折時にも同じ考え方を使う。</desc>
+          <defs>
+            <marker id="turn-direction" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto">
+              <path d="M0 0 L8 4 L0 8 Z" fill="#007a68"/>
+            </marker>
+          </defs>
+          <path d="M15 87H248V19H366V87H455V195H366V282H248V195H15Z" fill="#e9eff0" stroke="#aabec1" stroke-width="1.5"/>
+          <path d="M15 123H224 M15 159H224 M382 123H455 M382 159H455 M285 19V71 M328 19V71 M285 224V282 M328 224V282"
+                fill="none" stroke="#8ba0a5" stroke-width="1.4" stroke-dasharray="8 6"/>
+          <path d="M49 141H222 Q306 141 306 226V270" fill="none" stroke="#007a68" stroke-width="4" marker-end="url(#turn-direction)"/>
+          <path d="M49 141H115" fill="none" stroke="#007a68" stroke-width="3" marker-end="url(#turn-direction)"/>
+          <text x="35" y="64" font-size="19">入口</text>
+          <text x="368" y="274" font-size="19">右折出口</text>
+          <text x="130" y="121" font-size="18" style="fill:#005e50">指定経路</text>
+          <path d="M282 161 L304 137" fill="none" stroke="#8b4e19" stroke-width="2" stroke-dasharray="4 3"/>
+          <circle cx="282" cy="161" r="4" fill="#007a68"/>
+          <g transform="rotate(41 305 137)" fill="#fff1df" stroke="#8b4e19" stroke-width="2">
+            <rect x="288" y="128" width="34" height="18" rx="4"/>
+            <path d="M314 130v14"/>
+          </g>
+          <path d="M301 157 L339 169" stroke="#8b4e19" stroke-width="1.2"/>
+          <text x="346" y="175" font-size="16" style="fill:#713c13">横ずれ e</text>
+        </svg>
+        <figcaption>緑線が指定経路の中心線（右折の例）。左折でも同様に、車両と中心線の距離を横ずれ e として測ります。</figcaption>
+      </figure>
+      <figure>
+        <svg viewBox="0 0 470 296" role="img" aria-labelledby="factor-title factor-desc">
+          <title id="factor-title">車線幅3.5 mにおける横ずれと前進の係数</title>
+          <desc id="factor-desc">横ずれの絶対値がゼロで係数は1、0.875メートルで0.5、1.75メートル以上でゼロになる。</desc>
+          <text x="46" y="33" font-size="20">前進に掛ける係数 c</text>
+          <path d="M69 77H426 M69 142H426" stroke="#cbd8da" stroke-width="1.5" stroke-dasharray="5 5"/>
+          <path d="M69 62V207H426" fill="none" stroke="#46606a" stroke-width="2"/>
+          <path d="M69 77L309 207H426" fill="none" stroke="#007a68" stroke-width="4"/>
+          <path d="M189 142V207" stroke="#70978f" stroke-width="1.5" stroke-dasharray="5 5"/>
+          <g fill="#007a68">
+            <circle cx="69" cy="77" r="5"/><circle cx="189" cy="142" r="5"/><circle cx="309" cy="207" r="5"/>
+          </g>
+          <g font-size="18">
+            <text x="56" y="83" text-anchor="end">1.0</text>
+            <text x="56" y="148" text-anchor="end">0.5</text>
+            <text x="56" y="213" text-anchor="end">0.0</text>
+            <text x="69" y="232" text-anchor="middle">0</text>
+            <text x="189" y="232" text-anchor="middle">0.875</text>
+            <text x="309" y="232" text-anchor="middle">1.75</text>
+          </g>
+          <text x="247" y="267" font-size="17" text-anchor="middle">指定経路中心からの距離 |e| (m)</text>
+        </svg>
+        <figcaption>車線幅3.5 mの例。中心（0 m）で100%、0.875 mずれると50%、車線端の1.75 m以上ずれると前進点は0%になります。</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section aria-labelledby="formula">
+    <h2 id="formula">進捗報酬の計算式</h2>
+    <div class="formula">
+      <div><code>c = clip(1 − 2 × |e| / w, 0, 1)</code></div>
+      <div><code>r = w<sub>prog</sub> × (max(Δs, 0) × c + min(Δs, 0))</code></div>
+    </div>
+    <dl>
+      <dt>Δs</dt><dd>1ステップで指定経路に沿って進んだ距離（前進は正、後退は負。経路上に投影した前後位置の差）。</dd>
+      <dt>e</dt><dd>ステップ終了時の、指定経路の中心からの横ずれ。</dd>
+      <dt>w</dt><dd>いま走っている指定経路の区間の車線幅（今回は3.5 m）。</dd>
+      <dt>w<sub>prog</sub></dt><dd>進捗報酬の重み。</dd>
+    </dl>
+    <p>前進（Δs &gt; 0）だけに横ずれ係数 c を掛け、後退（Δs &lt; 0）は横ずれにかかわらず元どおり減点します（逆向きに1 m動くと、重み1の例で −1.0）。なお、速度報酬と横加速度ペナルティはこの進捗報酬とは別に計算します。</p>
+  </section>
+
+  <section aria-labelledby="evaluation">
+    <h2 id="evaluation">実測結果と採用判断</h2>
+    <p>Round 9、Round 10ともに、右折と左折を合わせた各38走行で、<strong>交差点の通過もゴールも0件</strong>でした。各方向で学習シードを固定し、同じコースで学習途中と最終の19時点を1走行ずつ比べた結果です。<strong>今回は別PCへの標準採用を見送ります</strong>。</p>
+    <dl>
+      <dt>右折（19時点）</dt><dd>指定車線を保った進入 1/19 → 0/19、停止したまま時間切れ 4/19 → 18/19</dd>
+      <dt>左折（19時点）</dt><dd>指定車線を保った進入 6/19 → 8/19、停止したまま時間切れ 1/19 → 10/19</dd>
+      <dt>全体（38評価）</dt><dd>通過・ゴールともに Round 9・Round 10 各 0/38</dd>
+    </dl>
+    <p>左折では車線を保った進入が 6/19 から 8/19 に増えた一方、この固定試験では左右とも停止したまま時間切れになる評価が多く見られました。詳細な推移と走行の様子は以下で確認できます。</p>
+    <p><a href="round10_report.html">Round 10の学習・評価結果と走行GIF</a></p>
+  </section>
+</main>
+</body>
+</html>

@@ -13,7 +13,6 @@ from typing import Any
 
 import numpy as np
 
-from .environment import make_env
 from .evaluate import (
     A_IDS,
     CONDITIONS,
@@ -100,7 +99,7 @@ def _replay(root: Path, case: Case, original: dict[str, Any]) -> dict[str, Any]:
 
     reference = _read_step_trace(root, original)
     model = _load_policy(case.checkpoint, case.algorithm)
-    env = make_env(case.map_name, (case.map_seed,), case.speed_kmh)
+    env = case.make_env()
     try:
         check_for_correct_spaces(env, model.observation_space, model.action_space)
         replay, episode, _timing, observation, _frames = _rollout(model, env, case, None)

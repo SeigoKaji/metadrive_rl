@@ -2,6 +2,10 @@
 
 MetaDrive 環境を Stable-Baselines3 の PPO で学習・評価するためのプロジェクトです。学習・評価などの Python コマンドは、この README があるプロジェクトルートで実行します。 `configs/official.toml` は、MetaDrive公式の Stable-Baselines3 サンプル相当の例です。
 
+[交差点の走行実験ダッシュボード](docs/experiment_dashboard.html) はブラウザーで直接開けます。Codexは交差点の学習・評価を終えるたびに、試した条件と結果をこのHTMLに追記します。
+
+報酬の優先度と実験結果は[報酬の比較表](docs/MetaDrive_4手法比較_改善施策と実験履歴.html)に、4手法の比較と全施策は[実験履歴](docs/MetaDrive_4手法比較_改善施策と実験履歴.md)にまとめています。
+
 第6回のPPOハイパーパラメータ実験については、[実験結果と別PCでの再開手順](docs/round6_handoff.md)に4試験の比較と、保存モデル・走行映像の復元方法をまとめています。
 
 前方注視を使う実験も、専用CLIではなく通常の `train.py` / `evaluate.py` に同じ TOML を渡して実行します。`[lookahead]` を省略するとbaseline、tableがあり `pp_weight = 0.0` なら注視点3値だけ、正値ならPP不一致ペナルティも追加します。詳しくは [lookahead_learning の手順](lookahead_learning/docs/README.md) を参照してください。

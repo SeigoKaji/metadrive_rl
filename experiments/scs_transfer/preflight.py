@@ -16,7 +16,14 @@ import numpy as np
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import SubprocVecEnv
 
-from .environment import MAX_SPEED_KMH, REWARD_KEYS, env_description, make_env, speed_reward
+from .environment import (
+    MAX_SPEED_KMH,
+    REWARD_KEYS,
+    SPEED_REWARD_REFERENCE_KMH,
+    env_description,
+    make_env,
+    speed_reward,
+)
 
 
 def _check_step(reward, info):
@@ -53,7 +60,7 @@ def _initial_step(map_name, seed, speed_kmh, pedal):
         np.testing.assert_allclose(velocity, (speed_kmh / 3.6) * body_heading, atol=1e-5)
         assert env.observation_space.contains(observation)
         assert initial["env_seed"] == seed
-        assert math.isclose(observation[3].item(), (speed_kmh + 1) / 61, abs_tol=1e-6)
+        assert math.isclose(observation[3].item(), (speed_kmh + 1) / (MAX_SPEED_KMH + 1), abs_tol=1e-6)
         assert math.isclose(initial["lookahead_learning"]["state_after"]["speed_m_s"], speed_kmh / 3.6, abs_tol=1e-5)
         observed_reset = initial["scs_transfer"]
 
@@ -62,6 +69,10 @@ def _initial_step(map_name, seed, speed_kmh, pedal):
         assert not terminated and not truncated and env.observation_space.contains(observation_next)
         measured = _check_step(reward, info)
         prediction = info["lookahead_learning"]["prediction"]
+        expected_speed_reward = speed_reward(
+            agent.speed_km_h, SPEED_REWARD_REFERENCE_KMH, env.unwrapped.config["speed_reward"], 1,
+        )
+        assert math.isclose(measured["rewards"]["speed"], expected_speed_reward, abs_tol=1e-10)
         assert math.isclose(measured["previous_speed_kmh"], speed_kmh, abs_tol=2e-5)
         assert math.isclose(
             measured["acceleration_mps2"], (measured["speed_kmh"] - speed_kmh) / 3.6 / 0.1, abs_tol=1e-4,
@@ -82,6 +93,7 @@ def _initial_step(map_name, seed, speed_kmh, pedal):
             "map": map_name,
             "scenario_seed": seed,
             "requested_speed_kmh": speed_kmh,
+            "vehicle_max_speed_kmh": agent.max_speed_km_h,
             "first_action": action.tolist() if isinstance(action, np.ndarray) else action,
             "reset_speed_observation_index": 3,
             "reset_speed_observation_value": observation[3].item(),
@@ -184,19 +196,32 @@ def _lateral_threshold():
 
 
 def _speed_cap_and_terminal():
-    cap_examples = {value: speed_reward(value, 60, 0.1, 1) for value in (0, 30, 59, 60, 75, 100)}
+    cap_examples = {
+        value: speed_reward(value, SPEED_REWARD_REFERENCE_KMH, 0.1, 1)
+        for value in (0, 30, 59, 60, 75, 100)
+    }
     assert cap_examples[59] < cap_examples[60] == cap_examples[75] == cap_examples[100]
     env = make_env("SXS", (0,), 0)
     try:
         neutral = _straight_action(env.action_space)
-        env.reset()
-        vehicle = env.unwrapped.agent
-        # Set an above-cap velocity only for this isolated physics probe.
-        vehicle.set_velocity_km_h([75.0, 0.0], in_local_frame=True)
-        _, reward, terminated, truncated, info = env.step(neutral)
-        assert not terminated and not truncated
-        cap = _check_step(reward, info)
-        assert cap["speed_kmh"] > 60 and cap["rewards"]["speed"] == 0.1
+        throttle = _straight_action(env.action_space, 1)
+        speed_probes = {}
+        for label, probe_speed in (("above_cap", 75.0), ("above_vehicle_max_speed", 85.0)):
+            env.reset()
+            vehicle = env.unwrapped.agent
+            # Seed the wrapper's pre-action state at the isolated probe speed.
+            vehicle.set_velocity_km_h([probe_speed, 0.0], in_local_frame=True)
+            _, _, terminated, truncated, _ = env.step(neutral)
+            assert not terminated and not truncated
+            _, reward, terminated, truncated, info = env.step(throttle)
+            assert not terminated and not truncated
+            measured = _check_step(reward, info)
+            previous = measured["previous_speed_kmh"]
+            speed = measured["speed_kmh"]
+            assert speed > SPEED_REWARD_REFERENCE_KMH
+            assert measured["rewards"]["speed"] == env.unwrapped.config["speed_reward"]
+            assert (speed > previous) == (previous < MAX_SPEED_KMH)
+            speed_probes[label] = {"probe_speed_kmh": probe_speed, **measured}
 
         env.reset()
         vehicle = env.unwrapped.agent
@@ -231,7 +256,7 @@ def _speed_cap_and_terminal():
         assert info["episode_length"] == env.unwrapped.config["horizon"]
         timeout = _check_step(reward, info)
         assert timeout["rewards"]["terminal"] == timeout["rewards"]["lateral_accel"] == timeout["rewards"]["prediction"] == 0
-        return {"cap_function": cap_examples, "above_cap": cap, "out_of_road": departure,
+        return {"cap_function": cap_examples, **speed_probes, "out_of_road": departure,
                 "arrival": arrival, "horizon": timeout}
     finally:
         env.close()
@@ -249,7 +274,8 @@ def main():
         "effective_config": env_description("SXS", (0,), 30),
         "initial_steps": [
             _initial_step(map_name, seed, speed, pedal)
-            for map_name, seed, speed in (("SCS", 1, 0), ("SXS", 0, 0), ("SXS", 0, 30), ("SXS", 1, 0), ("SXS", 1, 30))
+            for map_name, seed in (("SCS", 1), ("SXS", 0), ("SXS", 1), ("X", 0), ("X", 5))
+            for speed in ((0,) if map_name == "SCS" else (0, 30))
             for pedal in ((0, 1) if speed == 0 else (0, -1))
         ],
         "continuous_control_probes": _continuous_controls(),

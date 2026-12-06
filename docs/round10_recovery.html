@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Round 10｜横ずれ後の停止と復帰</title>
+  <style>
+    :root {color-scheme:light;--ink:#172d39;--muted:#49616c;--rule:#d4e0e4;--teal:#075c52;--surface:#f1f7f7;}
+    * {box-sizing:border-box;}
+    body {margin:0;background:#fff;color:var(--ink);font:1rem/1.7 Inter,"Noto Sans JP",Meiryo,system-ui,sans-serif;}
+    .wrap {width:min(1140px,calc(100% - 36px));margin-inline:auto;}
+    header {background:var(--surface);border-bottom:1px solid var(--rule);}
+    header .wrap {padding-block:clamp(1.55rem,5vw,3rem);}
+    nav {display:flex;flex-wrap:wrap;gap:.4rem 1.2rem;margin-top:1rem;font-size:.92rem;}
+    a {color:var(--teal);font-weight:650;text-underline-offset:.2em;}
+    h1,h2 {margin:0;line-height:1.3;}
+    h1 {font-size:clamp(1.7rem,4vw,2.65rem);}
+    h2 {font-size:clamp(1.2rem,2.6vw,1.55rem);}
+    p {margin:.65rem 0;}
+    main {padding:1.5rem 0 2.5rem;}
+    section {margin-bottom:1.6rem;}
+    .result {border-left:4px solid var(--teal);padding:.3rem .95rem;background:var(--surface);margin:.85rem 0;}
+    .small {color:var(--muted);font-size:.92rem;}
+    .scroll {overflow-x:auto;margin:.65rem 0;}
+    .scroll:focus-visible {outline:2px solid var(--teal);outline-offset:2px;}
+    table {border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:.94rem;}
+    th,td {text-align:left;padding:.48rem .65rem;border-bottom:1px solid var(--rule);white-space:nowrap;}
+    th {background:var(--surface);}
+    tbody tr:nth-child(even) {background:#f9fbfb;}
+    summary {cursor:pointer;font-weight:700;}
+    @media print {body,header {background:#fff;} .wrap {width:100%;}}
+  </style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>Round 10　横ずれ後の停止と復帰</h1>
+  <p>Round 10では停止したまま時間切れになる評価が増えました。横ずれから経路へ戻ろうとしたときに、制動して止まる選択と報酬の差が、時間幅によってどう変わるかを調べました。</p>
+  <nav aria-label="関連ページ"><a href="round10_report.html">Round 10の評価結果</a><a href="round10_progress_reward.html">進捗報酬の定義</a><a href="experiment_dashboard.html#round10">実験ダッシュボード</a></nav>
+</div></header>
+<main class="wrap">
+  <section aria-labelledby="result">
+    <h2 id="result">停止と復帰の割引報酬</h2>
+    <div class="result"><p>経路追従で復帰を試した方が高い割引報酬を得たのは、2秒までで<strong>57/66件</strong>、5秒までで<strong>63/66件</strong>、終了までで<strong>66/66件</strong>でした。</p><p>制動保持で終了直前の停止が成立したのは66/66件で、うち車線内で停止したのは55件、制動側全体の道路逸脱は0/66件でした。経路追従では66/66件で中心付近を保って前進し、66/66件でゴールしました。</p></div>
+    <p class="small">2秒・5秒の集計で復帰側が下回り、終了までで上回る場合は、復帰の途中で生じた報酬差を後で取り戻す進み方です。終了まで下回る場合は、復帰が成立した走行の報酬内訳を見ます。</p>
+    <p>各セルは「経路追従側が高報酬だった件数 / 比較数」と「経路追従 − 制動保持」の割引報酬差の中央値です。</p>
+    <div class="scroll" tabindex="0"><table><thead><tr><th scope="col">コース</th><th scope="col">横ずれ閾値 (m)</th><th scope="col">比較対象</th><th scope="col">比較数</th><th scope="col">2秒まで</th><th scope="col">5秒まで</th><th scope="col">終了まで</th></tr></thead><tbody><tr><td>右折 X-R</td><td>0.5</td><td>全起点</td><td>15</td><td>15/15 · +4.31</td><td>15/15 · +13.42</td><td>15/15 · +35.74</td></tr><tr><td>右折 X-R</td><td>1.0</td><td>全起点</td><td>15</td><td>15/15 · +2.43</td><td>15/15 · +11.16</td><td>15/15 · +32.99</td></tr><tr><td>左折 X-L</td><td>0.5</td><td>全起点</td><td>18</td><td>17/18 · +4.32</td><td>17/18 · +13.46</td><td>18/18 · +38.21</td></tr><tr><td>左折 X-L</td><td>1.0</td><td>全起点</td><td>18</td><td>10/18 · +2.34</td><td>16/18 · +11.13</td><td>18/18 · +35.67</td></tr></tbody></table></div>
+    <p>最初の2秒で経路追従が上回ったのは、右折30/30件、左折27/36件でした。下回った9件はすべて左折の旋回中で、切り替え時の実車速は41.40～58.18 km/hでした。この9件の2秒間の平均差は、横加速度-2.05、先読み誤差-2.17、総報酬-3.93です。5秒時点でも制動が上回ったのはこのうち3件で、終了時点では全件で経路追従が上回りました。</p>
+    <p>同じ軌跡で横加速度ペナルティの項だけを除いて再採点すると、経路追従が上回った件数は2秒までで57 → 57/66件、5秒までで63 → 65/66件でした。</p>
+    <p class="small">比較起点から0.1秒ごとの報酬を割引率 γ = 0.99 で合計しました。評価窓より早く終了した走行では、終了ステップまでを集計しました。</p>
+  </section>
+  <section aria-labelledby="outcomes">
+    <h2 id="outcomes">復帰と終了の結果</h2>
+    <div class="scroll" tabindex="0"><table><thead><tr><th scope="col">コース</th><th scope="col">横ずれ閾値 (m)</th><th scope="col">切り替え後の操作</th><th scope="col">起点数</th><th scope="col">中心付近で前進</th><th scope="col">ゴール</th><th scope="col">終了時に停止</th><th scope="col">道路逸脱</th><th scope="col">時間切れ</th></tr></thead><tbody><tr><td>右折 X-R</td><td>0.5</td><td>制動を保持</td><td>15</td><td>0</td><td>0</td><td>15</td><td>0</td><td>15</td></tr><tr><td>右折 X-R</td><td>0.5</td><td>経路追従で復帰</td><td>15</td><td>15</td><td>15</td><td>0</td><td>0</td><td>0</td></tr><tr><td>右折 X-R</td><td>0.5</td><td>学習したPPOを継続</td><td>15</td><td>0</td><td>0</td><td>14</td><td>1</td><td>14</td></tr><tr><td>右折 X-R</td><td>0.5</td><td>PPO操舵と15 km/h制御</td><td>15</td><td>0</td><td>0</td><td>0</td><td>15</td><td>0</td></tr><tr><td>右折 X-R</td><td>1.0</td><td>制動を保持</td><td>15</td><td>0</td><td>0</td><td>15</td><td>0</td><td>15</td></tr><tr><td>右折 X-R</td><td>1.0</td><td>経路追従で復帰</td><td>15</td><td>15</td><td>15</td><td>0</td><td>0</td><td>0</td></tr><tr><td>右折 X-R</td><td>1.0</td><td>学習したPPOを継続</td><td>15</td><td>0</td><td>0</td><td>14</td><td>1</td><td>14</td></tr><tr><td>右折 X-R</td><td>1.0</td><td>PPO操舵と15 km/h制御</td><td>15</td><td>0</td><td>0</td><td>0</td><td>15</td><td>0</td></tr><tr><td>左折 X-L</td><td>0.5</td><td>制動を保持</td><td>18</td><td>0</td><td>0</td><td>18</td><td>0</td><td>18</td></tr><tr><td>左折 X-L</td><td>0.5</td><td>経路追従で復帰</td><td>18</td><td>18</td><td>18</td><td>0</td><td>0</td><td>0</td></tr><tr><td>左折 X-L</td><td>0.5</td><td>学習したPPOを継続</td><td>18</td><td>1</td><td>0</td><td>10</td><td>8</td><td>10</td></tr><tr><td>左折 X-L</td><td>0.5</td><td>PPO操舵と15 km/h制御</td><td>18</td><td>1</td><td>1</td><td>0</td><td>17</td><td>0</td></tr><tr><td>左折 X-L</td><td>1.0</td><td>制動を保持</td><td>18</td><td>0</td><td>0</td><td>18</td><td>0</td><td>18</td></tr><tr><td>左折 X-L</td><td>1.0</td><td>経路追従で復帰</td><td>18</td><td>18</td><td>18</td><td>0</td><td>0</td><td>0</td></tr><tr><td>左折 X-L</td><td>1.0</td><td>学習したPPOを継続</td><td>18</td><td>0</td><td>0</td><td>10</td><td>8</td><td>10</td></tr><tr><td>左折 X-L</td><td>1.0</td><td>PPO操舵と15 km/h制御</td><td>18</td><td>1</td><td>1</td><td>0</td><td>16</td><td>0</td></tr></tbody></table></div>
+    <p>元のPPOを継続した場合、中心付近を保って前進したのは1/66件、ゴールは0/66件でした。操舵をPPOのまま速度制御だけを入れた場合は、ゴールが2/66件、道路逸脱が63/66件でした。</p>
+    <p>経路追従では全起点でゴールしました。操作切り替え後に指定車線を保ったのは56/66件で、一時的に指定車線を外れた走行が10件ありました。まず学習中に経路へ戻る操舵を経験できているか、左折進入前の減速を学べているかを確認します。報酬の重み変更は、その観測と短期の報酬内訳を揃えて判断します。</p>
+    <p class="small">中心付近で前進は指定車線内で横ずれ0.25 m以下、速度1 km/h以上、各ステップの経路進捗0.01 m以上を同時に1秒維持した走行です。終了時に停止は、終了直前1秒間すべてで速度0.2 km/h以下だった走行です。</p>
+    <details><summary>経路追従で復帰した場合と制動保持の報酬差の内訳</summary>
+      <p class="small">復帰 − 制動保持の各報酬項の割引合計差を、同じ起点で比較して算術平均しました。</p>
+      <div class="scroll" tabindex="0"><table><thead><tr><th scope="col">コース</th><th scope="col">横ずれ閾値 (m)</th><th scope="col">区間</th><th scope="col">比較数</th><th scope="col">進捗</th><th scope="col">速度</th><th scope="col">横加速度</th><th scope="col">先読み</th><th scope="col">終端</th><th scope="col">合計</th></tr></thead><tbody><tr><td>右折 X-R</td><td>0.5</td><td>2秒まで</td><td>15</td><td>+4.26</td><td>+0.42</td><td>+0.00</td><td>-0.34</td><td>+0.00</td><td>+4.34</td></tr><tr><td>右折 X-R</td><td>0.5</td><td>5秒まで</td><td>15</td><td>+12.66</td><td>+1.21</td><td>+0.00</td><td>-0.40</td><td>+0.00</td><td>+13.47</td></tr><tr><td>右折 X-R</td><td>0.5</td><td>終了まで</td><td>15</td><td>+32.27</td><td>+3.35</td><td>-0.19</td><td>-0.91</td><td>+1.16</td><td>+35.68</td></tr><tr><td>右折 X-R</td><td>1.0</td><td>2秒まで</td><td>15</td><td>+2.61</td><td>+0.40</td><td>+0.00</td><td>-0.66</td><td>+0.00</td><td>+2.35</td></tr><tr><td>右折 X-R</td><td>1.0</td><td>5秒まで</td><td>15</td><td>+10.63</td><td>+1.18</td><td>+0.00</td><td>-0.78</td><td>+0.00</td><td>+11.04</td></tr><tr><td>右折 X-R</td><td>1.0</td><td>終了まで</td><td>15</td><td>+30.08</td><td>+3.24</td><td>-0.20</td><td>-1.30</td><td>+1.19</td><td>+33.01</td></tr><tr><td>左折 X-L</td><td>0.5</td><td>2秒まで</td><td>18</td><td>+4.10</td><td>+0.38</td><td>-0.31</td><td>-0.41</td><td>+0.00</td><td>+3.76</td></tr><tr><td>左折 X-L</td><td>0.5</td><td>5秒まで</td><td>18</td><td>+12.39</td><td>+1.12</td><td>-0.31</td><td>-0.52</td><td>+0.00</td><td>+12.68</td></tr><tr><td>左折 X-L</td><td>0.5</td><td>終了まで</td><td>18</td><td>+32.24</td><td>+2.90</td><td>-0.31</td><td>-0.89</td><td>+1.17</td><td>+35.11</td></tr><tr><td>左折 X-L</td><td>1.0</td><td>2秒まで</td><td>18</td><td>+1.75</td><td>+0.28</td><td>-0.79</td><td>-1.29</td><td>+0.00</td><td>-0.05</td></tr><tr><td>左折 X-L</td><td>1.0</td><td>5秒まで</td><td>18</td><td>+8.99</td><td>+0.92</td><td>-0.79</td><td>-1.57</td><td>+0.00</td><td>+7.55</td></tr><tr><td>左折 X-L</td><td>1.0</td><td>終了まで</td><td>18</td><td>+26.67</td><td>+1.00</td><td>-0.79</td><td>-1.85</td><td>+1.70</td><td>+26.73</td></tr></tbody></table></div>
+    </details>
+  </section>
+  <section aria-labelledby="method">
+    <h2 id="method">比較した場面と操作</h2>
+    <p>右折・左折のRound 10各19チェックポイントを初速0 km/hから再走行しました。自然に横ずれの絶対値が0.5 mまたは1.0 mに初めて達した時点で、指定車線内かつ終了前だった場面を選びました。その時点まで同じPPO操作を再現し、切り替え前の軌跡を照合しました。切り替え時の位置、方位、車速は元の走行で生じた値です。</p>
+    <div class="scroll" tabindex="0"><table><thead><tr><th scope="col">コース</th><th scope="col">横ずれ閾値 (m)</th><th scope="col">採用 / 評価時点</th><th scope="col">切り替え時の車速 (km/h)</th><th scope="col">旋回手前</th><th scope="col">旋回中</th></tr></thead><tbody><tr><td>右折 X-R</td><td>0.5</td><td>15/19</td><td>3.24～16.83</td><td>15</td><td>0</td></tr><tr><td>右折 X-R</td><td>1.0</td><td>15/19</td><td>3.93～15.65</td><td>15</td><td>0</td></tr><tr><td>左折 X-L</td><td>0.5</td><td>18/19</td><td>4.23～58.18</td><td>15</td><td>3</td></tr><tr><td>左折 X-L</td><td>1.0</td><td>18/19</td><td>5.28～57.61</td><td>10</td><td>8</td></tr></tbody></table></div>
+    <p>制動保持は操舵を中立にし、後退無効の設定でペダルを−1に固定しました。経路追従による復帰は指定経路の4 m先を追うPure Pursuitと目標15 km/hの速度制御を使いました。PPO操舵と15 km/h制御の組み合わせ、および学習したPPOの操作をそのまま継続した場合も計測しました。</p>
+    <p class="small">起点選定では車速を問わず、閾値に未達の9件と到達したステップで終了した1件を集計から外しました。横ずれの閾値ごとに集計しています。同一チェックポイントが両閾値で採用される場合があり、起点数は独立した学習seedの数とは異なります。</p>
+    <nav aria-label="実測データ">
+      <a href="../outputs/ppo_round10/diagnostics/recovery/states.csv">起点のCSV</a>
+      <a href="../outputs/ppo_round10/diagnostics/recovery/branch_returns.csv">走行と報酬のCSV</a>
+      <a href="../outputs/ppo_round10/diagnostics/recovery/branch_steps_X-R.jsonl.gz">右折のステップ記録</a>
+      <a href="../outputs/ppo_round10/diagnostics/recovery/branch_steps_X-L.jsonl.gz">左折のステップ記録</a>
+    </nav>
+  </section>
+</main>
+</body>
+</html>

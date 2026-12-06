@@ -38,6 +38,14 @@ class RouteMeasurement:
 
 
 @dataclass(frozen=True, slots=True)
+class RouteProjection:
+    route_s_m: float
+    lateral_offset_m: float
+    lane_width_m: float
+    segment_index: int
+
+
+@dataclass(frozen=True, slots=True)
 class _LaneSpan:
     lane: Any
     length: float
@@ -152,7 +160,17 @@ class RouteGeometry:
     def turn_centerline(self) -> np.ndarray:
         return _sample_lane(self._segments[self.turn_index].lane)
 
-    def measure(self, position: Sequence[float]) -> RouteMeasurement:
+    def project(self, position: Sequence[float]) -> RouteProjection:
+        """Project the vehicle centre onto the finite reset-lane route."""
+        point = _xy(position)
+        if not all(math.isfinite(value) for value in point):
+            raise ValueError(f"Non-finite ego position: {point}")
+        candidates = (segment.project(point) for segment in self._segments)
+        index, (local_s, offset, _) = min(enumerate(candidates), key=lambda item: item[1][2])
+        segment = self._segments[index]
+        return RouteProjection(self.path.lane_starts[index] + local_s, offset, segment.width, index)
+
+    def measure(self, position: Sequence[float], *, projection: RouteProjection | None = None) -> RouteMeasurement:
         """Compare ego centre to the fixed lane geometry across road boundaries.
 
         Distances and target lane membership refer to the nearest finite part of
@@ -162,11 +180,11 @@ class RouteGeometry:
         paths to be counted when the ego is inside the intersection.
         """
         point = _xy(position)
-        if not all(math.isfinite(value) for value in point):
-            raise ValueError(f"Non-finite ego position: {point}")
-        candidates = (segment.project(point) for segment in self._segments)
-        index, (local_s, offset, _) = min(enumerate(candidates), key=lambda item: item[1][2])
-        route_s = self.path.lane_starts[index] + local_s
+        if projection is None:
+            projection = self.project(point)
+        index = projection.segment_index
+        route_s = projection.route_s_m
+        offset = projection.lateral_offset_m
         segment = self._segments[index]
         in_target = (
             abs(offset) <= segment.width / 2 * (1.0 + self.tolerance_ratio)

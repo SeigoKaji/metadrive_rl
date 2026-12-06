@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="RoachのRL教師が運転の各ステップをどう採点するかを、5項の式、数値例、操作できる計算器で解説します。">
+<title>Roachの報酬関数｜運転の1ステップを採点する</title>
+<style>
+:root{color-scheme:light;--ink:#172f2d;--muted:#4c635f;--paper:#f6f5ef;--card:#fffefa;--deep:#123b38;--teal:#09665e;--line:#cbd5ca;--citrus:#d9ef9e;--mono:"IBM Plex Mono",ui-monospace,Consolas,monospace}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.75 "Inter","Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif;overflow-wrap:anywhere}
+a{color:var(--teal);text-underline-offset:.19em;text-decoration-thickness:1px}a:hover{text-decoration-thickness:2px}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #cc671e;outline-offset:4px}.wrap{width:min(1080px,calc(100% - 64px));margin-inline:auto}
+h1,h2,h3,p,figure,dl,dd{margin:0}h1,h2,h3{line-height:1.33;text-wrap:balance}h1{font-size:clamp(2.25rem,5.7vw,4.2rem);letter-spacing:-.045em}h2{font-size:clamp(1.55rem,3vw,2.35rem);letter-spacing:-.035em}h3{font-size:1.13rem}strong{font-weight:740}
+header{background:var(--deep);color:#f8faf3}.mast{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:15px 0;border-bottom:1px solid #496562}.mast a{color:#e5eee4;text-decoration:none;font-size:.83rem}.mast a:hover{text-decoration:underline}.mast nav{display:flex;gap:1.4rem}.mast .brand{font:600 .83rem var(--mono);letter-spacing:.025em;color:#edf9de}
+.hero{display:grid;grid-template-columns:1.22fr 1fr;align-items:center;gap:clamp(1.6rem,4vw,4.2rem);padding:clamp(42px,7vw,82px) 0}.hero p{margin-top:1rem;color:#e2eae3;max-width:36em}.worked{padding:20px 23px;background:#204b46;border:1px solid #52736a;border-radius:8px}.worked h2{font-size:1rem;letter-spacing:0;color:#f3fae8}.worked .equation{font:600 clamp(1rem,1.9vw,1.32rem)/1.45 var(--mono);color:var(--citrus);margin:.75rem 0 .5rem}.worked p{font-size:.9rem;margin:0}.intro-formula{margin:0 0 18px;color:var(--teal);font-weight:700;font-size:clamp(1rem,2.2vw,1.32rem);line-height:1.65}
+main section{padding:clamp(32px,5vw,58px) 0;border-bottom:1px solid var(--line);scroll-margin:1rem}.section-intro{margin:.6rem 0 1.3rem;color:var(--muted);max-width:57em}
+.terms{border-top:2px solid var(--teal);background:var(--card)}.term{display:grid;grid-template-columns:.7fr 1.15fr 2.05fr;gap:16px;padding:14px 18px;align-items:baseline;border-bottom:1px solid var(--line)}.term dt{font-weight:750}.term-form{font-size:.94rem;font-weight:650;color:var(--teal)}.term-desc{font-size:.95rem}.source-note{font-size:.82rem;color:var(--muted);margin:.7rem 0 0}.source-note a{margin-right:.7rem}
+.presets{display:flex;flex-wrap:wrap;gap:.55rem;margin-bottom:1.15rem}button,select{font:inherit;color:var(--ink)}.presets button{cursor:pointer;font-size:.88rem;line-height:1.35;padding:.66em 1.1em;border:1px solid #839b8f;border-radius:999px;background:var(--card);font-weight:650}.presets button[aria-pressed=true]{color:white;background:var(--teal);border-color:var(--teal)}.presets button:hover{box-shadow:inset 0 0 0 1px var(--teal)}
+.lab{display:grid;grid-template-columns:1.1fr 1fr;gap:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}.controls,.result{padding:clamp(17px,3vw,32px)}.controls h3,.result h3{margin-bottom:1.05rem}.controls-grid{display:grid;grid-template-columns:1fr 1fr;gap:1.5rem 1.25rem}.control{display:flex;flex-direction:column;min-width:0}.control label,.control .reading{font-size:.93rem;font-weight:650}.control .reading{font:600 .94rem/1.5 var(--mono);color:var(--teal);margin:.2rem 0 .1rem}.control input{width:100%;min-height:27px;accent-color:var(--teal);cursor:pointer;margin:.25rem 0 0}.control select{margin:.35rem 0 0;width:100%;height:2.65rem;background:#fff;border:1px solid #84998c;border-radius:5px;font-size:.9rem;padding:0 .4rem}.hint{font-size:.85rem;line-height:1.6;color:var(--muted);margin-top:1.1rem}
+.result{background:#edf2e8;border-left:1px solid var(--line)}.result-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;border-bottom:2px solid var(--teal);padding-bottom:.5rem}.result-head h3{margin:0}.total{font:650 clamp(2.1rem,4.6vw,3.5rem)/1.1 var(--mono);letter-spacing:-.06em;color:var(--teal);white-space:nowrap}.result dl{display:grid;grid-template-columns:1fr auto;gap:.22rem .6rem;margin-top:.7rem}.result dd{font:600 .95rem/1.75 var(--mono);text-align:right}.comment{border-top:1px solid #c5d1c0;font-size:.9rem;margin-top:.75rem;padding-top:.7rem;min-height:3.4em}
+.graph{margin-top:1.1rem;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:2rem;align-items:center;border:1px solid var(--line);background:var(--card);padding:16px clamp(16px,3vw,32px);border-radius:8px}.graph svg{display:block;width:100%;height:auto;max-width:510px}.graph-text p{font-size:.95rem;color:var(--muted);margin-top:.6rem}.keys{display:flex;gap:1.2rem;flex-wrap:wrap;margin-top:.8rem;font-size:.84rem}.keys span{display:inline-flex;align-items:center;gap:6px}.dot,.dash{display:inline-block}.dot{width:11px;height:11px;background:#984c19;border-radius:50%}.dash{width:19px;border-top:2px dashed #65775f}.chart-grid{stroke:#d8ded3;stroke-width:1}.chart-axis{stroke:#9eaea4;stroke-width:1}.tick{font:10px var(--mono);fill:#465c54}.ax-title{font:10px sans-serif;fill:#40544c}
+.two-col{display:grid;grid-template-columns:1.15fr 1fr;gap:clamp(26px,5vw,64px)}.two-col h2{font-size:clamp(1.45rem,2.7vw,2rem)}.two-col p{margin-top:.8rem}.rules{width:100%;border-collapse:collapse;margin-top:1rem;font-size:.91rem}.rules th,.rules td{text-align:left;padding:.55rem .65rem;border-bottom:1px solid var(--line)}.rules thead{background:#e3ece0}.rules td:last-child,.rules th:last-child{text-align:right}.small{font-size:.9rem;color:var(--muted)}.code-note{border-left:3px solid #81a26d;padding-left:.9rem}
+details{margin-top:1rem}summary{color:var(--teal);cursor:pointer;font-weight:650}summary:focus-visible{outline:3px solid #cc671e;outline-offset:3px}.refs{padding:26px 0 35px}.refs h2{font-size:1.25rem}.refs ul{display:flex;gap:.35rem 1.4rem;flex-wrap:wrap;margin:.7rem 0 0;padding:0;list-style:none;font-size:.9rem}
+@media(max-width:770px){.wrap{width:calc(100% - 36px)}.hero,.two-col{grid-template-columns:1fr;gap:1.35rem}.hero{padding:35px 0}.worked{max-width:none}.term{grid-template-columns:.65fr 1fr 1.5fr;padding:12px;gap:10px}.lab{grid-template-columns:1fr}.result{border-left:0;border-top:1px solid var(--line)}.graph{gap:1rem}.mast nav{gap:.8rem}}
+@media(max-width:550px){.wrap{width:calc(100% - 28px)}.mast{gap:.5rem}.mast nav{gap:.75rem}.term{grid-template-columns:.7fr 1.4fr;gap:3px 10px}.term-desc{grid-column:1/-1}.controls-grid{column-gap:.85rem}.graph{grid-template-columns:1fr}.presets{gap:.42rem}.presets button{padding:.64em .9em}.hero h1{font-size:2.2rem}.hero{gap:1rem}.result-head{align-items:center}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media print{body{color:#111;background:white;font-size:10pt}.wrap{width:100%;max-width:none}.mast,.presets{display:none}header,.worked,.controls,.result,.terms,.graph{background:white;color:#222}.hero{display:block;padding:0}.hero p,.worked .equation,.worked h2,.worked p{color:#222}.worked{margin:.65rem 0;padding:.6rem}.hero h1{font-size:26pt}main section{padding:12pt 0}.term,.result,.graph,table,details{break-inside:avoid}.lab,.two-col{display:block}.controls{display:none}.graph{grid-template-columns:1fr 1fr}.refs{padding:10pt 0}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="mast">
+      <span class="brand" lang="en">Roach / CARLA</span>
+      <nav aria-label="ページ内の目次"><a href="#terms">報酬の内訳</a><a href="#calculator">計算器</a><a href="#sources">出典</a></nav>
+    </div>
+    <div class="hero">
+      <div>
+        <h1>Roachの報酬関数</h1>
+        <p>RoachのRL教師は、運転を1ステップずつ採点します。目標速度で走れたら最大で＋1点。経路からの横ずれ、車の向き、操舵の変化、走行終了時の違反が、その点数を下げます。</p>
+      </div>
+      <aside class="worked" aria-label="計算例">
+        <h2>速度はぴったり。車が横に1 mずれたら？</h2>
+        <p class="equation">+1.00 − 0.50 = +0.50</p>
+        <p>目標速度を守ると速度項は＋1点。車の向きが経路と平行でも、横ずれ1 mで0.5点引かれます。操舵は一定で、走行中とします。</p>
+      </aside>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <section id="terms" aria-labelledby="terms-title">
+    <h2 id="terms-title">1ステップの点数を決める5項</h2>
+    <p class="intro-formula">報酬 ＝ 速度 ＋ 位置 ＋ 向き ＋ 操舵変化 ＋ 終端</p>
+    <dl class="terms">
+      <div class="term"><dt>速度</dt><dd class="term-form">1 − 速度の誤差 ÷ 21.6</dd><dd class="term-desc">実際の車速と目標速度の差の絶対値を km/h で使います。目標と一致すると＋1点。10.8 km/hずれると＋0.5点、21.6 km/hを超えてずれると負になります。</dd></div>
+      <div class="term"><dt>位置</dt><dd class="term-form">−0.5 × 横ずれ［m］</dd><dd class="term-desc">予定経路の進行方向を基準に、車の中心が真横に何mずれたかを測ります。左右どちらへずれても、1 mで−0.5点、2 mで−1点です。</dd></div>
+      <div class="term"><dt>向き</dt><dd class="term-form">−向きのずれ［rad］</dd><dd class="term-desc">予定経路の向きと車の向きが作る小さい方の角度を使います。車の中心が経路上にあっても、向きが10°ずれると約−0.175点、90°なら約−1.571点です。</dd></div>
+      <div class="term"><dt>操舵変化</dt><dd class="term-form">差の絶対値が0.01を超えたら −0.1</dd><dd class="term-desc">前回と今回の正規化された操舵指令を比べます。0.30から0.30なら0点、0.30から0.33なら−0.1点。一定の舵角で曲がり続ける場合も0点です。</dd></div>
+      <div class="term"><dt>終端</dt><dd class="term-form">通常 0 ／ 終了時に減点</dd><dd class="term-desc">長時間停止や経路逸脱で終了すると−1点。衝突・赤信号無視・一時停止違反では、さらにその瞬間の車速［m/s］を引きます。このステップも5項を合計します。</dd></div>
+    </dl>
+    <p class="source-note"><a href="https://github.com/zhejz/carla-roach/blob/00d6f5528296900161bcb53b62197f9d5745330c/carla_gym/core/task_actor/ego_vehicle/reward/valeo_action.py#L22-L101">速度・位置・向き・操舵の公式実装</a><a href="https://github.com/zhejz/carla-roach/blob/00d6f5528296900161bcb53b62197f9d5745330c/carla_gym/core/task_actor/ego_vehicle/terminal/valeo_no_det_px.py#L39-L71">終端項の公式実装</a></p>
+  </section>
+  <section id="calculator" aria-labelledby="calc-title">
+    <h2 id="calc-title">走行場面を選んで採点する</h2>
+    <p class="section-intro">場面を選ぶと、その瞬間の条件と点数が切り替わります。条件を一つずつ動かして、どの項が変わるか確かめられます。</p>
+    <noscript><p>計算器を操作するにはJavaScriptを有効にしてください。初期表示は「経路からずれた車」の計算例です。</p></noscript>
+    <div class="presets" role="group" aria-label="走行場面">
+      <button type="button" data-scene="cruise" aria-pressed="false">まっすぐ巡航</button>
+      <button type="button" data-scene="corner" aria-pressed="true">経路からずれた車</button>
+      <button type="button" data-scene="light" aria-pressed="false">赤信号で停止</button>
+      <button type="button" data-scene="crash" aria-pressed="false">36 km/hで衝突</button>
+    </div>
+    <div class="lab">
+      <div class="controls">
+        <h3>この瞬間の条件</h3>
+        <div class="controls-grid">
+          <div class="control"><label for="speed">実際の車速</label><span class="reading" id="out-speed">21.6 km/h</span><input type="range" id="speed" min="0" max="54" step="0.1" value="21.6"></div>
+          <div class="control"><label for="target">目標速度</label><select id="target"><option value="21.6" selected>21.6 km/h（巡航）</option><option value="10.8">10.8 km/h（減速）</option><option value="0">0 km/h（停止）</option></select></div>
+          <div class="control"><label for="offset">経路からの横ずれ</label><span class="reading" id="out-offset">1.0 m</span><input type="range" id="offset" min="0" max="4" step="0.1" value="1"></div>
+          <div class="control"><label for="yaw">車の向きのずれ</label><span class="reading" id="out-yaw">10°</span><input type="range" id="yaw" min="0" max="90" step="1" value="10"></div>
+          <div class="control"><label for="steer">前回との操舵差</label><span class="reading" id="out-steer">0.03</span><input type="range" id="steer" min="0" max="0.2" step="0.01" value="0.03"></div>
+          <div class="control"><label for="end">走行の状態</label><select id="end"><option value="none" selected>走行中</option><option value="blocked">長時間停止で終了</option><option value="deviation">経路逸脱で終了</option><option value="collision">衝突で終了</option><option value="red">赤信号無視で終了</option><option value="stop">一時停止違反で終了</option></select></div>
+        </div>
+        <p class="hint">計算器では目標速度と終了理由を手で選びます。Roachがそれらを決める条件は、この下で説明します。</p>
+      </div>
+      <div class="result">
+        <div class="result-head"><h3>1ステップの合計</h3><output id="score-total" class="total" aria-label="1ステップの合計点" aria-live="polite">+0.23</output></div>
+        <dl>
+          <dt>速度</dt><dd id="score-speed">+1.00</dd>
+          <dt>位置</dt><dd id="score-offset">−0.50</dd>
+          <dt>向き</dt><dd id="score-yaw">−0.17</dd>
+          <dt>操舵変化</dt><dd id="score-steer">−0.10</dd>
+          <dt>終端</dt><dd id="score-end">0.00</dd>
+        </dl>
+        <p class="comment" id="step-comment">実際の速度が目標と一致し、速度項は満点です。横ずれ・向き・操舵は個別に採点します。</p>
+      </div>
+    </div>
+    <figure class="graph">
+      <figcaption class="graph-text"><h3>速度の点数は、目標速度で頂点になる</h3><p>目標を「停止」に切り替えると、頂点は0 km/hに移ります。車速を変えると、選んだ目標に対する現在の点数が曲線上を動きます。</p><div class="keys"><span><i class="dot"></i>現在の点数</span><span><i class="dash"></i>目標速度</span></div></figcaption>
+      <svg viewBox="0 0 380 219" role="img" aria-label="横軸は実際の車速、縦軸は速度の点数。選んだ目標速度で最大1点となる折れ線グラフ">
+        <text x="9" y="21" class="ax-title">速度の点数</text>
+        <path d="M32 48H356 M32 156H356" class="chart-grid" fill="none"/>
+        <path d="M32 42V186 M32 102H356" class="chart-axis" fill="none"/>
+        <g class="tick" text-anchor="end"><text x="26" y="51">+1</text><text x="26" y="105">0</text><text x="26" y="159">−1</text></g>
+        <g class="tick" text-anchor="middle"><text x="32" y="199">0</text><text x="161.6" y="199">21.6</text><text x="291.2" y="199">43.2</text><text x="356" y="199">54</text></g>
+        <text x="360" y="215" text-anchor="end" class="ax-title">実際の車速［km/h］</text>
+        <line id="target-marker" x1="161.6" x2="161.6" y1="40" y2="185" stroke="#65775f" stroke-width="1.5" stroke-dasharray="4 3"/>
+        <polyline id="speed-line" points="32,102 161.6,48 356,129" fill="none" stroke="#09665e" stroke-width="3"/>
+        <circle id="speed-marker" cx="161.6" cy="48" r="5.8" fill="#984c19" stroke="#fffefa" stroke-width="2"/>
+      </svg>
+    </figure>
+  </section>
+  <section class="two-col" aria-label="目標速度と終了の判定">
+    <div>
+      <h2>目標速度はどう決まる？</h2>
+      <p>基本は<strong>21.6 km/h（6 m/s）</strong>です。前方に減速すべき車・歩行者・信号・標識を検出したら、対象ごとに距離から候補速度を計算し、最も低い値を採用します。</p>
+      <table class="rules"><thead><tr><th scope="col">対象として検出されたもの</th><th scope="col">候補速度が0になる距離</th></tr></thead><tbody><tr><td>車両</td><td>8 m以内</td></tr><tr><td>歩行者</td><td>6 m以内</td></tr><tr><td>赤・黄信号の停止線</td><td>5 m以内</td></tr><tr><td>停止を済ませていない一時停止標識</td><td>5 m以内</td></tr></tbody></table>
+      <p class="code-note"><strong>赤信号の例</strong>　ほかに減速対象がないとき、検出した赤信号の停止線まで10 mなら目標は21.6 km/h、7.5 mなら10.8 km/h、5 mなら0 km/hです。同じ停車状態でも、停止線まで7.5 mなら速度項は＋0.5点、5 m以内なら＋1点になります。</p>
+      <details><summary>距離と候補速度の計算式</summary><p>距離を <var>d</var>、表の距離を <var>b</var> とすると、候補速度は <strong>21.6 × clip((d − b) / 5, 0, 1)</strong>［km/h］です。clipは値を0〜1に収めます。距離は自車から対象の基準点までの水平距離で、停止標識には判定領域の中心を使います。車両と歩行者は9.5 m以内で方向などの検出条件を満たしたときに候補となります。</p></details>
+      <p class="source-note"><a href="https://github.com/zhejz/carla-roach/blob/00d6f5528296900161bcb53b62197f9d5745330c/carla_gym/core/task_actor/ego_vehicle/reward/valeo_action.py#L40-L82">候補速度の算出</a><a href="https://github.com/zhejz/carla-roach/blob/00d6f5528296900161bcb53b62197f9d5745330c/carla_gym/utils/hazard_actor.py#L3-L40">車両・歩行者の検出</a></p>
+    </div>
+    <div>
+      <h2>いつ走行が終わる？</h2>
+      <p>公式のPPO学習は目的地に着くと次の目的地を選び、運転を続けます。1ステップに独立した走行距離の加点はなく、長時間停止や経路逸脱、衝突、交通ルール違反などで走行を終えます。</p>
+      <p><strong>長時間停止・経路逸脱</strong>　水平速度が0.1 m/s未満の状態が90秒を超えて続くと、長時間停止で終端項は−1点。経路逸脱も−1点です。横ずれの基準は3.5 mで、公開コードは前回の横ずれと急な変化も考慮します。</p>
+      <p><strong>衝突・赤信号無視・一時停止違反</strong>　終端項は <strong>−1 − 車速［m/s］</strong>。36 km/hで衝突すると、36 ÷ 3.6 ＝ 10 m/sなので終端項は−11点です。同じ瞬間に違反が重なっても速度分を引くのは1回です。</p>
+      <p class="small">計算器の「赤信号で停止」は、検出した赤信号の停止線まで5 m以内で目標が0 km/hになり、自車も止まった瞬間です。赤信号を無視して通過すると、終端項も加わります。</p>
+      <p class="source-note"><a href="https://github.com/zhejz/carla-roach/blob/00d6f5528296900161bcb53b62197f9d5745330c/carla_gym/core/task_actor/common/criteria/blocked.py#L6-L30">長時間停止の判定</a><a href="https://github.com/zhejz/carla-roach/blob/00d6f5528296900161bcb53b62197f9d5745330c/carla_gym/core/task_actor/ego_vehicle/terminal/valeo_no_det_px.py#L13-L71">逸脱・違反と終端点</a></p>
+    </div>
+  </section>
+  <section aria-labelledby="port-title">
+    <h2 id="port-title">無交通のMetaDriveで速度項を使うと</h2>
+    <p class="section-intro">前方に対象がなく、信号・停止標識も扱わないXコースでは、Roachの規則による目標は直線でも旋回中でも21.6 km/hです。「カーブの手前で目標を下げる」には、曲率や入口までの距離を使う規則を別途加えます。現行の速度報酬の重み0.1を使って比較する場合、このページで表示した<strong>速度の点数だけを0.1倍</strong>します。</p>
+  </section>
+</main>
+<footer class="refs wrap" id="sources">
+  <h2>出典</h2>
+  <ul><li><a href="https://arxiv.org/pdf/2108.08265#page=13">Roach論文・補足C.1</a></li><li><a href="https://github.com/zhejz/carla-roach/blob/00d6f5528296900161bcb53b62197f9d5745330c/config/train_rl.yaml#L1-L15">公式PPOの学習設定</a></li><li><a href="https://github.com/zhejz/carla-roach/blob/00d6f5528296900161bcb53b62197f9d5745330c/carla_gym/core/task_actor/ego_vehicle/reward/valeo_action.py#L22-L101">報酬関数 ValeoAction</a></li><li><a href="https://github.com/zhejz/carla-roach/blob/00d6f5528296900161bcb53b62197f9d5745330c/carla_gym/core/task_actor/ego_vehicle/terminal/valeo_no_det_px.py#L13-L71">終端条件 ValeoNoDetPx</a></li></ul>
+</footer>
+<script>
+(() => {
+  "use strict";
+
+  const referenceSpeed = 21.6;
+  const degreesToRadians = Math.PI / 180;
+  const endReason = {
+    blocked: "長時間停止",
+    deviation: "経路逸脱",
+    collision: "衝突",
+    red: "赤信号の通過",
+    stop: "一時停止違反",
+  };
+
+  const presets = {
+    cruise: {speed: 21.6, target: 21.6, offset: 0, yaw: 0, steer: 0, end: "none"},
+    corner: {speed: 21.6, target: 21.6, offset: 1, yaw: 10, steer: 0.03, end: "none"},
+    light: {speed: 0, target: 0, offset: 0, yaw: 0, steer: 0, end: "none"},
+    crash: {speed: 36, target: 21.6, offset: 0, yaw: 0, steer: 0, end: "collision"},
+  };
+
+  const byId = (id) => document.getElementById(id);
+  const controls = Object.fromEntries(
+    Object.keys(presets.cruise).map((name) => [name, byId(name)])
+  );
+  const presetButtons = [...document.querySelectorAll("[data-scene]")];
+  const speedMarker = byId("speed-marker");
+  const speedLine = byId("speed-line");
+  const targetMarker = byId("target-marker");
+
+  const speedReward = (speed, target) => 1 - Math.abs(speed - target) / referenceSpeed;
+  const chartX = (speed) => 32 + speed * 6;
+  const chartY = (reward) => 102 - reward * 54;
+
+  function formatScore(score) {
+    const magnitude = Math.abs(score).toFixed(2);
+    if (magnitude === "0.00") return magnitude;
+    return (score < 0 ? "−" : "+") + magnitude;
+  }
+
+  function render() {
+    const {speed, target, offset, yaw, steer, end} = controls;
+    const speedKmh = Number(speed.value);
+    const targetKmh = Number(target.value);
+    const lateralMeters = Number(offset.value);
+    const headingDegrees = Number(yaw.value);
+    const steeringChange = Number(steer.value);
+    const ending = end.value;
+
+    const velocityPenalty = ["collision", "red", "stop"].includes(ending);
+    let terminalScore = 0;
+    if (ending !== "none") {
+      terminalScore = -1;
+      if (velocityPenalty) terminalScore -= speedKmh / 3.6;
+    }
+
+    const scores = {
+      speed: speedReward(speedKmh, targetKmh),
+      offset: -0.5 * Math.abs(lateralMeters),
+      yaw: -Math.abs(headingDegrees) * degreesToRadians,
+      steer: Math.abs(steeringChange) > 0.01 ? -0.1 : 0,
+      end: terminalScore,
+    };
+
+    const readings = {
+      speed: speedKmh.toFixed(1) + " km/h",
+      offset: lateralMeters.toFixed(1) + " m",
+      yaw: headingDegrees + "°",
+      steer: steeringChange.toFixed(2),
+    };
+    for (const [name, reading] of Object.entries(readings)) {
+      byId("out-" + name).textContent = reading;
+      controls[name].setAttribute("aria-valuetext", reading);
+    }
+    for (const [name, score] of Object.entries(scores)) {
+      byId("score-" + name).textContent = formatScore(score);
+    }
+    const total = Object.values(scores).reduce((sum, score) => sum + score, 0);
+    byId("score-total").textContent = formatScore(total);
+
+    let comment;
+    if (ending !== "none") {
+      comment = endReason[ending] + "で終了した場合の点数です。";
+      if (velocityPenalty) {
+        comment += " 終了時は−1点に加え、車速 " + (speedKmh / 3.6).toFixed(2) + " m/s の数値を引きます。";
+      } else {
+        comment += " 通常の各項に、終了時の−1点が加わります。";
+      }
+    } else if (targetKmh === 0 && speedKmh === 0) {
+      comment = "目標が停止なので、車が止まると速度項が満点になります。";
+    } else if (speedKmh === targetKmh) {
+      comment = "実際の速度が目標と一致し、速度項は満点です。横ずれ・向き・操舵は個別に採点します。";
+    } else {
+      const difference = Math.abs(speedKmh - targetKmh).toFixed(1);
+      const relative = speedKmh < targetKmh ? "遅い" : "速い";
+      comment = "車速が目標より " + difference + " km/h " + relative + "ため、速度の点数が下がります。";
+    }
+    byId("step-comment").textContent = comment;
+
+    if (speedMarker) {
+      speedMarker.setAttribute("cx", chartX(speedKmh));
+      speedMarker.setAttribute("cy", chartY(scores.speed));
+    }
+    if (speedLine) {
+      const points = [0, targetKmh, 54].map((v) => {
+        return chartX(v) + "," + chartY(speedReward(v, targetKmh));
+      });
+      speedLine.setAttribute("points", points.join(" "));
+    }
+    if (targetMarker) {
+      const x = chartX(targetKmh);
+      if (targetMarker.localName === "line") {
+        targetMarker.setAttribute("x1", x);
+        targetMarker.setAttribute("x2", x);
+      } else {
+        targetMarker.setAttribute("cx", x);
+        targetMarker.setAttribute("cy", chartY(1));
+      }
+    }
+
+    for (const button of presetButtons) {
+      const isSelected = Object.entries(presets[button.dataset.scene]).every(
+        ([name, value]) => controls[name].value === String(value)
+      );
+      button.setAttribute("aria-pressed", String(isSelected));
+    }
+  }
+
+  for (const control of Object.values(controls)) {
+    control.addEventListener("input", render);
+    control.addEventListener("change", render);
+  }
+  for (const button of presetButtons) {
+    button.addEventListener("click", () => {
+      for (const [name, value] of Object.entries(presets[button.dataset.scene])) {
+        controls[name].value = String(value);
+      }
+      render();
+    });
+  }
+  render();
+})();
+</script>
+</body>
+</html>

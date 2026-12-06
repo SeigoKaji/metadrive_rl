@@ -18,6 +18,8 @@ from metadrive.constants import TerminationState
 from metadrive.envs import MetaDriveEnv
 from metadrive.utils import Config
 
+from lookahead_learning.geometry import angle_difference
+
 
 StartLaneObjective = Literal["off", "return", "strict"]
 
@@ -85,6 +87,34 @@ def _lane_ordinal(value: Any) -> int | None:
         return None
 
 
+def _resolve_target_lane(vehicle: Any, target_ordinal: int | None) -> Any:
+    if target_ordinal is None:
+        return None
+    try:
+        reference_lanes = vehicle.navigation.current_ref_lanes
+    except (AttributeError, TypeError):
+        return None
+    return next((lane for lane in (reference_lanes or ()) if _lane_ordinal(lane) == target_ordinal), None)
+
+
+def start_lane_observation_values(vehicle: Any, target_ordinal: int | None) -> tuple[float, float, float]:
+    """Return signed deviation, heading error, and reference availability."""
+    unavailable = (0.0, 0.0, 0.0)
+    target_lane = _resolve_target_lane(vehicle, target_ordinal)
+    if target_lane is None:
+        return unavailable
+    try:
+        longitude, lateral = map(float, target_lane.local_coordinates(vehicle.position))
+        half_width = float(vehicle.navigation.get_current_lane_width()) / 2.0
+        if not all(map(math.isfinite, (longitude, lateral, half_width))) or half_width <= 0.0:
+            return unavailable
+        heading_error = angle_difference(target_lane.heading_theta_at(longitude), vehicle.heading_theta)
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return unavailable
+    lateral_normalized = max(-1.0, min(lateral / half_width, 1.0))
+    return lateral_normalized, heading_error / math.pi, 1.0
+
+
 def resolve_target_lane_state(
     vehicle: Any,
     *,
@@ -100,30 +130,7 @@ def resolve_target_lane_state(
     """
 
     current_ordinal = _lane_ordinal(getattr(vehicle, "lane_index", None))
-    if target_ordinal is None:
-        return TargetLaneState(
-            valid=False,
-            target_ordinal=None,
-            current_ordinal=current_ordinal,
-            target_lane_offset_m=None,
-            lane_width_m=None,
-            normalized_error=None,
-            in_target_lane=None,
-            departed=False,
-        )
-
-    try:
-        reference_lanes = vehicle.navigation.current_ref_lanes
-    except (AttributeError, TypeError):
-        reference_lanes = None
-    target_lane = next(
-        (
-            lane
-            for lane in (reference_lanes or ())
-            if _lane_ordinal(lane) == target_ordinal
-        ),
-        None,
-    )
+    target_lane = _resolve_target_lane(vehicle, target_ordinal)
     if target_lane is None:
         return TargetLaneState(
             valid=False,

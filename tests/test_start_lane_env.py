@@ -20,6 +20,8 @@ from evaluation_visualization import (
     make_step_telemetry,
 )
 from metadrive.constants import TerminationState
+from metadrive.component.lane.circular_lane import CircularLane
+from metadrive.component.lane.straight_lane import StraightLane
 from metadrive.envs import MetaDriveEnv
 from project_paths import PROJECT_ROOT
 from start_lane_env import (
@@ -28,9 +30,50 @@ from start_lane_env import (
     huber_loss,
     low_speed_penalty,
     resolve_target_lane_state,
+    start_lane_observation_values,
     target_lane_cost,
     target_lane_forward_distance,
 )
+
+
+@pytest.mark.parametrize(
+    "y,heading,expected",
+    [
+        (-0.875, -math.pi / 2, (0.5, 0.5, 1.0)),
+        (0.875, -3 * math.pi / 2, (-0.5, -0.5, 1.0)),
+        (-3.0, math.pi, (1.0, -1.0, 1.0)),
+    ],
+)
+def test_start_lane_observation_uses_reset_slot_and_navigation_width(y, heading, expected):
+    target = StraightLane((0, 0), (20, 0), width=7.0)
+    current = StraightLane((0, -3.5), (20, -3.5), width=3.5)
+    target.index = ("road_a", "road_b", 0)
+    current.index = ("road_a", "road_b", 1)
+    vehicle = SimpleNamespace(
+        navigation=SimpleNamespace(current_ref_lanes=[current, target], get_current_lane_width=lambda: 3.5),
+        lane_index=current.index,
+        position=(10.0, y),
+        heading_theta=heading,
+    )
+    assert start_lane_observation_values(vehicle, 0) == pytest.approx(expected)
+    assert start_lane_observation_values(vehicle, 2) == (0.0, 0.0, 0.0)
+    vehicle.heading_theta = math.nan
+    assert start_lane_observation_values(vehicle, 0) == (0.0, 0.0, 0.0)
+
+
+@pytest.mark.parametrize("clockwise", [True, False])
+def test_start_lane_observation_uses_curve_tangent_and_right_positive(clockwise):
+    lane = CircularLane((0, 0), 10.0, 0.0, math.pi / 2, clockwise=clockwise)
+    lane.index = ("road_a", "road_b", 0)
+    longitude = lane.length / 2.0
+    tangent = lane.heading_theta_at(longitude)
+    center_x, center_y = lane.position(longitude, 0.0)
+    vehicle = SimpleNamespace(
+        navigation=SimpleNamespace(current_ref_lanes=[lane], get_current_lane_width=lambda: 3.5),
+        position=(center_x + 0.875 * math.sin(tangent), center_y - 0.875 * math.cos(tangent)),
+        heading_theta=tangent - math.pi / 2.0,
+    )
+    assert start_lane_observation_values(vehicle, 0) == pytest.approx((0.5, 0.5, 1.0))
 
 
 _RETURN_SELECTION = load_experiment_config(

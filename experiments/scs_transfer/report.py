@@ -431,9 +431,18 @@ def training_table(root: Path, summaries: dict[str, dict]) -> str:
     )
 
 
+def speed_settings(environment: dict) -> tuple[float | None, float | None]:
+    vehicle = environment.get("host", {}).get("vehicle_config", {})
+    vehicle_limit = vehicle.get("max_speed_km_h")
+    # Older runs used the vehicle limit for both settings.
+    reward_reference = environment.get("speed_reward_reference_kmh", vehicle_limit)
+    return vehicle_limit, reward_reference
+
+
 def settings_section(root: Path, audits: list[Path], config: dict, profile: Path | None) -> str:
     environment = config.get("environment", {})
     lookahead = environment.get("lookahead", {})
+    vehicle_limit, reward_reference = speed_settings(environment)
     ppo = config.get("ppo", {})
     evaluation = config.get("evaluation", {})
     deterministic_action = {
@@ -455,6 +464,8 @@ def settings_section(root: Path, audits: list[Path], config: dict, profile: Path
         ("VecNormalize", "無効" if ppo.get("vec_normalize") is False else ppo.get("vec_normalize")),
         ("制御周期 [s]", environment.get("control_dt")),
         ("物理周期 [s]", environment.get("physical_dt")),
+        ("車両の速度上限設定 [km/h]", vehicle_limit),
+        ("速度報酬の基準速度 [km/h]", reward_reference),
         ("保存間隔 [遷移]", ppo.get("checkpoint_interval_transitions")),
         ("決定論的推論", evaluation.get("deterministic")),
         ("決定論的な操作の選択", deterministic_action if evaluation.get("deterministic") else None),
@@ -519,8 +530,10 @@ def preflight_results(root: Path) -> str:
             step["rewards"]["prediction"],
         )))
     cap = result["reward_checks"]["above_cap"]
+    _, reward_reference = speed_settings(setting)
     note = (
-        f"速度を60 km/h超に設定した独立の試験で、実速 {fmt(cap['speed_kmh'])} km/h に対し"
+        f"速度報酬の基準 {fmt(reward_reference)} km/h を超える速度を設定した試験で、"
+        f"実速 {fmt(cap['speed_kmh'])} km/h に対し"
         f"速度報酬は {fmt(cap['rewards']['speed'])} でした。初速確認ではリセット時の速度を"
         "前ステップとして使い、横加速度・先読みを各初回操作の値で照合しました。"
     )
@@ -581,14 +594,16 @@ def rewards_section(root: Path, phases: list[dict], stops: list[dict], plots: di
 
     progress_weight = show(host, "driving_reward", "w_進捗")
     speed_weight = show(host, "speed_reward", "w_速度")
-    max_speed = show(host.get("vehicle_config", {}), "max_speed_km_h", "Vmax")
+    vehicle_limit, reward_reference = speed_settings(environment)
+    max_speed = fmt(vehicle_limit) if vehicle_limit is not None else "V_車両"
+    reward_speed = fmt(reward_reference) if reward_reference is not None else "V_報酬"
     lateral_weight = show(lookahead, "lateral_accel_weight", "w_横加速度")
     lateral_limit = show(lookahead, "max_lateral_accel", "a_max")
     prediction_weight = show(lookahead, "prediction_reward_weight", "w_先読み")
     prediction_scale = show(lookahead, "prediction_error_scale_m", "d_先読み")
     formula_rows = (
         ("進捗", f"{progress_weight} × 現在参照車線上の縦座標差 × 道路符号"),
-        ("速度", f"{speed_weight} × min(v, {max_speed} km/h) / ({max_speed} km/h) × 道路符号"),
+        ("速度", f"{speed_weight} × min(v, {reward_speed} km/h) / ({reward_speed} km/h) × 道路符号"),
         ("横加速度", f"−{lateral_weight} × Δt × max(0, v²K / ({lateral_limit} m/s²) − 1)²"),
         ("先読み誤差", f"−{prediction_weight} × Δt × ‖予測点 − 目標点‖₂ / ({prediction_scale} m)"),
         ("終端", "到達や失敗分岐で既存の終端スカラーを適用。時間切れの追加罰則は0。"),
@@ -603,7 +618,8 @@ def rewards_section(root: Path, phases: list[dict], stops: list[dict], plots: di
                     "前後の方位差と移動距離から曲率を求め、操作後の位置・方位から予測距離だけ進めた点を使います。"
                     "目標点は指定経路への投影点から同じ予測距離だけ前方です。予測中に速度が0に達すると、その時点までの移動距離を使います。"
                     "終端・初期化・履歴不足などの適用条件と各重みは実装調査に記載しています。")
-        + paragraph(f"物理側は車両の速度設定 {max_speed} km/h を適用し、報酬側は同じ速度を上限に正規化します。"
+        + paragraph(f"車両の速度上限設定は {max_speed} km/h で、この値を超えると正方向の駆動力がゼロになります。"
+                    f"速度報酬は実測速度 [km/h] に {reward_speed} km/h の上限を適用し、同じ値で割ります。"
                     "初速30 km/hは車両前方軸の8.333… m/sとしてリセット時に設定します。")
         + paragraph("時間切れの環境報酬は進捗と速度を使用します。PPOは時間切れで最後の観測の価値を"
                     "割引率γで掛けて学習バッファの値に加えます。評価の報酬とこの表には割引なしの環境返却値を使用します。")

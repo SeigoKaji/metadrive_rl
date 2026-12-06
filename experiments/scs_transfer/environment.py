@@ -7,21 +7,31 @@ from functools import lru_cache
 import math
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import gymnasium as gym
 from metadrive.constants import DEFAULT_AGENT
+import numpy as np
 
 from configs.experiment_config import load_experiment_config, validate_scenario_seeds
-from lookahead_learning.adapter import wrap_lookahead_env
+from lookahead_learning.adapter import HostContractError, wrap_lookahead_env
 from lookahead_learning.checkpoint import route_points_spec
 from project_paths import PROJECT_ROOT
-from start_lane_env import StartLaneMetaDriveEnv
+from start_lane_env import StartLaneMetaDriveEnv, _lane_ordinal, start_lane_observation_values
+
+from .roach_speed import RoachSpeedProfile
+
+if TYPE_CHECKING:
+    from .geometry import RouteGeometry, RouteProjection
 
 
 BASE_PROFILE = (PROJECT_ROOT / Path(os.environ.get(
     "SCS_TRANSFER_PROFILE", "lookahead_learning/examples/time_prediction_acceleration_lateral.toml",
 ))).resolve()
-MAX_SPEED_KMH = 60.0
+MAX_SPEED_KMH = 80.0
+SPEED_REWARD_REFERENCE_KMH = 60.0
+SPEED_REWARD_MODES = ("legacy", "roach")
+PROGRESS_REWARD_MODES = ("current_lane", "target_route")
 REWARD_KEYS = ("progress", "speed", "lateral_accel", "prediction", "terminal")
 X_RIGHT_TURN_SEEDS = frozenset({0, 2, 7})
 X_TURN_SEEDS = X_RIGHT_TURN_SEEDS | {5}
@@ -32,11 +42,19 @@ def base_selection():
     return load_experiment_config(BASE_PROFILE, allow_continuous_actions=True)
 
 
-def _environment_config(map_name: str, seeds: tuple[int, ...], speed_kmh: float):
+def _environment_config(
+    map_name: str,
+    seeds: tuple[int, ...],
+    speed_kmh: float,
+    *,
+    vehicle_max_speed_kmh: float = MAX_SPEED_KMH,
+):
     if map_name not in {"SCS", "SXS", "X"}:
         raise ValueError(f"unsupported experimental map: {map_name}")
     if speed_kmh not in {0.0, 30.0}:
         raise ValueError(f"unsupported experimental spawn speed: {speed_kmh}")
+    if not math.isfinite(vehicle_max_speed_kmh) or vehicle_max_speed_kmh <= 0:
+        raise ValueError(f"vehicle_max_speed_kmh must be positive and finite: {vehicle_max_speed_kmh}")
     if len(seeds) > 1 and (map_name != "SCS" or set(seeds) != {1, 5, 10}):
         raise ValueError("multi-map training uses exactly SCS seeds 1, 5 and 10")
     if map_name == "X" and not 0 <= seeds[0] <= 10:
@@ -55,19 +73,39 @@ def _environment_config(map_name: str, seeds: tuple[int, ...], speed_kmh: float)
     )
     config["vehicle_config"] = {
         **config.get("vehicle_config", {}),
-        "max_speed_km_h": MAX_SPEED_KMH,
+        "max_speed_km_h": vehicle_max_speed_kmh,
         "spawn_velocity": [speed_kmh / 3.6, 0.0],
         "spawn_velocity_car_frame": True,
     }
     return config
 
 
-def speed_reward(speed_kmh: float, max_speed_kmh: float, weight: float, road_sign: int) -> float:
-    return weight * (min(speed_kmh, max_speed_kmh) / max_speed_kmh) * road_sign
+def speed_reward(speed_kmh: float, reward_reference_kmh: float, weight: float, road_sign: int) -> float:
+    """Cap the speed contribution at the supplied reward reference speed."""
+    return weight * (min(speed_kmh, reward_reference_kmh) / reward_reference_kmh) * road_sign
+
+
+def target_route_progress_reward(
+    delta_s_m: float, lateral_offset_m: float, lane_width_m: float, weight: float,
+) -> tuple[float, float]:
+    """Return the lateral factor and weighted progress for a route transition."""
+    lateral_factor = max(0.0, 1.0 - 2.0 * abs(lateral_offset_m) / lane_width_m)
+    forward = max(delta_s_m, 0.0) * lateral_factor
+    return lateral_factor, weight * (forward + min(delta_s_m, 0.0))
 
 
 class _MeasuredHost(StartLaneMetaDriveEnv):
-    """Keep the host reward and termination branches and apply the 60 km/h cap."""
+    """Keep host reward accounting with selectable progress and speed terms."""
+
+    def __init__(self, config, *, speed_reward_mode: str, road_speed_limit_kmh: float | None,
+                 progress_reward_mode: str):
+        self.speed_reward_mode = speed_reward_mode
+        self.road_speed_limit_kmh = road_speed_limit_kmh
+        self.progress_reward_mode = progress_reward_mode
+        self.roach_speed_profile: RoachSpeedProfile | None = None
+        self.progress_geometry: RouteGeometry | None = None
+        self._cached_progress_projection: tuple[tuple[float, float], RouteProjection] | None = None
+        super().__init__(config)
 
     @classmethod
     def default_config(cls):
@@ -86,6 +124,26 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
             agent_config["spawn_lane_index"] = (start, end, lane)
         return super()._post_process_config(config)
 
+    def _get_reset_return(self, reset_info):
+        if self.road_speed_limit_kmh is not None:
+            for lane in self.current_map.road_network.get_all_lanes():
+                lane.set_speed_limit(self.road_speed_limit_kmh)
+        self.roach_speed_profile = None
+        self.progress_geometry = None
+        self._cached_progress_projection = None
+        return super()._get_reset_return(reset_info)
+
+    def project_for_progress(self, position: Sequence[float]) -> RouteProjection:
+        if self.progress_geometry is None:
+            raise HostContractError("target route progress requires the fixed reference route from reset")
+        key = (float(position[0]), float(position[1]))
+        cached = self._cached_progress_projection
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        projection = self.progress_geometry.project(key)
+        self._cached_progress_projection = key, projection
+        return projection
+
     def reward_function(self, vehicle_id: str):
         base, info = super().reward_function(vehicle_id)
         vehicle = self.agents[vehicle_id]
@@ -94,13 +152,42 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
         if vehicle.lane not in navigation.current_ref_lanes and navigation.current_road.is_negative_road():
             road_sign = -1
         speed = vehicle.speed_km_h
-        speed_limit = vehicle.max_speed_km_h
         weight = self.config["speed_reward"]
-        original_speed_reward = weight * (speed / speed_limit) * road_sign
-        capped_speed_reward = speed_reward(speed, speed_limit, weight, road_sign)
+        original_speed_reward = weight * (speed / vehicle.max_speed_km_h) * road_sign
+        capped_speed_reward = speed_reward(speed, SPEED_REWARD_REFERENCE_KMH, weight, road_sign)
         progress = info["step_reward"] - original_speed_reward
         info["step_reward"] = progress + capped_speed_reward
+        vx, vy = vehicle.velocity
+        speed_mps = math.hypot(vx, vy)
+        speed_details = {
+            "actual_speed_mps": speed_mps,
+            "desired_speed_mps": None,
+            "normalized_reward": None,
+            "weighted_reward": 0.0,
+            "limiting_distance_m": None,
+            "limiting_curvature_inv_m": None,
+            "reference_s_m": None,
+            "sample_count": None,
+            "skip_reason": None,
+        }
+        info["scs_transfer_speed_reward"] = speed_details
+        progress_details = None
+        if self.progress_reward_mode == "target_route":
+            progress_details = {
+                "previous_route_s_m": None,
+                "route_s_m": None,
+                "delta_s_m": None,
+                "lateral_offset_m": None,
+                "lane_width_m": None,
+                "lateral_factor": None,
+                "weighted_reward": 0.0,
+                "skip_reason": None,
+            }
+            info["scs_transfer_progress_reward"] = progress_details
         if not self._is_post_step(vehicle_id):
+            speed_details["skip_reason"] = "reset"
+            if progress_details is not None:
+                progress_details["skip_reason"] = "reset"
             info["scs_transfer_host"] = dict.fromkeys(("progress", "speed", "terminal"), 0.0)
             return base, info
 
@@ -116,8 +203,11 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
             or vehicle.crash_sidewalk
         )
         if terminal_override:
+            speed_details["skip_reason"] = "terminal"
+            if progress_details is not None:
+                progress_details["skip_reason"] = "terminal"
             # Building/human failure can clamp a dense scalar to zero. Apply the
-            # same clamp to the capped scalar when the stock host had no replacement.
+            # original terminal calculation to both modes.
             if (
                 self._has_upstream_terminal_failure(vehicle)
                 and self._upstream_terminal_reward(vehicle) is None
@@ -133,13 +223,60 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
             original_dense = progress + original_speed_reward
             if not math.isclose(base, original_dense, abs_tol=1e-10):
                 raise RuntimeError(f"unexpected host shaping: {base} vs {original_dense}")
-            base = info["step_reward"]
+            if progress_details is not None:
+                previous = self.project_for_progress(vehicle.last_position)
+                current = self.project_for_progress(vehicle.position)
+                delta = current.route_s_m - previous.route_s_m
+                factor, progress = target_route_progress_reward(
+                    delta, current.lateral_offset_m, current.lane_width_m, self.config["driving_reward"],
+                )
+                progress_details.update(
+                    previous_route_s_m=previous.route_s_m, route_s_m=current.route_s_m, delta_s_m=delta,
+                    lateral_offset_m=current.lateral_offset_m, lane_width_m=current.lane_width_m,
+                    lateral_factor=factor, weighted_reward=progress,
+                )
+            if self.speed_reward_mode == "roach":
+                if self.roach_speed_profile is None or not math.isfinite(speed_mps):
+                    raise HostContractError("Roach speed reward requires a reset route and finite ego speed")
+                speed_details.update(self.roach_speed_profile.evaluate(vehicle.position, speed_mps, weight))
+            else:
+                speed_details["normalized_reward"] = speed_reward(speed, SPEED_REWARD_REFERENCE_KMH, 1.0, road_sign)
+                speed_details["weighted_reward"] = capped_speed_reward
+            base = info["step_reward"] = progress + speed_details["weighted_reward"]
             info["scs_transfer_host"] = {
                 "progress": progress,
-                "speed": capped_speed_reward,
+                "speed": speed_details["weighted_reward"],
                 "terminal": 0.0,
             }
         return base, info
+
+
+class _StartLaneObservationHost(_MeasuredHost):
+    """Add three reset-lane features before the lookahead wrapper appends its inputs."""
+
+    @property
+    def observation_space(self):
+        space = super().observation_space
+        if not isinstance(space, gym.spaces.Box) or space.shape != (259,):
+            raise HostContractError("start-lane features require the 259-value MetaDrive observation")
+        return gym.spaces.Box(
+            low=np.concatenate((space.low, np.array([-1.0, -1.0, 0.0], dtype=space.dtype))),
+            high=np.concatenate((space.high, np.ones(3, dtype=space.dtype))),
+            dtype=space.dtype,
+        )
+
+    def _with_start_lane_observation(self, observation):
+        values = start_lane_observation_values(self.agent, self._observation_lane_ordinal)
+        return np.concatenate((observation, np.asarray(values, dtype=observation.dtype)))
+
+    def _get_reset_return(self, reset_info):
+        self._observation_lane_ordinal = _lane_ordinal(getattr(self.agent, "lane_index", None))
+        observation, info = super()._get_reset_return(reset_info)
+        return self._with_start_lane_observation(observation), info
+
+    def _get_step_return(self, actions, engine_info):
+        observation, reward, terminated, truncated, info = super()._get_step_return(actions, engine_info)
+        return self._with_start_lane_observation(observation), reward, terminated, truncated, info
 
 
 class _ExperimentEnv(gym.Wrapper):
@@ -190,6 +327,14 @@ class _ExperimentEnv(gym.Wrapper):
         self._scenario_seed = actual
         self.scenario_reset_counts[actual] += 1
         self.geometry = RouteGeometry.from_env(self, reference_path=self.env.reference_path)
+        if self.unwrapped.progress_reward_mode == "target_route":
+            self.unwrapped.progress_geometry = self.geometry
+        if self.unwrapped.speed_reward_mode == "roach":
+            self.unwrapped.roach_speed_profile = RoachSpeedProfile(
+                self.geometry.path,
+                SPEED_REWARD_REFERENCE_KMH / 3.6,
+                base_selection().profile.lookahead_config["max_lateral_accel"],
+            )
         self._add_measurements(info, 0.0)
         return observation, info
 
@@ -219,7 +364,9 @@ class _ExperimentEnv(gym.Wrapper):
             heading = state["heading_theta"]
             vx, vy = vehicle.velocity - vehicle.last_velocity
             measured_lateral = float((-math.sin(heading) * vx + math.cos(heading) * vy) / dt)
-        measurement = self.geometry.measure(position)
+        progress_details = info.pop("scs_transfer_progress_reward", None)
+        projection = None if progress_details is None else self.unwrapped.project_for_progress(position)
+        measurement = self.geometry.measure(position, projection=projection)
         lateral_accel = lookahead["lateral_accel"]
         prediction = lookahead["prediction"]
         terms = {
@@ -247,21 +394,42 @@ class _ExperimentEnv(gym.Wrapper):
             "turn_start_s_m": self.geometry.turn_start_m,
             "turn_end_s_m": self.geometry.turn_end_m,
             "rewards": terms,
+            "speed_reward_details": info.pop("scs_transfer_speed_reward"),
+            **({"progress_reward_details": progress_details} if progress_details is not None else {}),
         }
 
 
-def make_env(map_name: str, seeds: Sequence[int], speed_kmh: float, rank: int = 0):
+def make_env(
+    map_name: str,
+    seeds: Sequence[int],
+    speed_kmh: float,
+    rank: int = 0,
+    *,
+    vehicle_max_speed_kmh: float = MAX_SPEED_KMH,
+    speed_reward_mode: str = "legacy",
+    road_speed_limit_kmh: float | None = None,
+    start_lane_observation: bool = False,
+    progress_reward_mode: str = "current_lane",
+):
     """Return a single Gymnasium environment using only the supplied exact map seeds."""
     if rank < 0:
         raise ValueError("rank must be non-negative")
+    if speed_reward_mode not in SPEED_REWARD_MODES:
+        raise ValueError(f"unsupported speed reward mode: {speed_reward_mode}")
+    if progress_reward_mode not in PROGRESS_REWARD_MODES:
+        raise ValueError(f"unsupported progress reward mode: {progress_reward_mode}")
+    if road_speed_limit_kmh is not None and (not math.isfinite(road_speed_limit_kmh) or road_speed_limit_kmh <= 0):
+        raise ValueError(f"road_speed_limit_kmh must be positive and finite: {road_speed_limit_kmh}")
     seeds = tuple(validate_scenario_seeds(list(seeds)))
-    config = _environment_config(map_name, seeds, speed_kmh)
+    config = _environment_config(map_name, seeds, speed_kmh, vehicle_max_speed_kmh=vehicle_max_speed_kmh)
     if map_name == "X" and seeds[0] not in X_TURN_SEEDS:
         raise ValueError(
             f"X seed {seeds[0]} selects a straight route, which is available in the preview. "
             "Use road seed 0, 2, 5, or 7 for a turn experiment."
         )
-    host = _MeasuredHost(config)
+    host_type = _StartLaneObservationHost if start_lane_observation else _MeasuredHost
+    host = host_type(config, speed_reward_mode=speed_reward_mode, road_speed_limit_kmh=road_speed_limit_kmh,
+                     progress_reward_mode=progress_reward_mode)
     try:
         lookahead = wrap_lookahead_env(host, **base_selection().profile.lookahead_config)
         return _ExperimentEnv(lookahead, seeds, rank)
@@ -287,9 +455,22 @@ def _box_description(space: gym.spaces.Box) -> dict:
     }
 
 
-def env_description(map_name: str, seeds: Sequence[int], speed_kmh: float) -> dict:
+def env_description(
+    map_name: str,
+    seeds: Sequence[int],
+    speed_kmh: float,
+    *,
+    vehicle_max_speed_kmh: float = MAX_SPEED_KMH,
+    speed_reward_mode: str | None = None,
+    road_speed_limit_kmh: float | None = None,
+    start_lane_observation: bool = False,
+    progress_reward_mode: str = "current_lane",
+) -> dict:
     """Serialize resolved host and wrapper settings without starting the physics engine."""
-    env = make_env(map_name, seeds, speed_kmh)
+    env = make_env(map_name, seeds, speed_kmh, vehicle_max_speed_kmh=vehicle_max_speed_kmh,
+                   speed_reward_mode="legacy" if speed_reward_mode is None else speed_reward_mode,
+                   road_speed_limit_kmh=road_speed_limit_kmh, start_lane_observation=start_lane_observation,
+                   progress_reward_mode=progress_reward_mode)
     try:
         config = env.unwrapped.config
         obs = env.observation_space
@@ -300,6 +481,11 @@ def env_description(map_name: str, seeds: Sequence[int], speed_kmh: float) -> di
             "map_name": map_name,
             "scenario_seeds": list(seeds),
             "spawn_speed_kmh": speed_kmh,
+            "speed_reward_reference_kmh": SPEED_REWARD_REFERENCE_KMH,
+            **({"speed_reward_mode": speed_reward_mode} if speed_reward_mode is not None else {}),
+            **({"road_speed_limit_kmh": road_speed_limit_kmh} if road_speed_limit_kmh is not None else {}),
+            **({"start_lane_observation": True} if start_lane_observation else {}),
+            **({"progress_reward_mode": progress_reward_mode} if progress_reward_mode != "current_lane" else {}),
             "control_dt": config["physics_world_step_size"] * config["decision_repeat"],
             "physical_dt": config["physics_world_step_size"],
             "lookahead": lookahead,

@@ -12,6 +12,7 @@ import math
 import time
 import traceback
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -20,7 +21,7 @@ import numpy as np
 
 from .telemetry import REWARD_TERMS, STOP_SPEED_KMH, aggregate_episodes, reward_windows, summarize_episode
 from .train import CONDITIONS, DEFAULT_OUTPUT, Condition
-from .environment import BASE_PROFILE, base_selection, make_env
+from .environment import BASE_PROFILE, SPEED_REWARD_REFERENCE_KMH, base_selection, make_env
 from evaluate import _sha256_file
 from evaluation_results import _json_value, _termination_reason, _write_json, _write_jsonl_record
 from evaluation_visualization import (
@@ -75,12 +76,46 @@ class Case:
             return "sxs"
         return "seen" if self.map_seed in CONDITIONS["P"].map_seeds else "unseen"
 
+    @cached_property
+    def training_environment(self) -> dict:
+        directory = self.checkpoint.parent
+        if directory.name == "checkpoints":
+            directory = directory.parent
+        path = directory / "effective_config.json"
+        saved = json.loads(path.read_text(encoding="utf-8"))["environment"]
+        vehicle_limit = saved["host"]["vehicle_config"]["max_speed_km_h"]
+        if saved.get("speed_reward_reference_kmh", vehicle_limit) != SPEED_REWARD_REFERENCE_KMH:
+            raise ValueError(f"{path}: incompatible speed reward reference")
+        return saved
+
+    def make_env(self):
+        saved = self.training_environment
+        return make_env(
+            self.map_name, (self.map_seed,), self.speed_kmh,
+            vehicle_max_speed_kmh=saved["host"]["vehicle_config"]["max_speed_km_h"],
+            speed_reward_mode=saved.get("speed_reward_mode", "legacy"),
+            road_speed_limit_kmh=saved.get("road_speed_limit_kmh"),
+            start_lane_observation=saved.get("start_lane_observation", False),
+            progress_reward_mode=saved.get("progress_reward_mode", "current_lane"),
+        )
+
     def metadata(self, root: Path) -> dict[str, Any]:
         condition = self.condition if self.condition is not None else CONDITIONS[self.experiment]
         # Prior PPO evaluations lack an algorithm field. Keep their cache valid.
         algorithm = {"algorithm": "SAC"} if self.algorithm == "sac" else {}
         return {
             **algorithm,
+            # Archived evaluations predate the independent speed reward setting.
+            **({"vehicle_max_speed_kmh": self.training_environment["host"]["vehicle_config"]["max_speed_km_h"],
+                "speed_reward_reference_kmh": self.training_environment["speed_reward_reference_kmh"]}
+               if "speed_reward_reference_kmh" in self.training_environment else {}),
+            **({"speed_reward_mode": self.training_environment["speed_reward_mode"]}
+               if "speed_reward_mode" in self.training_environment else {}),
+            **({"road_speed_limit_kmh": self.training_environment["road_speed_limit_kmh"]}
+               if "road_speed_limit_kmh" in self.training_environment else {}),
+            **({"start_lane_observation": True} if self.training_environment.get("start_lane_observation") else {}),
+            **({"progress_reward_mode": self.training_environment["progress_reward_mode"]}
+               if "progress_reward_mode" in self.training_environment else {}),
             **({"target_lane_number": self.target_lane_number, "profile_sha256": self.profile_sha256,
                 "x_timesteps": self.x_timesteps}
                if self.target_lane_number is not None else {}),
@@ -229,6 +264,17 @@ def _record(
     if "route_point_observation" in lookahead:
         record["route_point_observation"] = lookahead["route_point_observation"]
         record["route_point_clipped"] = lookahead["route_point_clipped"]
+    if "speed_reward_mode" in case.training_environment:
+        record["speed_reward_details"] = measured["speed_reward_details"]
+    if case.training_environment.get("progress_reward_mode") == "target_route":
+        record["progress_reward_details"] = measured["progress_reward_details"]
+    if "road_speed_limit_kmh" in case.training_environment:
+        record["road_speed_limit_kmh"] = float(reward_lane.speed_limit)
+        record["vehicle_max_speed_kmh"] = float(vehicle.config["max_speed_km_h"])
+        expected_road = case.training_environment["road_speed_limit_kmh"]
+        expected_vehicle = case.training_environment["host"]["vehicle_config"]["max_speed_km_h"]
+        if (record["road_speed_limit_kmh"], record["vehicle_max_speed_kmh"]) != (expected_road, expected_vehicle):
+            raise RuntimeError(f"{case.id}, step {step}: active road or vehicle speed setting differs from training")
     return record
 
 
@@ -432,12 +478,14 @@ def _evaluate(case: Case, root: Path, *, record_media: bool) -> dict[str, Any]:
         raise RuntimeError(f"{case.id}: ZIP does not match training metadata")
     metadata = case.metadata(root)
     action_space_type = _action_space_type()
+    progress_reward_mode = metadata.get("progress_reward_mode", "current_lane")
     cached_metrics = None
     if destination.is_file():
         existing = json.loads(destination.read_text(encoding="utf-8"))
         if (existing.get("metrics_version") == METRICS_VERSION and existing.get("model_sha256") == sha256
                 and existing.get("algorithm", "PPO").lower() == case.algorithm
                 and existing.get("action_space_type", "Discrete") == action_space_type
+                and existing.get("progress_reward_mode", "current_lane") == progress_reward_mode
                 and all(existing.get(k) == v for k, v in metadata.items())
                 and (root / existing["step_trace"]).is_file()):
             if not record_media or all(existing[k] and (root / existing[k]).is_file()
@@ -446,7 +494,7 @@ def _evaluate(case: Case, root: Path, *, record_media: bool) -> dict[str, Any]:
             cached_metrics = existing
     start = time.monotonic()
     model = _load_policy(case.checkpoint, case.algorithm)
-    env = make_env(case.map_name, (case.map_seed,), case.speed_kmh)
+    env = case.make_env()
     gif = timeseries = trajectory = gif_verification = None
     try:
         check_for_correct_spaces(env, model.observation_space, model.action_space)

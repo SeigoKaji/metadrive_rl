@@ -4,7 +4,63 @@
 
 ## 今後の実験方針
 
+新規学習の既定は自車の最大速度設定80 km/h、速度報酬の基準・上限60 km/hです。第8回と初速0追加実験の保存モデルは両方60 km/hで学習しました。旧モデルの再評価、第8回の重みからの延長学習、およびその延長と条件をそろえる対照実験では、元モデルの実効設定を引き継ぎます。80 km/hで新しく学習する際は新しい出力先を指定してください。
+
 第6・7回はSXSを新規に学習するA系列、第8回はXの右折・左折を対象としました。A-01〜04は順に「シード0・初速0」「シード0・初速30」「シード1・初速0」「シード1・初速30」です（初速はkm/h）。毎回のHTMLには依頼された条件・比較の結果と対応する走行を掲載します。全系列をまとめるHTMLは明示的に依頼されたときに作ります。
+
+## 第10回　指定経路を基準にした進捗報酬
+
+第9回の280次元入力・Roach速度報酬・横加速度ペナルティありの保存結果を対照にします。右折と左折はそれぞれ同じ初期重みから新規に学習します。初速は0 km/h、制限速度は60 km/h、車両最高速度は80 km/hです。[図で見る進捗報酬の変更](../../docs/round10_progress_reward.html)・[学習と評価の結果](../../docs/round10_report.html)・[最終モデルの走行GIF](../../docs/round10_gifs.html)
+
+リポジトリ直下で次のコマンドを実行すると、右折・左折の2ジョブで学習し、各19時点を評価して比較HTMLを生成します。対照は `outputs/ppo_round9_280`、第10回の出力先は `outputs/ppo_round10` です。
+
+```bash
+.venv/bin/python -B -m experiments.scs_transfer.run_round10
+```
+
+## 初速0 km/hからの新規学習　60万・120万stepの比較
+
+R8で選んだ右折D（道路seed 0）と左折A（道路seed 5）で、それぞれ60万stepと120万stepのモデルを別々に初期化します。4本とも最初のエピソードから初速0 km/h、学習seed 0です。R8から使うのはコース・経路5点の入力・幅256のネットワーク構成とPPO設定です。操舵・ペダルの探索幅はどちらも標準偏差1.0から始まり、PPOが学習します。
+
+32環境×1,024stepを単位として学習するため、実際の終了時点は622,592と1,212,416stepです。各方向でこの2本の最終モデルに加え、120万stepの学習途中（622,592step）も同じコースで評価します。右折Dは予算全体で学習率を0.0003から0.00003に下げるため、同じ622,592stepでも60万版の学習率は0.00003、120万版は0.000165です。左折Aは0.0003で一定です。
+
+各モデルを1回ずつ走らせ、最初に指定車線を外れるまでに進めた距離を測りました。評価した6走行はすべて発進し、45 m先の旋回入口に届く前に道路を外れました。
+
+| 方向 | 60万版の最終 | 120万版の途中（622,592step） | 120万版の最終 |
+|---|---:|---:|---:|
+| 右折 | 9.84 m | 5.46 m | 6.90 m |
+| 左折 | 7.52 m | 7.52 m | 5.53 m |
+
+今回の初期化記録、実効設定、保存モデルは `outputs/r8_from_rest_budget/<指定step数>/<方向>/` にあります。再現するにはリポジトリ直下で、まだ使用していない出力先を指定して次を実行します。[モデル別の比較と走行GIF](../../outputs/r8_from_rest_budget/report/index.html)・[比較CSV](../../outputs/r8_from_rest_budget/report/comparison.csv)
+
+```bash
+budget_dir=outputs/r8_from_rest_budget_repeat
+for budget in 600000 1200000; do
+  for model in X-R X-L; do
+    .venv/bin/python -B -m experiments.scs_transfer.from_rest_budget_train \
+      --model "$model" --budget "$budget" --output-root "$budget_dir" || exit 1
+  done
+done
+.venv/bin/python -B -m experiments.scs_transfer.from_rest_budget_evaluate --output-root "$budget_dir" --media
+```
+
+## R8後の原因切り分け　初速0 km/hからの発進・操舵と追加学習
+
+第8回の車が停止状態から発進し、車線を保って交差点まで走れるかを調べました。学習・診断・評価の各走行は、出発地点で初速0 km/hから始めます。起点の方策は第8回に初速30 km/hで学習した幅256・経路5点の最終モデルです。右折は試験D・道路seed 0・右端車線、左折は試験A・道路seed 5・左端車線で、旋回入口は発進位置の45 m先です。[Opus 5.5 Highによる実験設計レビュー](../../docs/r8_from_rest_diagnostics_review.md)
+
+- **操舵の診断**では、まず元の方策を初速0で走らせ、その走行のペダル列を使って操舵0を試します。次に同じペダル列と同じ乱数で、各時点の方策の平均操舵に加えるノイズの標準偏差1.0と0.25を各方向32組で比べます。車速が1 km/hに達したら発進と記録します。[各走行の結果](../../outputs/r8_from_rest_diagnostics/diagnostics/episodes.csv)・[同じ乱数での比較](../../outputs/r8_from_rest_diagnostics/diagnostics/pairs.csv)
+- **追加学習**では、第8回の622,592遷移時点の重みとAdamの状態を引き継ぎ、初速0で589,824遷移（32環境×1,024ステップ×18回）を追加します。再開時に環境をリセットし、乱数を再設定します。学習率は第8回の最終値（右0.00003、左0.0003）に固定し、32,768遷移ごとに初速0で決定論的に1走行します。累積1,212,416遷移のうち、初速0で学習したのは後半の589,824遷移です。[評価表と走行記録](../../outputs/r8_from_rest_diagnostics/report/extension.html)
+
+次のコマンドは、このチェックアウトにある第8回の保存物を使用します。
+
+```bash
+.venv/bin/python -B -m experiments.scs_transfer.from_rest_diagnostics
+.venv/bin/python -B -m experiments.scs_transfer.from_rest_extension --jobs 2
+SCS_TRANSFER_PROFILE=outputs/ppo_round8/03_selected_256_points/input_profile.toml \
+  .venv/bin/python -B -m experiments.scs_transfer.from_rest_evaluate --final-media
+```
+
+追加の対照は個別に実行できます。経路追従とペダルの入れ替えは `.venv/bin/python -m experiments.scs_transfer.from_rest_control_probe`、学習済み分布で両操作をサンプルするには `.venv/bin/python -m experiments.scs_transfer.from_rest_policy_sampling` を使います。同じ学習予算の新規学習は `.venv/bin/python -m experiments.scs_transfer.from_rest_scratch --phase train --model X-R` で実行し、同じモデルの `--phase evaluate` で評価します。左折は `X-L` を指定します。[対照・学習乱数を変えた比較結果](../../docs/r8_from_rest_diagnostics_review.md)
 
 ## 実施順8　Xの右折・左折
 

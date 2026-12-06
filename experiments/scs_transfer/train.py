@@ -31,7 +31,9 @@ from lookahead_learning.checkpoint import set_lookahead_model_metadata, validate
 from train import _runtime_versions, _sha256_file, _write_json
 
 from . import round6_settings, round8_settings
-from .environment import BASE_PROFILE, base_selection, env_description, make_env
+from .environment import (
+    BASE_PROFILE, MAX_SPEED_KMH, SPEED_REWARD_REFERENCE_KMH, base_selection, env_description, make_env,
+)
 
 
 DEFAULT_OUTPUT = Path("outputs/scs_transfer")
@@ -81,6 +83,38 @@ def _read_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _read_speed_compatible_config(
+    path: Path, vehicle_max_speed_kmh: float = MAX_SPEED_KMH, speed_reward_mode: str | None = None,
+    road_speed_limit_kmh: float | None = None, *, start_lane_observation: bool = False,
+    progress_reward_mode: str = "current_lane",
+) -> dict:
+    if not path.is_file():
+        raise ValueError(f"Cannot verify speed settings without {path}. Use a new --output-root.")
+    config = _read_json(path)
+    environment = config["environment"]
+    vehicle_limit = environment["host"]["vehicle_config"].get("max_speed_km_h")
+    # The original reward used the vehicle limit as its reference speed.
+    reward_reference = environment.get("speed_reward_reference_kmh", vehicle_limit)
+    if (vehicle_limit, reward_reference) != (vehicle_max_speed_kmh, SPEED_REWARD_REFERENCE_KMH):
+        raise ValueError(
+            f"Speed settings differ in {path}. Saved vehicle limit and reward reference are "
+            f"{vehicle_limit} and {reward_reference} km/h. This run requires {vehicle_max_speed_kmh} and "
+            f"{SPEED_REWARD_REFERENCE_KMH} km/h. Use a new --output-root."
+        )
+    saved_mode = environment.get("speed_reward_mode", "legacy")
+    expected_mode = "legacy" if speed_reward_mode is None else speed_reward_mode
+    if saved_mode != expected_mode:
+        raise ValueError(f"Speed reward mode in {path} is {saved_mode}, expected {expected_mode}. "
+                         "Use a new --output-root.")
+    if environment.get("road_speed_limit_kmh") != road_speed_limit_kmh:
+        raise ValueError(f"Road speed limit differs in {path}. Use a new --output-root.")
+    if environment.get("start_lane_observation", False) is not start_lane_observation:
+        raise ValueError(f"Start-lane observation differs in {path}. Use a new --output-root.")
+    if environment.get("progress_reward_mode", "current_lane") != progress_reward_mode:
+        raise ValueError(f"Progress reward mode differs in {path}. Use a new --output-root.")
+    return config
+
+
 def _write_csv(path: Path, fields: tuple, rows: list[dict]) -> None:
     pending = path.with_suffix(".csv.tmp")
     with pending.open("w", encoding="utf-8", newline="") as file:
@@ -119,8 +153,18 @@ def _run_lock(run_dir: Path):
         yield
 
 
-def _training_env(condition: Condition, seed: int, rank: int, scenario_steps: dict[int, int]) -> Monitor:
-    env = make_env(condition.map_name, condition.map_seeds, condition.speed_kmh, rank=rank)
+def _training_env(
+    condition: Condition, seed: int, rank: int, scenario_steps: dict[int, int],
+    *, vehicle_max_speed_kmh: float = MAX_SPEED_KMH, speed_reward_mode: str = "legacy",
+    road_speed_limit_kmh: float | None = None, start_lane_observation: bool = False,
+    progress_reward_mode: str = "current_lane",
+) -> Monitor:
+    env = make_env(
+        condition.map_name, condition.map_seeds, condition.speed_kmh,
+        rank=rank, vehicle_max_speed_kmh=vehicle_max_speed_kmh, speed_reward_mode=speed_reward_mode,
+        road_speed_limit_kmh=road_speed_limit_kmh, start_lane_observation=start_lane_observation,
+        progress_reward_mode=progress_reward_mode,
+    )
     env.action_space.seed(seed + rank)
     env.observation_space.seed(seed + rank)
     env.set_compact_training_info(True)
@@ -237,6 +281,9 @@ class TrainingRun:
     def __init__(
         self, condition: Condition, root: Path, resume: bool, smoke: bool,
         trial: str | None = None, hidden_width: int | None = None,
+        *, vehicle_max_speed_kmh: float = MAX_SPEED_KMH, speed_reward_mode: str | None = None,
+        road_speed_limit_kmh: float | None = None, start_lane_observation: bool = False,
+        progress_reward_mode: str = "current_lane",
     ):
         self.condition = condition
         self.root = root
@@ -248,6 +295,11 @@ class TrainingRun:
         self.resume = resume
         self.smoke = smoke
         self.trial = trial
+        self.vehicle_max_speed_kmh = vehicle_max_speed_kmh
+        self.speed_reward_mode = speed_reward_mode
+        self.road_speed_limit_kmh = road_speed_limit_kmh
+        self.start_lane_observation = start_lane_observation
+        self.progress_reward_mode = progress_reward_mode
         profile = base_selection().profile
         self.training = profile.training_config
         self.eval_config = profile.evaluation_defaults
@@ -420,6 +472,10 @@ class TrainingRun:
         source_run = self.root / "P"
         source = source_run / "final.zip"
         details = _read_json(source_run / "training_summary.json")
+        _read_speed_compatible_config(source_run / "effective_config.json", self.vehicle_max_speed_kmh,
+                                      self.speed_reward_mode, self.road_speed_limit_kmh,
+                                      start_lane_observation=self.start_lane_observation,
+                                      progress_reward_mode=self.progress_reward_mode)
         self.source_model_sha256 = _sha256_file(source)
         self.scs_source_steps = int(details["actual_stage_timesteps"])
         if (
@@ -523,10 +579,21 @@ class TrainingRun:
 
     def run(self) -> None:
         with _run_lock(self.run_dir):
+            config = None
+            if self.config_path.exists() or self.final_model.exists():
+                config = _read_speed_compatible_config(self.config_path, self.vehicle_max_speed_kmh,
+                                                       self.speed_reward_mode, self.road_speed_limit_kmh,
+                                                       start_lane_observation=self.start_lane_observation,
+                                                       progress_reward_mode=self.progress_reward_mode)
+            else:
+                for path in self.root.glob("*/effective_config.json"):
+                    _read_speed_compatible_config(path, self.vehicle_max_speed_kmh, self.speed_reward_mode,
+                                                  self.road_speed_limit_kmh,
+                                                  start_lane_observation=self.start_lane_observation,
+                                                  progress_reward_mode=self.progress_reward_mode)
             if not self.resume and any(path.name != ".training.lock" for path in self.run_dir.iterdir()):
                 raise FileExistsError(f"Use --resume for previously started runs: {self.run_dir}")
-            if self.config_path.exists():
-                config = _read_json(self.config_path)
+            if config is not None:
                 if config.get("trial") != self.trial:
                     raise ValueError(f"Trial differs from {self.config_path}. Use a new --output-root.")
                 if config["environment"]["source"]["sha256"] != base_selection().source_sha256:
@@ -544,14 +611,13 @@ class TrainingRun:
                         raise RuntimeError(f"Completed model digest is invalid: {self.final_model}")
                     print(f"{self.condition.id} already complete: {self.final_model}", flush=True)
                     return
+            source = self._source()
             self.checkpoints.mkdir(exist_ok=True)
             self._read_history()
             if self.history:
                 self.elapsed_before_resume = self.history[-1]["update"]["elapsed_seconds"]
             self._write_summary("running")
             try:
-                source = self._source()
-                self._write_summary("running")
                 self._learn(source)
             except KeyboardInterrupt:
                 self._write_summary("interrupted")
@@ -562,14 +628,23 @@ class TrainingRun:
 
     def _learn(self, source: Path | None) -> None:
         metadata = env_description(
-            self.condition.map_name, self.condition.map_seeds, self.condition.speed_kmh
+            self.condition.map_name, self.condition.map_seeds, self.condition.speed_kmh,
+            vehicle_max_speed_kmh=self.vehicle_max_speed_kmh, speed_reward_mode=self.speed_reward_mode,
+            road_speed_limit_kmh=self.road_speed_limit_kmh, start_lane_observation=self.start_lane_observation,
+            progress_reward_mode=self.progress_reward_mode,
         )
         set_random_seed(self.seed)
         usage = self.history[-1]["seed_usage"] if self.history else []
         factories = []
         for rank in range(self.n_envs):
             scenario_steps = {row["env_seed"]: row["steps"] for row in usage if row["worker"] == rank}
-            factories.append(partial(_training_env, self.condition, self.seed, rank, scenario_steps))
+            factories.append(partial(
+                _training_env, self.condition, self.seed, rank, scenario_steps,
+                vehicle_max_speed_kmh=self.vehicle_max_speed_kmh,
+                speed_reward_mode="legacy" if self.speed_reward_mode is None else self.speed_reward_mode,
+                road_speed_limit_kmh=self.road_speed_limit_kmh, start_lane_observation=self.start_lane_observation,
+                progress_reward_mode=self.progress_reward_mode,
+            ))
         # Use anonymous pipes on Linux, where the workspace sandbox blocks
         # forkserver's local socket. Each child initializes its own physics engine.
         env = SubprocVecEnv(factories, start_method="fork")
@@ -582,7 +657,13 @@ class TrainingRun:
                 saved = _read_json(self.config_path)
                 # The same source TOML may have been moved with its output directory.
                 saved["profile"] = config["profile"]
-                saved["environment"]["source"]["path"] = config["environment"]["source"]["path"]
+                saved_environment = saved["environment"]
+                saved_environment["source"]["path"] = config["environment"]["source"]["path"]
+                saved_environment.setdefault(
+                    "speed_reward_reference_kmh", saved_environment["host"]["vehicle_config"]["max_speed_km_h"]
+                )
+                if "speed_reward_mode" in config["environment"]:
+                    saved_environment.setdefault("speed_reward_mode", "legacy")
                 if saved != json.loads(json.dumps(config)):
                     raise ValueError(f"Existing run configuration differs: {self.config_path}")
             else:

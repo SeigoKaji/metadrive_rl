@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>交差点の走行実験 | MetaDrive RL</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f5f7f8;
+      --ink: #172d39;
+      --muted: #526671;
+      --line: #d8e1e4;
+      --blue: #285c9c;
+      --green: #14756c;
+      --mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-padding-top: 1rem; }
+    body {
+      margin: 0; color: var(--ink); background: var(--paper);
+      font: 1rem/1.75 Inter, "Yu Gothic", YuGothic, Meiryo, sans-serif;
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: anywhere;
+    }
+    h1, h2, h3, p { margin: 0; }
+    h1, h2, h3 { line-height: 1.5; }
+    a { color: var(--blue); text-underline-offset: .23em; }
+    a:hover { text-decoration: underline; }
+    a:focus-visible, summary:focus-visible { outline: 3px solid #d78329; outline-offset: 3px; }
+    summary { cursor: pointer; }
+    .wrap { width: min(1160px, calc(100% - 72px)); margin-inline: auto; }
+    header { background: white; border-bottom: 1px solid var(--line); }
+    header .wrap { display: flex; align-items: center; justify-content: space-between; min-height: 62px; gap: 12px; }
+    .brand { display: inline-flex; gap: 11px; align-items: center; font-size: 1.2rem; font-weight: 750; letter-spacing: -.04em; }
+    .brand b { font: 600 .72em var(--mono); color: var(--green); }
+    .mark { position: relative; width: 31px; height: 31px; background: #163b4a; border-radius: 8px; overflow: hidden; }
+    .mark::before, .mark::after {
+      content: ""; position: absolute; top: -11px; left: 7px; width: 30px; height: 35px;
+      border: 2px solid #a3e7cf; border-radius: 0 0 0 19px; transform: rotate(-13deg);
+    }
+    .mark::after { left: 14px; top: -15px; border-color: #fff; }
+    nav { display: flex; gap: 25px; }
+    nav a { font-size: .85rem; font-weight: 650; text-decoration: none; color: var(--muted); }
+    main { padding-block: 35px 48px; }
+    .intro { margin-bottom: 23px; }
+    h1 { font-size: clamp(1.75rem, 3.4vw, 2.5rem); letter-spacing: -.055em; }
+    .intro p { margin-top: 4px; color: var(--muted); }
+    .latest {
+      display: grid; grid-template-columns: .91fr 1.14fr; align-items: stretch;
+      background: white; border: 1px solid #ccd9dd; border-radius: 17px; overflow: hidden;
+      box-shadow: 0 4px 15px #173c4908;
+    }
+    .lead {
+      min-width: 0; display: flex; flex-direction: column; align-items: flex-start;
+      padding: 28px 30px; color: #f6fbfc; background: linear-gradient(125deg, #173d4b, #163342 78%);
+    }
+    .lead:only-child { grid-column: 1 / -1; }
+    .meta { width: 100%; display: flex; gap: 10px; align-items: baseline; justify-content: space-between; }
+    .stage { display: inline-flex; align-items: center; gap: 8px; color: #b7f1da; font-weight: 700; font-size: .81rem; }
+    .stage::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #8ce2bc; }
+    .date { font-size: .77rem; color: #d1dde0; }
+    .lead .label { font-size: .88rem; font-weight: 600; margin-top: 21px; color: #c5dbdf; }
+    .lead h2 { margin-top: 6px; max-width: 38em; font-size: clamp(1.38rem, 2.1vw, 1.82rem); letter-spacing: -.03em; word-break: auto-phrase; text-wrap: balance; }
+    .context { color: #e2ebed; font-size: .92rem; line-height: 1.85; margin-top: 12px; max-width: 58em; }
+    .sources { display: flex; flex-wrap: wrap; gap: 6px 15px; align-items: baseline; }
+    .sources a { font-size: .8rem; font-weight: 650; }
+    .lead .sources { margin-top: auto; padding-top: 17px; }
+    .lead .sources a { color: #b8f2de; }
+    .comparison { min-width: 0; padding: 26px 30px 22px; }
+    .comparison h3 { font-size: 1.13rem; }
+    .definition { font-size: .85rem; color: var(--muted); margin: 3px 0 17px; }
+    .chart { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    .chart thead th { color: var(--muted); font-size: .75rem; font-weight: 600; padding-bottom: 6px; }
+    .chart th { text-align: left; }
+    .chart th:first-child { width: 32%; }
+    .chart td, .chart th { padding: 9px 10px 9px 0; }
+    .chart tbody tr { border-top: 1px solid #e3e9ec; }
+    .chart tbody th { font-size: .82rem; font-weight: 600; }
+    .chart thead th:not(:first-child)::before {
+      content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px;
+      margin-right: 5px; background: var(--blue);
+    }
+    .chart thead th:nth-child(3)::before { background: var(--green); }
+    .measure { display: flex; flex-direction: column-reverse; align-items: stretch; gap: 4px; }
+    .value { font: 600 .95rem var(--mono); white-space: nowrap; }
+    .track { display: block; height: 5px; background: #ecf0f3; border-radius: 3px; overflow: hidden; }
+    .fill { display: block; height: 100%; width: var(--bar); background: var(--blue); border-radius: inherit; }
+    .chart td:nth-child(3) .fill { background: var(--green); }
+    .chart-note { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 9px; color: var(--muted); font-size: .8rem; }
+    .chart-note summary { width: fit-content; }
+    .chart-note p { margin-top: 7px; }
+    .history { margin-top: 32px; }
+    .section-heading { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
+    .section-heading h2 { font-size: 1.32rem; }
+    .count { font-size: .8rem; color: var(--muted); }
+    .records { border: 1px solid var(--line); border-radius: 13px; background: white; overflow: hidden; }
+    .history-row {
+      display: grid; grid-template-columns: 7.7rem minmax(145px, .9fr) minmax(220px, 1.5fr) minmax(85px, .42fr);
+      align-items: baseline; gap: 8px 17px; padding: 17px 22px; border-bottom: 1px solid var(--line);
+    }
+    .history-row:last-child { border-bottom: none; }
+    .round-label {
+      display: inline-block; padding: 2px 8px; background: #edf2f4; border-radius: 4px;
+      color: #405b68; font-size: .73rem; font-weight: 700;
+    }
+    .record-meta time { display: block; font-size: .75rem; color: var(--muted); }
+    .history-row h3 { font-size: .94rem; }
+    .history-row p { font-size: .86rem; }
+    .history-row .sources { align-self: center; }
+    .previous-chart { margin-top: 6px; }
+    .previous-chart > summary { color: var(--blue); font-size: .82rem; }
+    .previous-chart .comparison { padding: 14px 0 4px; }
+    .previous-chart .comparison h3 { font-size: .9rem; }
+    .past summary {
+      padding: 11px 22px; font-size: .84rem; color: var(--blue); background: #f8fafb; font-weight: 650;
+    }
+    .past[open] summary { border-bottom: 1px solid var(--line); }
+    .plan { margin-top: 24px; padding: 3px 0 3px 17px; border-left: 3px solid #9b6f2a; }
+    .eyebrow { color: #7c561c; font-weight: 700; font-size: .76rem; }
+    .plan h2 { margin: 3px 0; font-size: 1.03rem; }
+    .plan p:not(.eyebrow) { font-size: .88rem; color: var(--muted); }
+    .plan .sources { margin-top: 4px; }
+    @media (max-width: 950px) {
+      .wrap { width: min(100% - 40px, 1160px); }
+      .lead, .comparison { padding: 22px; }
+      .history-row { grid-template-columns: 7.3rem 1fr 1.45fr; }
+      .history-row .sources { grid-column: 3; }
+    }
+    @media (max-width: 720px) {
+      .wrap { width: calc(100% - 32px); }
+      header .wrap { min-height: 54px; }
+      .brand { font-size: 1.03rem; gap: 7px; }
+      .mark { width: 27px; height: 27px; }
+      nav { gap: 14px; }
+      nav a { font-size: .78rem; }
+      main { padding-block: 25px 32px; }
+      .intro { margin-bottom: 16px; }
+      .intro p { font-size: .88rem; }
+      .latest { grid-template-columns: 1fr; border-radius: 12px; }
+      .lead, .comparison { padding: 19px 18px; }
+      .lead .label { margin-top: 14px; }
+      .history { margin-top: 25px; }
+      .history-row { grid-template-columns: 1fr; align-items: start; gap: 5px; padding: 16px; }
+      .history-row .sources { grid-column: 1; }
+      .past summary { padding-inline: 16px; }
+    }
+    @media print {
+      body { background: white; }
+      .wrap { width: 100%; }
+      nav { display: none; }
+      .lead { print-color-adjust: exact; }
+      .latest, .history-row, .plan { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <div class="brand"><span class="mark" aria-hidden="true"></span><span>MetaDrive <b>RL</b></span></div>
+      <nav aria-label="ナビゲーション"><a href="#latest">最新の結果</a><a href="#history">実験履歴</a><a href="MetaDrive_4手法比較_改善施策と実験履歴.html">報酬の比較表</a></nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="intro">
+      <h1>交差点の走行実験</h1>
+      <p>車は指定車線を保ったまま交差点を曲がれるか。学習条件を変えて走行結果を比べています。</p>
+    </div>
+    <section class="latest" id="latest" aria-labelledby="latest-title">
+      <div class="lead">
+        <div class="meta"><span class="stage">最新の評価 · 第10回</span><time class="date" datetime="2026-12-06">2026年12月6日</time></div>
+        <p class="label">指定経路を基準にした進捗報酬</p>
+        <h2 id="latest-title">第10回　旋回通過0件、停止したまま時間切れが増加</h2>
+        <p class="context">出発時に決めた経路を基準に前進を測り、経路中心から離れるほど前進の加点を減らしました。対照は第9回の280次元入力・Roach速度報酬・横加速度ペナルティありの38走行です。右折・左折を同じ19時点ずつ評価しました。</p>
+        <p class="context">右折の進入は6件から0件になりました。左折の進入は14件から8件になり、そのうち指定車線を保った進入は6件から8件に増えました。通過・ゴールは第9回の対照38走行、第10回の38走行とも0件で、別PCでの標準採用は保留です。</p>
+        <div class="sources">
+          <a href="round10_report.html">第9回との比較結果</a>
+          <a href="round10_gifs.html">最終モデルの走行GIF</a>
+          <a href="round10_progress_reward.html">進捗報酬の計算式</a>
+          <a href="round10_recovery.html">追加調査｜横ずれ後の停止と復帰</a>
+        </div>
+      </div>
+      <section class="comparison">
+        <h3>最終モデルの車線内進捗</h3>
+        <p class="definition">発進地点から最初に指定車線を外れるまでに、目標経路に沿って進んだ最大距離です。</p>
+        <table class="chart">
+          <thead><tr><th scope="col">進捗報酬</th><th scope="col">右折 X-R</th><th scope="col">左折 X-L</th></tr></thead>
+          <tbody>
+            <tr>
+              <th scope="row">第9回・走行中の車線基準</th>
+              <td><div class="measure"><span class="track" aria-hidden="true"><span class="fill" style="--bar: 10.1139%"></span></span><span class="value">5.69 m</span></div></td>
+              <td><div class="measure"><span class="track" aria-hidden="true"><span class="fill" style="--bar: 90.9221%"></span></span><span class="value">51.15 m</span></div></td>
+            </tr>
+            <tr>
+              <th scope="row">第10回・指定経路基準</th>
+              <td><div class="measure"><span class="track" aria-hidden="true"><span class="fill" style="--bar: 10.6788%"></span></span><span class="value">6.01 m</span></div></td>
+              <td><div class="measure"><span class="track" aria-hidden="true"><span class="fill" style="--bar: 100.0000%"></span></span><span class="value">56.26 m</span></div></td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="definition">第10回の最終モデルは左右とも停止したまま時間切れでした。左折は指定車線を保って55.72 km/hで進入し、進入時のRoach目標速度は14.58 km/hでした。</p>
+        <details class="chart-note">
+          <summary>各19走行の進入と停止</summary>
+          <table class="chart">
+            <thead><tr><th scope="col">指標</th><th scope="col">右折 第9回 → 第10回</th><th scope="col">左折 第9回 → 第10回</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">旋回進入</th><td>6/19 → 0/19</td><td>14/19 → 8/19</td></tr>
+              <tr><th scope="row">車線を保って進入</th><td>1/19 → 0/19</td><td>6/19 → 8/19</td></tr>
+              <tr><th scope="row">停止したまま時間切れ</th><td>4/19 → 18/19</td><td>1/19 → 10/19</td></tr>
+            </tbody>
+          </table>
+        </details>
+        <details class="chart-note">
+          <summary>学習・評価条件</summary>
+          <p>入力は280次元、初速0 km/h、道路の制限速度60 km/h、車両最高速度80 km/h、Roach速度報酬と横加速度ペナルティの重みは各0.1です。右折は試験D、左折は試験Aで、シード0の新規学習を各60万ステップ指定しました。実際の学習量は各622,592遷移です。</p>
+        </details>
+      </section>
+    </section>
+    <section class="history" id="history" aria-labelledby="history-title">
+      <div class="section-heading"><h2 id="history-title">実験履歴</h2><span class="count">14 件</span></div>
+      <div class="records">
+        <div class="history-row" id="round10">
+          <div class="record-meta">
+            <span class="round-label">第10回</span>
+            <time datetime="2026-12-06">2026年12月6日</time>
+          </div>
+          <h3>進捗報酬を指定経路の基準に変更</h3>
+          <div class="record-result">
+            <p>38走行で旋回進入8件はすべて左折で、指定車線を保って進入しました。通過・ゴールは0件。停止したまま時間切れは第9回の対照5/38走行から28/38走行に増加しました。</p>
+          </div>
+          <div class="sources">
+            <a href="round10_report.html">詳細結果</a>
+            <a href="round10_gifs.html">最終モデルの走行GIF</a>
+            <a href="round10_progress_reward.html">進捗報酬の計算式</a>
+            <a href="round10_recovery.html">追加調査｜横ずれ後の停止と復帰</a>
+          </div>
+        </div>
+        <div class="history-row" id="round9">
+          <div class="record-meta">
+            <span class="round-label">第9回</span>
+            <time datetime="2026-12-06">2026年12月6日</time>
+          </div>
+          <h3>280次元入力で3種類の報酬を比較</h3>
+          <div class="record-result">
+            <p>114走行で旋回進入48件、指定車線を保った進入19件、通過・ゴール0件。通常カーブでの追加評価では、学習済み方策の通過は0/8走行でした。</p>
+            <details class="previous-chart">
+              <summary>第9回の条件・比較表・追加評価</summary>
+              <p>従来の速度報酬、Roach報酬、横加速度ペナルティを省いたRoach報酬を、右折・左折で19時点ずつ評価しました。277次元版の対応する114走行では進入0件でした。出発車線を基準とする横ずれ・方位差・有効フラグを加えた280次元版では、車線を保って進入したのは19件です。</p>
+              <p>最終モデルではRoachの4本が旋回に進入し、そのうち左折の2本は指定車線を保って進入しました。</p>
+              <section class="comparison">
+        <h3>最終モデルの車線内進捗</h3>
+        <p class="definition">発進地点から最初に指定車線を外れるまでに、目標経路に沿って進んだ最大距離です。</p>
+        <table class="chart">
+          <thead><tr><th scope="col">報酬の条件</th><th scope="col">右折 X-R</th><th scope="col">左折 X-L</th></tr></thead>
+          <tbody>
+            <tr>
+              <th scope="row">従来の速度報酬</th>
+              <td><div class="measure"><span class="track" aria-hidden="true"><span class="fill" style="--bar: 15.1340%"></span></span><span class="value">8.13 m</span></div></td>
+              <td><div class="measure"><span class="track" aria-hidden="true"><span class="fill" style="--bar: 10.5804%"></span></span><span class="value">5.68 m</span></div></td>
+            </tr>
+            <tr>
+              <th scope="row">Roach<br>横加速度ペナルティあり</th>
+              <td><div class="measure"><span class="track" aria-hidden="true"><span class="fill" style="--bar: 10.5956%"></span></span><span class="value">5.69 m</span></div></td>
+              <td><div class="measure"><span class="track" aria-hidden="true"><span class="fill" style="--bar: 95.2522%"></span></span><span class="value">51.15 m</span></div></td>
+            </tr>
+            <tr>
+              <th scope="row">Roach<br>横加速度ペナルティなし</th>
+              <td><div class="measure"><span class="track" aria-hidden="true"><span class="fill" style="--bar: 10.7014%"></span></span><span class="value">5.75 m</span></div></td>
+              <td><div class="measure"><span class="track" aria-hidden="true"><span class="fill" style="--bar: 100.0000%"></span></span><span class="value">53.70 m</span></div></td>
+            </tr>
+          </tbody>
+        </table>
+        <details class="chart-note">
+          <summary>横加速度ペナルティの有無</summary>
+          <p>Roachで係数を0.1から0にすると、旋回進入は右折6/19件で同じ、左折は14/19件から12/19件になりました。左折の最終モデルの車線内進捗は51.15 mから53.70 mに伸び、両方とも旋回中に道路逸脱で終了しました。</p>
+        </details>
+        <details class="chart-note">
+          <summary>操舵とペダルの切り分け</summary>
+          <p>横加速度ペナルティありの最終Roach方策は、右折の車線内進捗が5.69 mで、左折は53.90 km/hで旋回に進入しました。そのときの目標は14.58 km/hでした。</p>
+          <p>この方策のペダルを15 km/hの速度制御に替えると、右折は進入後に道路逸脱し、左折は車線逸脱を経てゴールしました。操舵も経路追従に替えると、15 km/hでは左右とも車線を保ってゴールし、60 km/hを目標にした左右の走行はいずれも道路逸脱しました。</p>
+          <div class="sources"><a href="../outputs/ppo_round9_280/diagnostics/final_roach_action_probe.csv">操舵・ペダルの比較CSV</a></div>
+        </details>
+        <details class="chart-note">
+          <summary>通常カーブでの追加評価</summary>
+          <p>Xコースで学習した最終Roach方策を、通常のSCSカーブで各4走行評価しました。X-Rの試験Dは0/4件、X-Lの試験Aは2/4件がカーブに進入し、計8走行で通過は0件でした。経路追従・15 km/hの参照走行は4/4件が通過しました。50秒以内のゴールは全12走行で0件でした。</p>
+          <p>右カーブは道路シード10、左カーブはシード2で、それぞれ車線0と2から出発し、X-Lの試験Aで進入した2件はいずれも指定車線を外れた後で、進入速度は75.5・76.5 km/hでした。</p>
+          <div class="sources"><a href="../outputs/ppo_round9_280/diagnostics/ordinary_curve_transfer_final_roach.csv">通常カーブの評価CSV</a></div>
+        </details>
+        <details class="chart-note">
+          <summary>学習・評価条件</summary>
+          <p>初速0 km/h、道路の制限速度60 km/h、車両最高速度80 km/h、速度報酬の重み0.1。PPOの右折は試験D、左折は試験Aです。各モデルは同じ学習シード0で新規に60万ステップを指定し、実際は622,592遷移でした。各時点で決定論的に1走行しています。</p>
+          <p>各条件・方向19走行における旋回進入件数／指定車線を保った進入件数です。</p>
+          <table class="chart">
+            <thead><tr><th scope="col">報酬の条件</th><th scope="col">右折 X-R</th><th scope="col">左折 X-L</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">従来の速度報酬</th><td>0 / 0</td><td>10 / 6</td></tr>
+              <tr><th scope="row">Roach・横加速度ペナルティあり</th><td>6 / 1</td><td>14 / 6</td></tr>
+              <tr><th scope="row">Roach・横加速度ペナルティなし</th><td>6 / 1</td><td>12 / 5</td></tr>
+            </tbody>
+          </table>
+        </details>
+      </section>
+            </details>
+          </div>
+          <div class="sources"><a href="round9_report.html">詳細結果</a><a href="round9_gifs.html">最終モデルの走行GIF</a><a href="round9_no_lateral.html">横加速度ペナルティの比較</a></div>
+        </div>
+<div class="history-row">
+  <div class="record-meta">
+    <span class="round-label">第8回後</span>
+    <time datetime="2026-12-05">2026年12月5日</time>
+  </div>
+  <h3>初速0から学習量60万・120万を比較</h3>
+  <div class="record-result">
+    <p><strong>6走行とも発進し、45 m先の旋回入口に届く前に道路を外れた</strong></p>
+    <p>Xコースの右折と左折を、初速0 km/hからそれぞれ60万・120万ステップの予算で学習しました。最終評価で指定車線を保って進めた距離は、左右とも60万ステップ版の方が長くなりました。</p>
+    <details class="previous-chart">
+      <summary>学習量と車線内進捗の比較表</summary>
+      <section class="comparison">
+  <h3>指定車線を保って進んだ距離</h3>
+  <p class="definition">最初に指定車線を外れるまでに、発進地点から目標経路に沿って最も進んだ距離です。</p>
+  <table class="chart">
+    <thead><tr><th scope="col">学習ステップ数・時点</th>
+    <th scope="col">右折</th>
+<th scope="col">左折</th>
+    </tr></thead>
+    <tbody>
+    <tr>
+<th scope="row">60万・最終</th>
+<td><div class="measure"><span class="track" aria-hidden="true"><span class="fill" style="--bar: 100.0000%"></span></span><span class="value">9.84 m</span></div></td>
+<td><div class="measure"><span class="track" aria-hidden="true"><span class="fill" style="--bar: 76.4228%"></span></span><span class="value">7.52 m</span></div></td>
+</tr>
+<tr>
+<th scope="row">120万・途中</th>
+<td><div class="measure"><span class="track" aria-hidden="true"><span class="fill" style="--bar: 55.4878%"></span></span><span class="value">5.46 m</span></div></td>
+<td><div class="measure"><span class="track" aria-hidden="true"><span class="fill" style="--bar: 76.4228%"></span></span><span class="value">7.52 m</span></div></td>
+</tr>
+<tr>
+<th scope="row">120万・最終</th>
+<td><div class="measure"><span class="track" aria-hidden="true"><span class="fill" style="--bar: 70.1220%"></span></span><span class="value">6.90 m</span></div></td>
+<td><div class="measure"><span class="track" aria-hidden="true"><span class="fill" style="--bar: 56.1992%"></span></span><span class="value">5.53 m</span></div></td>
+</tr>
+    </tbody>
+  </table>
+  <details class="chart-note">
+    <summary>学習条件の詳細</summary>
+    <p>学習シードは0で、各欄は1走行です。実際の学習量は60万版の最終と120万版の途中が622,592遷移、120万版の最終が1,212,416遷移です。右折の622,592遷移時点の学習率は60万版で0.00003、120万版で0.000165です。</p>
+  </details>
+</section>
+    </details>
+  </div>
+  <div class="sources"><a href="../outputs/r8_from_rest_budget/report/index.html">評価と走行GIF</a>
+<a href="../experiments/scs_transfer/README.md">条件と集計</a></div>
+</div>
+<div class="history-row">
+  <div class="record-meta">
+    <span class="round-label">第8回後</span>
+  </div>
+  <h3>同じ学習量で第8回からの継続と新規を比較</h3>
+  <div class="record-result">
+    <p>停止状態から各589,824遷移を学習しました。車線を保って旋回に入ったのは左折の継続で2/18走行、右折の継続と左右の新規で各0/18走行。左折の継続は学習乱数を変えた3系列中2系列で、15回目の評価までに車線を保って進入しました。通過・ゴールは各0件でした。</p>
+  </div>
+  <div class="sources"><a href="r8_from_rest_diagnostics_review.md">継続・新規と学習乱数の比較</a></div>
+</div>
+<div class="history-row">
+  <div class="record-meta">
+    <span class="round-label">第8回後</span>
+  </div>
+  <h3>停止状態からの操舵とペダルを調べる</h3>
+  <div class="record-result">
+    <p>第8回の方策から操舵とペダルをサンプルすると、左右32走行ずつの計64走行がすべて発進して時間切れになりました。対照では、経路を追う操舵と目標15 km/hの速度制御を組み合わせ、2/2走行が車線を保ってゴールしました。</p>
+  </div>
+  <div class="sources"><a href="r8_from_rest_diagnostics_review.md">操舵・ペダルの診断</a></div>
+</div>
+<div class="history-row">
+  <div class="record-meta">
+    <span class="round-label">第8回</span>
+  </div>
+  <h3>旋回入口を45 mに近づけたXコースで左右折を比較</h3>
+  <div class="record-result">
+    <p>初速30 km/hでネットワーク幅64・256と前方経路5点の追加を比較しました。10モデルの途中を含む190走行で進入・通過・ゴールは各0件。最長は左折の途中モデルで、最大前進37.22 m、車線内18.45 mでした。</p>
+  </div>
+  <div class="sources"><a href="round8_artifacts/round8_report.zip">第8回の結果ZIP</a></div>
+</div>
+<details class="past">
+  <summary>さらに過去の実験を見る（8件）</summary>
+  <div class="history-row">
+  <div class="record-meta">
+    <span class="round-label">第7回</span>
+  </div>
+  <h3>右折でネットワーク幅と前方経路5点を比較</h3>
+  <div class="record-result">
+    <p>直線・交差点・直線をつなぐコース（SXS）で、幅64と256、前方経路5点の追加を試しました。新規3モデルの途中を含む57走行で進入・通過・ゴールは各0件。最大前進は56.50 mで、旋回入口は123.6 m先でした。</p>
+  </div>
+  <div class="sources"><a href="round7_artifacts/round7_report.zip">第7回の結果ZIP</a></div>
+</div>
+<div class="history-row">
+  <div class="record-meta">
+    <span class="round-label">第6回</span>
+  </div>
+  <h3>SXSで連続PPOの学習設定を比較</h3>
+  <div class="record-result">
+    <p>強化学習手法のPPOで、並列環境数、収集ステップ数、ミニバッチの大きさ、エポック数、学習率を変えました。最終16走行・途中288走行で進入・通過・ゴールは各0件。最終は道路逸脱13件、時間切れ3件でした。</p>
+  </div>
+  <div class="sources"><a href="round6_handoff.md">第6回の実験記録</a></div>
+</div>
+<div class="history-row">
+  <div class="record-meta">
+    <span class="round-label">第5回</span>
+  </div>
+  <h3>SXSの同じ4条件で連続PPOとSACを比較</h3>
+  <div class="record-result">
+    <p>最終評価ではSACが4/4走行で停止して時間切れ、PPOが4/4走行で道路逸脱でした。交差点への進入はどちらも0/4走行でした。</p>
+  </div>
+  <div class="sources"><a href="../experiments/scs_transfer/README.md">第5回の条件と結果</a></div>
+</div>
+<div class="history-row">
+  <div class="record-meta">
+    <span class="round-label">第4回</span>
+  </div>
+  <h3>操舵とペダルを連続値に変更</h3>
+  <div class="record-result">
+    <p>先読み位置のペナルティは第3回と同じ重み0.6です。初速0 km/hでも発進しましたが、SXSの最終8走行はすべて交差点に入る前に道路を外れました。</p>
+  </div>
+  <div class="sources"><a href="metadrive_ppo_experiment_history.html">第1〜4回の実験記録</a></div>
+</div>
+<div class="history-row">
+  <div class="record-meta">
+    <span class="round-label">第3回</span>
+  </div>
+  <h3>先読み位置のペナルティの重みを1.0から0.6に変更</h3>
+  <div class="record-result">
+    <p>操舵とペダルは離散のまま、カーブと交差点を評価しました。最終33走行すべてが停止して時間切れでした。</p>
+  </div>
+  <div class="sources"><a href="metadrive_ppo_experiment_history.html">第1〜4回の実験記録</a></div>
+</div>
+<div class="history-row">
+  <div class="record-meta">
+    <span class="round-label">第2回</span>
+  </div>
+  <h3>先読み位置のペナルティの重みを0.1から1.0に変更</h3>
+  <div class="record-result">
+    <p>第1回と同じ離散PPOで重みを上げました。カーブと交差点の最終33走行すべてが停止して時間切れでした。</p>
+  </div>
+  <div class="sources"><a href="metadrive_ppo_experiment_history.html">第1〜4回の実験記録</a></div>
+</div>
+<div class="history-row">
+  <div class="record-meta">
+    <span class="round-label">第1回</span>
+  </div>
+  <h3>カーブでの事前学習を交差点に転移</h3>
+  <div class="record-result">
+    <p>離散PPOで、SXSの交差点への進入は新規学習0/4走行、カーブからの転移3/4走行でした。交差点を通過したのは0/8走行でした。</p>
+  </div>
+  <div class="sources"><a href="metadrive_ppo_experiment_history.html">第1〜4回の実験記録</a></div>
+</div>
+<div class="history-row">
+  <div class="record-meta">
+    <span class="round-label">第1回より前</span>
+  </div>
+  <h3>カーブで開始車線を保つ報酬を比較</h3>
+  <div class="record-result">
+    <p>基準条件と、低速・時間切れのペナルティ、中心を保つ報酬、車線内の前進報酬を個別に変更した条件を比べました。5走行すべてが車線内でほぼ停止し、時間切れになりました。</p>
+  </div>
+  <div class="sources"><a href="official_start_lane_return_experiments.md">開始レーン維持実験の記録</a></div>
+</div>
+</details></div>
+    </section>
+    <aside class="plan">
+      <h2>速度報酬の仕様と実施結果</h2>
+      <p>第9回で、経路の曲率から目標速度を決め、実際の車速が目標に近いほど加点するRoach報酬を学習・評価しました。</p>
+      <div class="sources">
+        <a href="Roach_speed_reward_spec/Roach_speed_reward_spec.md">速度報酬の仕様</a>
+        <a href="MetaDrive_4手法比較_改善施策と実験履歴.html#measures">報酬の比較表</a>
+      </div>
+    </aside>
+  </main>
+</body>
+</html>
