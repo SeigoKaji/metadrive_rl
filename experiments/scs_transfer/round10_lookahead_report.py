@@ -17,7 +17,9 @@ from .round10_matrix_report import (
     DEFAULT_EXISTING, DEFAULT_ROOT as DEFAULT_MATRIX, Run, _brake_before_entry, _goal_in_lane,
     _load_run as _load_baseline, _turn_marker,
 )
-from .round10_report import _entry_speeds, _outcome_flags, _page
+from .round10_report import (
+    _entry_speeds, _outcome_flags, _page, _require_archived_arrival_reward, _require_archived_output_roots,
+)
 from .run_round9 import TARGET_LANES
 
 
@@ -40,6 +42,7 @@ def _load_variant(root: Path, variant: str, trial: str, direction: str) -> Run:
     horizons = HORIZONS[variant]
     observation_dim = 277 + 3 * len(horizons)
     env, ppo = config["environment"], config["ppo"]
+    _require_archived_arrival_reward(directory / "effective_config.json", env)
     lookahead = env["lookahead"]
     seed = MAP_SEEDS[direction]
     if (
@@ -65,6 +68,7 @@ def _load_variant(root: Path, variant: str, trial: str, direction: str) -> Run:
         result = read_json(path)
         if not result or result.get("status") != "success":
             continue
+        _require_archived_arrival_reward(path, result)
         rows = _trace(run_root, result)
         ledger = read_json(directory / "checkpoints" / f"{step:08d}.json")
         if (
@@ -154,6 +158,7 @@ def _overview(runs: list[tuple[str, Run]]) -> str:
 
 def write_report(root: Path, destination: Path, matrix_root: Path = DEFAULT_MATRIX,
                  existing_root: Path = DEFAULT_EXISTING, *, assets_dir: Path | None = None) -> None:
+    _require_archived_output_roots(root, matrix_root, existing_root)
     if assets_dir is None and (root, destination, matrix_root, existing_root) == (
         DEFAULT_ROOT, DEFAULT_HTML, DEFAULT_MATRIX, DEFAULT_EXISTING,
     ):

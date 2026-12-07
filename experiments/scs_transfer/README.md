@@ -8,11 +8,26 @@
 
 第6・7回はSXSを新規に学習するA系列、第8回はXの右折・左折を対象としました。A-01〜04は順に「シード0・初速0」「シード0・初速30」「シード1・初速0」「シード1・初速30」です（初速はkm/h）。毎回のHTMLには依頼された条件・比較の結果と対応する走行を掲載します。全系列をまとめるHTMLは明示的に依頼されたときに作ります。
 
+## 第11回　予測ペナルティの重みを比較（第10回の標準条件を含む）
+
+到着報酬を無効にして、右折・左折それぞれの試験A・Dを5条件で実施します。第10回の標準条件4モデルは1秒先1点・重み0.6で学習します。第11回の16モデルは、5秒先1点で重み0.6と0.02、1〜5秒先5点で重み0.6と0.05を比べます。観測に使う時間先読み座標の正規化幅は1秒版で±10 m、第11回で±100 mです。重みの効果は、先読み設定が同じ2条件で比較します。
+
+各モデルは初速0 km/h、学習シード0から個別に初期化し、CUDAで60万ステップを指定して学習します。実際の学習量は622,592遷移です。両方向とも道路の制限速度は60 km/h、車両最高速度は80 km/hです。学習中の各19時点をCPUで決定論的に1走行ずつ評価します。
+
+```bash
+.venv/bin/python -B -m experiments.scs_transfer.run_round11 --jobs 2 --resume
+.venv/bin/python -B -m experiments.scs_transfer.round11_report
+```
+
+リポジトリ直下で実行します。入力設定には、リポジトリに収録した第10回の配布用プロファイルを使います。学習・評価の出力先は、第10回の標準条件が `outputs/ppo_round10_gpu_no_arrival`、第11回が `outputs/ppo_round11` です。
+
+別PCでは、`docs/round11_artifacts` を含むリポジトリを取得し、[比較結果と走行GIF](../../docs/round11_report.html)をブラウザーで開きます。到着報酬ありの保存結果は、[第10回の走行結果一覧](../../docs/round10_results_overview.html)で確認できます。
+
 ## 第10回　指定経路を基準にした進捗報酬
 
-第9回の280次元入力・Roach速度報酬・横加速度ペナルティありの保存結果を対照にします。右折と左折はそれぞれ同じ初期重みから新規に学習します。初速は0 km/h、制限速度は60 km/h、車両最高速度は80 km/hです。[図で見る進捗報酬の変更](../../docs/round10_progress_reward.html)・[学習と評価の結果](../../docs/round10_report.html)・[最終モデルの走行GIF](../../docs/round10_gifs.html)
+保存済みの比較では、第9回の280次元入力・Roach速度報酬・横加速度ペナルティありの結果を対照にしました。初速は0 km/h、制限速度は60 km/h、車両最高速度は80 km/hです。[図で見る進捗報酬の変更](../../docs/round10_progress_reward.html)・[到着報酬ありの16モデルの結果とGIF](../../docs/round10_results_overview.html)
 
-リポジトリ直下で次のコマンドを実行すると、右折・左折の2ジョブで学習し、各19時点を評価して比較HTMLを生成します。対照は `outputs/ppo_round9_280`、第10回の出力先は `outputs/ppo_round10` です。
+現在の学習コマンドは到着報酬を無効にし、右折・左折を新規に学習して各19時点を評価します。学習には第9回の `outputs/ppo_round9_280` が必要です。新規出力の既定は `outputs/ppo_round10_no_arrival_reward`、到着報酬ありの既存出力は `outputs/ppo_round10` です。
 
 ```bash
 .venv/bin/python -B -m experiments.scs_transfer.run_round10
@@ -20,36 +35,34 @@
 
 ### 同じ試験設定で右折と左折を比べる（60万・120万ステップ）
 
-60万では既存の右折D・左折Aを使い、右折A・左折Dを追加します。60万の学習・評価が済んだ後、120万の右折A・左折A・右折D・左折Dをそれぞれステップ0から学習・評価します。`--jobs` は同時に動かす実験の数です。各モデルは従来と同じ32環境で学習します。新規結果は `outputs/ppo_round10_matrix` に保存します。[比較結果と最終モデルの走行GIF](../../docs/round10_matrix.html)
+現在の学習コマンドは到着報酬を無効にし、60万・120万それぞれで右折A・左折A・右折D・左折Dを最初から学習・評価します。`--jobs` は同時に動かす実験の数です。各モデルは32環境で学習します。新規出力の既定は `outputs/ppo_round10_matrix_no_arrival_reward` です。到着報酬ありの既存比較では、60万の右折D・左折Aに `outputs/ppo_round10`、残りに `outputs/ppo_round10_matrix` の結果を使います。[保存済みの比較結果と走行GIF](../../docs/round10_matrix.html)
 
 ```bash
 .venv/bin/python -B -m experiments.scs_transfer.run_round10_matrix --budget 600000 --jobs 4
 .venv/bin/python -B -m experiments.scs_transfer.run_round10_matrix --budget 1200000 --jobs 4
-.venv/bin/python -B -m experiments.scs_transfer.round10_matrix_report
 ```
 
 ### 5秒先の1点と、1〜5秒先の5点を比べる（60万ステップ）
 
-右折・左折の両方で試験AとDを行い、先読み2種類を合わせて8モデルを初速0から独立に学習します。学習はCUDA、評価はCPUで行います。各モデルは32環境×1,024ステップを19回、合計622,592遷移学習し、各時点を決定論的に1走行ずつ評価します。既存の1秒版は保存結果を参照します。1秒版は時間先読み座標を±10 mで正規化し、CPUで学習しています。今回の2種類はどちらも±100 mで正規化します。[観測と報酬の定義](../../lookahead_learning/docs/time_prediction.md)・[結果と走行GIF](../../docs/round10_lookahead.html)
+右折・左折と試験A・Dを組み合わせ、先読み2種類で計8モデルを初速0から個別に学習します。学習はCUDA、評価はCPUで行います。各モデルは32環境×1,024ステップを19回、合計622,592遷移学習し、各時点を決定論的に1走行ずつ評価します。到着報酬を無効にした新規出力の既定は `outputs/ppo_round10_time_lookahead_no_arrival_reward`、到着報酬ありの既存出力は `outputs/ppo_round10_time_lookahead` です。1秒版は時間先読み座標を±10 mで正規化してCPUで学習しました。5秒版と1〜5秒版の正規化幅は±100 mです。[観測と報酬の定義](../../lookahead_learning/docs/time_prediction.md)・[保存済みの比較結果と走行GIF](../../docs/round10_lookahead.html)
 
 ```bash
 .venv/bin/python -B -m experiments.scs_transfer.run_round10_lookahead --jobs 2
-.venv/bin/python -B -m experiments.scs_transfer.round10_lookahead_report
 ```
 
 ### 別PCで第10回の結果を開く
 
-リポジトリの `docs` にある[60万・120万の比較](../../docs/round10_matrix.html)と[先読み時点の比較](../../docs/round10_lookahead.html)をブラウザーで開けます。両ページで共有する `docs/round10_artifacts` に、走行GIF・グラフ・各時点の評価JSONと走行ログ・学習設定とCSV・最終モデルを収録しています。既定設定でレポートを再生成すると関連ファイルも更新されます。別のHTML出力先を指定した場合は、既定で学習・評価の出力ファイルを参照します。
+到着報酬ありの[全16モデルの結果とGIF](../../docs/round10_results_overview.html)をブラウザーで開けます。`docs/round10_artifacts` に、走行GIF・グラフ・各時点の評価JSONと走行ログ・学習設定とCSV・最終モデルを収録しています。60万・120万比較と先読み比較の新規学習では、元の `outputs/ppo_round10/input_profile.toml` がなければ、配布用フォルダーにある第10回の入力プロファイルを使用します。
 
-別PCで先読み比較の8モデルを新規学習するには、リポジトリ直下で第10回の入力プロファイルを復元してから、上の学習コマンドを実行します。
+次のレポートコマンドは到着報酬ありの既存出力を使って旧HTMLを再生成します。到着報酬オフの出力を指定した場合はエラーになります。各時点の走行ログを含む学習・評価出力がある環境で実行します。
 
 ```bash
-mkdir -p outputs/ppo_round10
-cp -n docs/round10_artifacts/ppo_round10/input_profile.toml outputs/ppo_round10/input_profile.toml
-cmp docs/round10_artifacts/ppo_round10/input_profile.toml outputs/ppo_round10/input_profile.toml
+.venv/bin/python -B -m experiments.scs_transfer.round10_report
+.venv/bin/python -B -m experiments.scs_transfer.round10_matrix_report
+.venv/bin/python -B -m experiments.scs_transfer.round10_lookahead_report
 ```
 
-60万・120万の比較を新規学習から再実行する場合は、60万の既存2条件の照合に元の `outputs/ppo_round10` が必要です。別PCへ移す際は、元の環境からこのフォルダーをコピーしてください。配布用フォルダーには最終モデルと各時点の記録が入り、中間の重みファイルは学習出力フォルダーに保存されます。
+中間モデルの重みファイルは学習出力フォルダーに保存されます。
 
 ## 初速0 km/hからの新規学習　60万・120万stepの比較
 

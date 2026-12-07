@@ -1,10 +1,9 @@
-"""Train and evaluate the target-route progress reward on the Round 9 X courses."""
+"""Train and evaluate the target-route reward with zero arrival reward."""
 
 from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-import fcntl
 import hashlib
 import json
 import os
@@ -22,7 +21,23 @@ from .run_round9 import (
 
 
 DEFAULT_OUTPUT = OUTPUT_DIR / "ppo_round10"
+NO_ARRIVAL_REWARD_OUTPUT = OUTPUT_DIR / "ppo_round10_no_arrival_reward"
+ROUND10_ARCHIVE = PROJECT_ROOT / "docs/round10_artifacts"
+ROUND10_PROFILE_ARCHIVE = ROUND10_ARCHIVE / "ppo_round10/input_profile.toml"
+ARCHIVED_ROUND10_OUTPUTS = (
+    DEFAULT_OUTPUT, OUTPUT_DIR / "ppo_round10_matrix", OUTPUT_DIR / "ppo_round10_time_lookahead", ROUND10_ARCHIVE,
+)
 PROGRESS_REWARD_MODE = "target_route"
+
+
+def _overlaps_archive(root: Path) -> bool:
+    archives = (path.resolve() for path in ARCHIVED_ROUND10_OUTPUTS)
+    return any(root.is_relative_to(archive) or archive.is_relative_to(root) for archive in archives)
+
+
+def _read_profile(root: Path) -> bytes:
+    profile = root / "input_profile.toml"
+    return (profile if profile.is_file() else ROUND10_PROFILE_ARCHIVE).read_bytes()
 
 
 def _prepare_profile(root: Path, baseline: Path) -> Path:
@@ -59,7 +74,7 @@ def _prepare_profile(root: Path, baseline: Path) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--output-root", type=Path, default=NO_ARRIVAL_REWARD_OUTPUT)
     parser.add_argument("--baseline-root", type=Path, default=ROUND9_OUTPUT)
     parser.add_argument("--phase", choices=("all", "train", "evaluate"), default="all")
     parser.add_argument("--model", choices=MAP_SEEDS, help="Course to run (default: both in parallel)")
@@ -72,7 +87,9 @@ def main() -> None:
     protected_roots = (baseline, ROUND9_OUTPUT, NO_LATERAL_OUTPUT, *ARCHIVED_OUTPUTS)
     if any(root.is_relative_to(path.resolve()) or path.resolve().is_relative_to(root) for path in protected_roots):
         parser.error("--output-root must be separate from the Round 9 results")
-    if args.smoke and root == DEFAULT_OUTPUT.resolve():
+    if args.phase != "evaluate" and _overlaps_archive(root):
+        parser.error("New training requires an output directory separate from the archived Round 10 results.")
+    if args.smoke and root in (DEFAULT_OUTPUT.resolve(), NO_ARRIVAL_REWARD_OUTPUT.resolve()):
         parser.error("--smoke requires a separate --output-root")
     if args.partial and args.phase != "evaluate":
         parser.error("--partial requires --phase evaluate")
@@ -86,10 +103,10 @@ def main() -> None:
             _train(root / "roach", args.model, REQUESTED_TIMESTEPS, resume=True, smoke=args.smoke,
                    vehicle_max_speed_kmh=VEHICLE_MAX_SPEED_KMH, speed_reward_mode="roach",
                    road_speed_limit_kmh=ROAD_SPEED_LIMIT_KMH, start_lane_observation=True,
-                   progress_reward_mode=PROGRESS_REWARD_MODE)
+                   progress_reward_mode=PROGRESS_REWARD_MODE, arrival_reward_enabled=False)
         else:
             _evaluate_run(root, args.model, "roach", partial=args.partial, smoke=args.smoke,
-                          progress_reward_mode=PROGRESS_REWARD_MODE)
+                          progress_reward_mode=PROGRESS_REWARD_MODE, arrival_reward_enabled=None)
         return
 
     directions = (args.model,) if args.model else MAP_SEEDS
@@ -104,13 +121,6 @@ def main() -> None:
             ]
             for job in jobs:
                 job.result()
-    if args.phase == "all" and not (args.model or args.smoke):
-        report_dir = PROJECT_ROOT / "docs" if root == DEFAULT_OUTPUT else root / "report"
-        with (root / ".report.lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            _command(root, profile, "report", "round10_report", "--baseline-root", str(baseline),
-                     "--html", str(report_dir / "round10_report.html"),
-                     "--gifs", str(report_dir / "round10_gifs.html"))
 
 
 if __name__ == "__main__":

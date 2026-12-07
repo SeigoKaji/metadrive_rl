@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Round 10の走行結果一覧（旧到着報酬）</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { max-width: 90rem; margin: auto; padding: clamp(1rem, 3vw, 2.5rem); background: #f5f7f7; color: #192d34; font: 16px/1.65 system-ui, "Yu Gothic UI", Meiryo, sans-serif; }
+    h1 { margin: 0 0 .65rem; font-size: clamp(1.6rem, 4vw, 2.45rem); line-height: 1.35; }
+    p { margin: .65rem 0; }
+    a { color: #07616b; text-underline-offset: .18em; }
+    nav { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; margin: 1.1rem 0; }
+    .gallery { background: #155d65; color: #fff; font-weight: 650; padding: .48rem .8rem; border-radius: .35rem; }
+    .summary { background: #e5f0ef; border-left: .25rem solid #1d6c74; padding: .75rem 1rem; }
+    .table-wrap { overflow-x: auto; margin: 1.25rem 0 .75rem; }
+    table { border-collapse: collapse; width: 100%; background: #fff; font-size: .92rem; font-variant-numeric: tabular-nums; }
+    th, td { border: 1px solid #d4dfe0; padding: .55rem .6rem; white-space: nowrap; text-align: left; }
+    th { background: #e8eff0; line-height: 1.4; }
+    thead th { white-space: normal; }
+    tbody:nth-of-type(even) td { background: #fafcfc; }
+    tbody + tbody tr:first-child td, tfoot th, tfoot td { border-top: 2px solid #90aab0; }
+    .notes { max-width: 76rem; font-size: .92rem; color: #455b63; }
+    .gif-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+    .gif-grid figure { background: white; border: 1px solid #d4dfe0; margin: 0; border-radius: .4rem; overflow: hidden; }
+    .gif-grid figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .15rem .65rem; padding: .4rem .65rem; }
+    .gif-grid figcaption span { color: #455b63; font-size: .88rem; }
+    .gif-grid img { display: block; width: 100%; height: auto; }
+    a:focus-visible { outline: 3px solid #1e7186; outline-offset: 2px; }
+    @media (max-width: 700px) { .gif-grid { grid-template-columns: minmax(0, 1fr); } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Round 10の走行結果一覧</h1>
+  <p>掲載する16モデルはすべて、指定車線のゴールで +10、誤車線のゴールで −200 を与える旧到着報酬で学習しています。</p>
+  <nav aria-label="関連する評価資料">
+    <a class="gallery" href="#gifs">全16モデルのGIFをまとめて見る</a>
+    <a href="round10_matrix.html">60万・120万ステップの比較</a>
+    <a href="round10_lookahead.html">先読み別の比較</a>
+    <a href="round10_report.html">Round 10の初回報告</a>
+    <a href="round10_gifs.html">初回評価のGIF</a>
+  </nav>
+  <p class="summary"><strong>計376走で、指定車線を維持した通過・ゴールは0件。</strong> 指定車線を保ったまま進入した走行は73件、停止したまま時間切れになった走行は336件でした。</p>
+  <section id="gifs" aria-labelledby="gif-heading">
+    <h2 id="gif-heading">最終モデルの走行GIF</h2>
+    <p>右折・左折と試験A・Dの組み合わせごとに、最終評価の1走を掲載しています。画像を選ぶと原寸で開きます。</p>
+    <nav aria-label="先読みとステップ数でGIFを選ぶ">
+      <a href="#gif-group-1">60万 · 1秒先の1点</a>
+      <a href="#gif-group-2">120万 · 1秒先の1点</a>
+      <a href="#gif-group-3">60万 · 5秒先の1点</a>
+      <a href="#gif-group-4">60万 · 1〜5秒先の5点</a>
+      <a href="#scores">結果表へ</a>
+    </nav>
+    <h3 id="gif-group-1">60万 · 1秒先の1点</h3>
+    <div class="gif-grid">
+      <figure>
+        <figcaption><strong>試験A · 右折</strong><span>旋回進入 47.0 km/h ／ 停止したまま時間切れ</span></figcaption>
+        <a href="round10_artifacts/ppo_round10_matrix/600000/A/evaluation/X-R-X-0-roach/episode_0001.gif"><img loading="lazy" width="840" height="570" src="round10_artifacts/ppo_round10_matrix/600000/A/evaluation/X-R-X-0-roach/episode_0001.gif" alt="60万 · 1秒先の1点、試験A · 右折の最終走行"></a>
+      </figure>
+      <figure>
+        <figcaption><strong>試験A · 左折</strong><span>旋回進入 55.7 km/h ／ 停止したまま時間切れ</span></figcaption>
+        <a href="round10_artifacts/ppo_round10/evaluation/X-L-X-5-roach/episode_0001.gif"><img loading="lazy" width="840" height="570" src="round10_artifacts/ppo_round10/evaluation/X-L-X-5-roach/episode_0001.gif" alt="60万 · 1秒先の1点、試験A · 左折の最終走行"></a>
+      </figure>
+      <figure>
+        <figcaption><strong>試験D · 右折</strong><span>旋回入口に未到達 ／ 停止したまま時間切れ</span></figcaption>
+        <a href="round10_artifacts/ppo_round10/evaluation/X-R-X-0-roach/episode_0001.gif"><img loading="lazy" width="840" height="570" src="round10_artifacts/ppo_round10/evaluation/X-R-X-0-roach/episode_0001.gif" alt="60万 · 1秒先の1点、試験D · 右折の最終走行"></a>
+      </figure>
+      <figure>
+        <figcaption><strong>試験D · 左折</strong><span>旋回入口に未到達 ／ 停止したまま時間切れ</span></figcaption>
+        <a href="round10_artifacts/ppo_round10_matrix/600000/D/evaluation/X-L-X-5-roach/episode_0001.gif"><img loading="lazy" width="840" height="570" src="round10_artifacts/ppo_round10_matrix/600000/D/evaluation/X-L-X-5-roach/episode_0001.gif" alt="60万 · 1秒先の1点、試験D · 左折の最終走行"></a>
+      </figure>
+    </div>
+    <h3 id="gif-group-2">120万 · 1秒先の1点</h3>
+    <div class="gif-grid">
+      <figure>
+        <figcaption><strong>試験A · 右折</strong><span>旋回入口に未到達 ／ 停止したまま時間切れ</span></figcaption>
+        <a href="round10_artifacts/ppo_round10_matrix/1200000/A/evaluation/X-R-X-0-roach/episode_0001.gif"><img loading="lazy" width="840" height="570" src="round10_artifacts/ppo_round10_matrix/1200000/A/evaluation/X-R-X-0-roach/episode_0001.gif" alt="120万 · 1秒先の1点、試験A · 右折の最終走行"></a>
+      </figure>
+      <figure>
+        <figcaption><strong>試験A · 左折</strong><span>旋回入口に未到達 ／ 道路逸脱</span></figcaption>
+        <a href="round10_artifacts/ppo_round10_matrix/1200000/A/evaluation/X-L-X-5-roach/episode_0001.gif"><img loading="lazy" width="840" height="570" src="round10_artifacts/ppo_round10_matrix/1200000/A/evaluation/X-L-X-5-roach/episode_0001.gif" alt="120万 · 1秒先の1点、試験A · 左折の最終走行"></a>
+      </figure>
+      <figure>
+        <figcaption><strong>試験D · 右折</strong><span>旋回進入 52.7 km/h ／ 道路逸脱</span></figcaption>
+        <a href="round10_artifacts/ppo_round10_matrix/1200000/D/evaluation/X-R-X-0-roach/episode_0001.gif"><img loading="lazy" width="840" height="570" src="round10_artifacts/ppo_round10_matrix/1200000/D/evaluation/X-R-X-0-roach/episode_0001.gif" alt="120万 · 1秒先の1点、試験D · 右折の最終走行"></a>
+      </figure>
+      <figure>
+        <figcaption><strong>試験D · 左折</strong><span>旋回進入 55.9 km/h ／ 停止したまま時間切れ</span></figcaption>
+        <a href="round10_artifacts/ppo_round10_matrix/1200000/D/evaluation/X-L-X-5-roach/episode_0001.gif"><img loading="lazy" width="840" height="570" src="round10_artifacts/ppo_round10_matrix/1200000/D/evaluation/X-L-X-5-roach/episode_0001.gif" alt="120万 · 1秒先の1点、試験D · 左折の最終走行"></a>
+      </figure>
+    </div>
+    <h3 id="gif-group-3">60万 · 5秒先の1点</h3>
+    <div class="gif-grid">
+      <figure>
+        <figcaption><strong>試験A · 右折</strong><span>旋回入口に未到達 ／ 停止したまま時間切れ</span></figcaption>
+        <a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/A/evaluation/X-R-X-0-roach/episode_0001.gif"><img loading="lazy" width="840" height="570" src="round10_artifacts/ppo_round10_time_lookahead/single_5s/A/evaluation/X-R-X-0-roach/episode_0001.gif" alt="60万 · 5秒先の1点、試験A · 右折の最終走行"></a>
+      </figure>
+      <figure>
+        <figcaption><strong>試験A · 左折</strong><span>旋回入口に未到達 ／ 停止したまま時間切れ</span></figcaption>
+        <a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/A/evaluation/X-L-X-5-roach/episode_0001.gif"><img loading="lazy" width="840" height="570" src="round10_artifacts/ppo_round10_time_lookahead/single_5s/A/evaluation/X-L-X-5-roach/episode_0001.gif" alt="60万 · 5秒先の1点、試験A · 左折の最終走行"></a>
+      </figure>
+      <figure>
+        <figcaption><strong>試験D · 右折</strong><span>旋回入口に未到達 ／ 停止したまま時間切れ</span></figcaption>
+        <a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/D/evaluation/X-R-X-0-roach/episode_0001.gif"><img loading="lazy" width="840" height="570" src="round10_artifacts/ppo_round10_time_lookahead/single_5s/D/evaluation/X-R-X-0-roach/episode_0001.gif" alt="60万 · 5秒先の1点、試験D · 右折の最終走行"></a>
+      </figure>
+      <figure>
+        <figcaption><strong>試験D · 左折</strong><span>旋回入口に未到達 ／ 停止したまま時間切れ</span></figcaption>
+        <a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/D/evaluation/X-L-X-5-roach/episode_0001.gif"><img loading="lazy" width="840" height="570" src="round10_artifacts/ppo_round10_time_lookahead/single_5s/D/evaluation/X-L-X-5-roach/episode_0001.gif" alt="60万 · 5秒先の1点、試験D · 左折の最終走行"></a>
+      </figure>
+    </div>
+    <h3 id="gif-group-4">60万 · 1〜5秒先の5点</h3>
+    <div class="gif-grid">
+      <figure>
+        <figcaption><strong>試験A · 右折</strong><span>旋回入口に未到達 ／ 停止したまま時間切れ</span></figcaption>
+        <a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/A/evaluation/X-R-X-0-roach/episode_0001.gif"><img loading="lazy" width="840" height="570" src="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/A/evaluation/X-R-X-0-roach/episode_0001.gif" alt="60万 · 1〜5秒先の5点、試験A · 右折の最終走行"></a>
+      </figure>
+      <figure>
+        <figcaption><strong>試験A · 左折</strong><span>旋回入口に未到達 ／ 停止したまま時間切れ</span></figcaption>
+        <a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/A/evaluation/X-L-X-5-roach/episode_0001.gif"><img loading="lazy" width="840" height="570" src="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/A/evaluation/X-L-X-5-roach/episode_0001.gif" alt="60万 · 1〜5秒先の5点、試験A · 左折の最終走行"></a>
+      </figure>
+      <figure>
+        <figcaption><strong>試験D · 右折</strong><span>旋回入口に未到達 ／ 停止したまま時間切れ</span></figcaption>
+        <a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/D/evaluation/X-R-X-0-roach/episode_0001.gif"><img loading="lazy" width="840" height="570" src="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/D/evaluation/X-R-X-0-roach/episode_0001.gif" alt="60万 · 1〜5秒先の5点、試験D · 右折の最終走行"></a>
+      </figure>
+      <figure>
+        <figcaption><strong>試験D · 左折</strong><span>旋回入口に未到達 ／ 停止したまま時間切れ</span></figcaption>
+        <a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/D/evaluation/X-L-X-5-roach/episode_0001.gif"><img loading="lazy" width="840" height="570" src="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/D/evaluation/X-L-X-5-roach/episode_0001.gif" alt="60万 · 1〜5秒先の5点、試験D · 左折の最終走行"></a>
+      </figure>
+    </div>
+  </section>
+  <h2 id="scores">全評価の結果</h2>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="全16モデルの比較表">
+  <table aria-label="旧到着報酬を使ったRound 10の全16モデル">
+    <thead>
+      <tr><th scope="col">先読み</th><th scope="col">試験</th><th scope="col">コース</th><th scope="col">指定ステップ</th><th scope="col">学習機器</th><th scope="col">評価数</th><th scope="col">車線維持<br>で進入</th><th scope="col">車線維持<br>で通過</th><th scope="col">車線維持<br>でゴール</th><th scope="col">停止・<br>時間切れ</th><th scope="col">最終モデルの<br>車線内進捗（m）</th><th scope="col">最終モデルの終了理由</th><th scope="col">学習中のゴール /<br>終了走行数</th><th scope="col">最終モデルの記録</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>1秒先の1点</td><td>試験A</td><td>右折 X-R</td><td>60万</td><td>CPU</td><td>19</td><td>14</td><td>0</td><td>0</td><td>16</td><td>51.047</td><td>停止したまま時間切れ</td><td><a href="round10_artifacts/ppo_round10_matrix/600000/A/roach/X-R/training_episodes.csv">1/1,726</a></td><td><a href="round10_artifacts/ppo_round10_matrix/600000/A/evaluation/X-R-X-0-roach/episode_0001.gif">GIF</a> · <a href="round10_artifacts/ppo_round10_matrix/600000/A/evaluation/X-R-X-0-roach/result.json">評価</a> · <a href="round10_artifacts/ppo_round10_matrix/600000/A/roach/X-R/effective_config.json">設定</a></td></tr>
+      <tr><td>1秒先の1点</td><td>試験A</td><td>左折 X-L</td><td>60万</td><td>CPU</td><td>19</td><td>8</td><td>0</td><td>0</td><td>10</td><td>56.258</td><td>停止したまま時間切れ</td><td><a href="round10_artifacts/ppo_round10/roach/X-L/training_episodes.csv">0/1,879</a></td><td><a href="round10_artifacts/ppo_round10/evaluation/X-L-X-5-roach/episode_0001.gif">GIF</a> · <a href="round10_artifacts/ppo_round10/evaluation/X-L-X-5-roach/result.json">評価</a> · <a href="round10_artifacts/ppo_round10/roach/X-L/effective_config.json">設定</a></td></tr>
+      <tr><td>1秒先の1点</td><td>試験D</td><td>右折 X-R</td><td>60万</td><td>CPU</td><td>19</td><td>0</td><td>0</td><td>0</td><td>18</td><td>6.008</td><td>停止したまま時間切れ</td><td><a href="round10_artifacts/ppo_round10/roach/X-R/training_episodes.csv">0/1,250</a></td><td><a href="round10_artifacts/ppo_round10/evaluation/X-R-X-0-roach/episode_0001.gif">GIF</a> · <a href="round10_artifacts/ppo_round10/evaluation/X-R-X-0-roach/result.json">評価</a> · <a href="round10_artifacts/ppo_round10/roach/X-R/effective_config.json">設定</a></td></tr>
+      <tr><td>1秒先の1点</td><td>試験D</td><td>左折 X-L</td><td>60万</td><td>CPU</td><td>19</td><td>0</td><td>0</td><td>0</td><td>15</td><td>2.790</td><td>停止したまま時間切れ</td><td><a href="round10_artifacts/ppo_round10_matrix/600000/D/roach/X-L/training_episodes.csv">0/1,251</a></td><td><a href="round10_artifacts/ppo_round10_matrix/600000/D/evaluation/X-L-X-5-roach/episode_0001.gif">GIF</a> · <a href="round10_artifacts/ppo_round10_matrix/600000/D/evaluation/X-L-X-5-roach/result.json">評価</a> · <a href="round10_artifacts/ppo_round10_matrix/600000/D/roach/X-L/effective_config.json">設定</a></td></tr>
+    </tbody>
+    <tbody>
+      <tr><td>1秒先の1点</td><td>試験A</td><td>右折 X-R</td><td>120万</td><td>CPU</td><td>37</td><td>17</td><td>0</td><td>0</td><td>33</td><td>11.835</td><td>停止したまま時間切れ</td><td><a href="round10_artifacts/ppo_round10_matrix/1200000/A/roach/X-R/training_episodes.csv">1/3,068</a></td><td><a href="round10_artifacts/ppo_round10_matrix/1200000/A/evaluation/X-R-X-0-roach/episode_0001.gif">GIF</a> · <a href="round10_artifacts/ppo_round10_matrix/1200000/A/evaluation/X-R-X-0-roach/result.json">評価</a> · <a href="round10_artifacts/ppo_round10_matrix/1200000/A/roach/X-R/effective_config.json">設定</a></td></tr>
+      <tr><td>1秒先の1点</td><td>試験A</td><td>左折 X-L</td><td>120万</td><td>CPU</td><td>37</td><td>9</td><td>0</td><td>0</td><td>27</td><td>7.909</td><td>道路逸脱</td><td><a href="round10_artifacts/ppo_round10_matrix/1200000/A/roach/X-L/training_episodes.csv">0/3,267</a></td><td><a href="round10_artifacts/ppo_round10_matrix/1200000/A/evaluation/X-L-X-5-roach/episode_0001.gif">GIF</a> · <a href="round10_artifacts/ppo_round10_matrix/1200000/A/evaluation/X-L-X-5-roach/result.json">評価</a> · <a href="round10_artifacts/ppo_round10_matrix/1200000/A/roach/X-L/effective_config.json">設定</a></td></tr>
+      <tr><td>1秒先の1点</td><td>試験D</td><td>右折 X-R</td><td>120万</td><td>CPU</td><td>37</td><td>13</td><td>0</td><td>0</td><td>31</td><td>49.322</td><td>道路逸脱</td><td><a href="round10_artifacts/ppo_round10_matrix/1200000/D/roach/X-R/training_episodes.csv">0/2,515</a></td><td><a href="round10_artifacts/ppo_round10_matrix/1200000/D/evaluation/X-R-X-0-roach/episode_0001.gif">GIF</a> · <a href="round10_artifacts/ppo_round10_matrix/1200000/D/evaluation/X-R-X-0-roach/result.json">評価</a> · <a href="round10_artifacts/ppo_round10_matrix/1200000/D/roach/X-R/effective_config.json">設定</a></td></tr>
+      <tr><td>1秒先の1点</td><td>試験D</td><td>左折 X-L</td><td>120万</td><td>CPU</td><td>37</td><td>12</td><td>0</td><td>0</td><td>34</td><td>54.594</td><td>停止したまま時間切れ</td><td><a href="round10_artifacts/ppo_round10_matrix/1200000/D/roach/X-L/training_episodes.csv">0/2,519</a></td><td><a href="round10_artifacts/ppo_round10_matrix/1200000/D/evaluation/X-L-X-5-roach/episode_0001.gif">GIF</a> · <a href="round10_artifacts/ppo_round10_matrix/1200000/D/evaluation/X-L-X-5-roach/result.json">評価</a> · <a href="round10_artifacts/ppo_round10_matrix/1200000/D/roach/X-L/effective_config.json">設定</a></td></tr>
+    </tbody>
+    <tbody>
+      <tr><td>5秒先の1点</td><td>試験A</td><td>右折 X-R</td><td>60万</td><td>CUDA</td><td>19</td><td>0</td><td>0</td><td>0</td><td>19</td><td>0.005</td><td>停止したまま時間切れ</td><td><a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/A/roach/X-R/training_episodes.csv">0/1,227</a></td><td><a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/A/evaluation/X-R-X-0-roach/episode_0001.gif">GIF</a> · <a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/A/evaluation/X-R-X-0-roach/result.json">評価</a> · <a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/A/roach/X-R/effective_config.json">設定</a></td></tr>
+      <tr><td>5秒先の1点</td><td>試験A</td><td>左折 X-L</td><td>60万</td><td>CUDA</td><td>19</td><td>0</td><td>0</td><td>0</td><td>19</td><td>0.005</td><td>停止したまま時間切れ</td><td><a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/A/roach/X-L/training_episodes.csv">0/1,226</a></td><td><a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/A/evaluation/X-L-X-5-roach/episode_0001.gif">GIF</a> · <a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/A/evaluation/X-L-X-5-roach/result.json">評価</a> · <a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/A/roach/X-L/effective_config.json">設定</a></td></tr>
+      <tr><td>5秒先の1点</td><td>試験D</td><td>右折 X-R</td><td>60万</td><td>CUDA</td><td>19</td><td>0</td><td>0</td><td>0</td><td>19</td><td>0.005</td><td>停止したまま時間切れ</td><td><a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/D/roach/X-R/training_episodes.csv">0/1,227</a></td><td><a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/D/evaluation/X-R-X-0-roach/episode_0001.gif">GIF</a> · <a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/D/evaluation/X-R-X-0-roach/result.json">評価</a> · <a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/D/roach/X-R/effective_config.json">設定</a></td></tr>
+      <tr><td>5秒先の1点</td><td>試験D</td><td>左折 X-L</td><td>60万</td><td>CUDA</td><td>19</td><td>0</td><td>0</td><td>0</td><td>19</td><td>0.006</td><td>停止したまま時間切れ</td><td><a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/D/roach/X-L/training_episodes.csv">0/1,228</a></td><td><a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/D/evaluation/X-L-X-5-roach/episode_0001.gif">GIF</a> · <a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/D/evaluation/X-L-X-5-roach/result.json">評価</a> · <a href="round10_artifacts/ppo_round10_time_lookahead/single_5s/D/roach/X-L/effective_config.json">設定</a></td></tr>
+    </tbody>
+    <tbody>
+      <tr><td>1〜5秒先の5点</td><td>試験A</td><td>右折 X-R</td><td>60万</td><td>CUDA</td><td>19</td><td>0</td><td>0</td><td>0</td><td>19</td><td>0.004</td><td>停止したまま時間切れ</td><td><a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/A/roach/X-R/training_episodes.csv">0/1,224</a></td><td><a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/A/evaluation/X-R-X-0-roach/episode_0001.gif">GIF</a> · <a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/A/evaluation/X-R-X-0-roach/result.json">評価</a> · <a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/A/roach/X-R/effective_config.json">設定</a></td></tr>
+      <tr><td>1〜5秒先の5点</td><td>試験A</td><td>左折 X-L</td><td>60万</td><td>CUDA</td><td>19</td><td>0</td><td>0</td><td>0</td><td>19</td><td>0.006</td><td>停止したまま時間切れ</td><td><a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/A/roach/X-L/training_episodes.csv">0/1,227</a></td><td><a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/A/evaluation/X-L-X-5-roach/episode_0001.gif">GIF</a> · <a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/A/evaluation/X-L-X-5-roach/result.json">評価</a> · <a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/A/roach/X-L/effective_config.json">設定</a></td></tr>
+      <tr><td>1〜5秒先の5点</td><td>試験D</td><td>右折 X-R</td><td>60万</td><td>CUDA</td><td>19</td><td>0</td><td>0</td><td>0</td><td>19</td><td>0.005</td><td>停止したまま時間切れ</td><td><a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/D/roach/X-R/training_episodes.csv">0/1,224</a></td><td><a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/D/evaluation/X-R-X-0-roach/episode_0001.gif">GIF</a> · <a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/D/evaluation/X-R-X-0-roach/result.json">評価</a> · <a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/D/roach/X-R/effective_config.json">設定</a></td></tr>
+      <tr><td>1〜5秒先の5点</td><td>試験D</td><td>左折 X-L</td><td>60万</td><td>CUDA</td><td>19</td><td>0</td><td>0</td><td>0</td><td>19</td><td>0.006</td><td>停止したまま時間切れ</td><td><a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/D/roach/X-L/training_episodes.csv">0/1,229</a></td><td><a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/D/evaluation/X-L-X-5-roach/episode_0001.gif">GIF</a> · <a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/D/evaluation/X-L-X-5-roach/result.json">評価</a> · <a href="round10_artifacts/ppo_round10_time_lookahead/multi_1to5s/D/roach/X-L/effective_config.json">設定</a></td></tr>
+    </tbody>
+
+    <tfoot>
+      <tr><th scope="row" colspan="5">合計（16モデル）</th><td>376</td><td>73</td><td>0</td><td>0</td><td>336</td><td colspan="4">—</td></tr>
+    </tfoot>
+  </table>
+  </div>
+  <div class="notes">
+    <p>60万指定は実際に622,592遷移を学習し、19時点を評価しました。120万指定は1,212,416遷移を学習し、37時点を評価しました。同じ条件の各時点は、学習シード0で学習したモデルの途中経過です。各時点は固定コースで決定論的に1走行しました。</p>
+    <p>「車線維持」は出発から進入・通過・ゴールまで指定車線を保ったことを示します。「停止・時間切れ」は、対象区間内で1 km/h未満の状態が2秒以上続き、そのまま時間切れになった走行です。車線内進捗は最初に指定車線を外れるまでの最大前進距離です。</p>
+    <p>1秒先の1点・120万の試験Dの右折では、途中時点に旋回を通過した走行が2件ありました。どちらも指定車線を外れ、最後は時間切れでした。学習中のゴール欄はPPOが探索中に得た走行の記録です。</p>
+    <p>全条件で初速0 km/h、制限速度60 km/h、車両最高速度80 km/hです。先読み座標の正規化幅は1秒版が±10 m、5秒版と1〜5秒版が±100 mです。</p>
+  </div>
+</main>
+</body>
+</html>

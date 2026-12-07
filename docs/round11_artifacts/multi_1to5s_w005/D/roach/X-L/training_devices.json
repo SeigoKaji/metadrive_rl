@@ -1,0 +1,11 @@
+{
+  "adam_moments": [
+    "cuda:0"
+  ],
+  "adam_step_counters": [
+    "cpu"
+  ],
+  "first_verified_transitions": 32768,
+  "policy_parameters": "cuda:0",
+  "sampled_rollout_batches": "cuda"
+}

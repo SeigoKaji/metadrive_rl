@@ -15,7 +15,9 @@ from .round6_settings import INITIAL_LEARNING_RATE, N_STEPS, NUM_ENVS, TRIALS
 from .round8_settings import CHECKPOINTS, MAP_SEEDS, ROLLOUT_SIZE
 from .round9_report import DIRECTIONS, Evaluation, _number, _values
 from .round10_assets import DEFAULT_ASSETS, MATRIX_ASSETS, ORIGINAL_ASSETS, ReportAssets
-from .round10_report import _entry_speeds, _outcome_flags, _page
+from .round10_report import (
+    _entry_speeds, _outcome_flags, _page, _require_archived_arrival_reward, _require_archived_output_roots,
+)
 from .run_round9 import TARGET_LANES
 from .telemetry import STOP_SPEED_KMH
 
@@ -70,6 +72,7 @@ def _load_run(root: Path, existing: Path, budget: int, trial: str, direction: st
 
     seed = MAP_SEEDS[direction]
     env, ppo = config["environment"], config["ppo"]
+    _require_archived_arrival_reward(directory / "effective_config.json", env)
     host = env["host"]
     trial_settings = TRIALS[trial]
     if (
@@ -103,6 +106,7 @@ def _load_run(root: Path, existing: Path, budget: int, trial: str, direction: st
         result = read_json(path)
         if not result or result.get("status") != "success":
             continue
+        _require_archived_arrival_reward(path, result)
         rows = _trace(run_root, result)
         ledger = read_json(directory / "checkpoints" / f"{step:08d}.json")
         if (
@@ -204,6 +208,7 @@ def _checkpoint_rows(runs: list[Run], assets: ReportAssets) -> list[list[str]]:
 
 
 def write_report(root: Path, destination: Path, existing: Path = DEFAULT_EXISTING, *, assets_dir: Path | None = None) -> None:
+    _require_archived_output_roots(root, existing)
     if assets_dir is None and (root, destination, existing) == (DEFAULT_ROOT, DEFAULT_HTML, DEFAULT_EXISTING):
         assets_dir = DEFAULT_ASSETS
     assets = ReportAssets(destination, assets_dir, {existing: ORIGINAL_ASSETS, root: MATRIX_ASSETS})

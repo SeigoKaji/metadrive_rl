@@ -1,4 +1,4 @@
-"""Complete the Round 10 direction/trial matrix at each independent training budget."""
+"""Run the Round 10 direction/trial matrix with zero arrival reward."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -12,10 +12,13 @@ from .from_rest_budget_train import BUDGETS, TRIALS, _train
 from .round8_settings import CHECKPOINTS, MAP_SEEDS
 from .run_round9 import TARGET_LANES, _command, _freeze_profile
 from .run_round10 import DEFAULT_OUTPUT as ORIGINAL_ROUND10
-from .run_round10 import PROGRESS_REWARD_MODE, ROAD_SPEED_LIMIT_KMH, VEHICLE_MAX_SPEED_KMH
+from .run_round10 import (
+    PROGRESS_REWARD_MODE, ROAD_SPEED_LIMIT_KMH, VEHICLE_MAX_SPEED_KMH, _overlaps_archive, _read_profile,
+)
 
 
 DEFAULT_OUTPUT = OUTPUT_DIR / "ppo_round10_matrix"
+NO_ARRIVAL_REWARD_OUTPUT = OUTPUT_DIR / "ppo_round10_matrix_no_arrival_reward"
 
 
 def _check_original(direction: str, profile: bytes) -> None:
@@ -33,6 +36,7 @@ def _check_original(direction: str, profile: bytes) -> None:
             and env["spawn_speed_kmh"] == init["timesteps"] == init["optimizer_state_entries"] == 0
             and init["source_model_sha256"] is None and env["observation_space"]["shape"] == [280]
             and env["speed_reward_mode"] == "roach" and env["progress_reward_mode"] == PROGRESS_REWARD_MODE
+            and env.get("arrival_reward_enabled", True) is True
             and env["host"]["speed_reward"] == env["lookahead"]["lateral_accel_weight"] == 0.1
             and env["road_speed_limit_kmh"] == ROAD_SPEED_LIMIT_KMH
             and env["host"]["vehicle_config"]["max_speed_km_h"] == VEHICLE_MAX_SPEED_KMH
@@ -72,7 +76,7 @@ def _run_case(root: Path, phases: tuple[str, ...], budget: int, trial: str, dire
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--output-root", type=Path, default=NO_ARRIVAL_REWARD_OUTPUT)
     parser.add_argument("--budget", type=int, choices=BUDGETS, help="Default: 600k, then 1.2M")
     parser.add_argument("--jobs", type=int, choices=range(1, 5), default=2)
     parser.add_argument("--phase", choices=("all", "train", "evaluate"), default="all")
@@ -83,25 +87,27 @@ def main() -> None:
     root = args.output_root.resolve()
     if root.is_relative_to(ORIGINAL_ROUND10) or ORIGINAL_ROUND10.is_relative_to(root):
         parser.error("Select a separate directory for the new results.")
+    if (args.train_case or args.phase != "evaluate") and _overlaps_archive(root):
+        parser.error("New training requires an output directory separate from the archived Round 10 matrix.")
     if args.train_case:
         if args.budget is None or not args.model or not args.trial or root.parts[-2:] != (str(args.budget), args.trial):
             parser.error("The training worker requires its exact budget/trial output directory.")
-        if args.budget == BUDGETS[0] and args.trial == TRIALS[args.model]:
-            parser.error("This 600k condition is already present in the original Round 10 results.")
         _train(root / "roach", args.model, args.budget, resume=True, smoke=False, trial=args.trial,
                vehicle_max_speed_kmh=VEHICLE_MAX_SPEED_KMH, speed_reward_mode="roach",
                road_speed_limit_kmh=ROAD_SPEED_LIMIT_KMH, start_lane_observation=True,
-               progress_reward_mode=PROGRESS_REWARD_MODE)
+               progress_reward_mode=PROGRESS_REWARD_MODE, arrival_reward_enabled=False)
         return
 
-    profile = (ORIGINAL_ROUND10 / "input_profile.toml").read_bytes()
-    for direction in MAP_SEEDS:
-        _check_original(direction, profile)
+    profile = _read_profile(ORIGINAL_ROUND10)
+    archived_matrix = root == DEFAULT_OUTPUT.resolve()
+    if archived_matrix:
+        for direction in MAP_SEEDS:
+            _check_original(direction, profile)
     phases = ("train", "evaluate") if args.phase == "all" else (args.phase,)
     budgets = (args.budget,) if args.budget else BUDGETS
     for budget in budgets:
         cases = [(trial, direction) for trial in ("A", "D") for direction in MAP_SEEDS
-                 if budget != BUDGETS[0] or trial != TRIALS[direction]]
+                 if not archived_matrix or budget != BUDGETS[0] or trial != TRIALS[direction]]
         for trial in ("A", "D"):
             _freeze_profile(root / str(budget) / trial, profile)
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:

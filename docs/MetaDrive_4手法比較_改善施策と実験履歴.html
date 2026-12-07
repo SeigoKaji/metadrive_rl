@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>4手法の報酬関数と実験結果（Round 10まで）</title>
+<title>4手法の報酬関数と実験結果（Round 11まで）</title>
 <style>
 :root { color-scheme: light; font-family: "Noto Sans JP", Meiryo, system-ui, sans-serif; color: #1c3038; }
 body { margin: 0; padding: clamp(.5rem, 2vw, 1.75rem); }
@@ -56,21 +56,22 @@ caption small { margin-top: .25rem; font-size: .75em; }
 <p>終了したステップでは通常項を置き換える。目的地到着は r<sub>t</sub> ＝ ＋10点、衝突や道路逸脱などの違反終了は r<sub>t</sub> ＝ −5点。</p>
 </td></tr>
 
-<tr><th scope="row">今のMetaDrive<br>（この実験のRound 10）<a href="../outputs/ppo_round10/roach/X-L/effective_config.json">Round 10の実行設定</a><a href="round10_progress_reward.html">進捗の式と図</a></th>
+<tr><th scope="row">今のMetaDrive<br>（Round 10・11）<a href="round11_report.html">到着点をオフにした20モデルの結果</a><a href="round10_results_overview.html">修正前のRound 10全16モデル</a><a href="round10_progress_reward.html">進捗の式と図</a></th>
 <td>
 <div class="equation"><math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true"><mrow><msub><mi>r</mi><mi>t</mi></msub><mo>=</mo><msub><mi>P</mi><mi>t</mi></msub><mo>+</mo><msub><mi>V</mi><mi>t</mi></msub><mo>−</mo><msub><mi>L</mi><mi>t</mi></msub><mo>−</mo><msub><mi>E</mi><mi>t</mi></msub></mrow></math></div>
 <p>進捗点 P<sub>t</sub> と速度点 V<sub>t</sub> を足し、必要横加速度の罰 L<sub>t</sub> と予測位置の罰 E<sub>t</sub> を引く。</p><div class="equation"><math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true"><mrow><msub><mi>P</mi><mi>t</mi></msub><mo>=</mo><msub><mi>c</mi><mi>t</mi></msub><mrow><mi>max</mi><mo>(</mo><mrow><mi>Δ</mi><msub><mi>s</mi><mi>t</mi></msub></mrow><mo>,</mo><mn>0</mn><mo>)</mo></mrow><mo>+</mo><mrow><mi>min</mi><mo>(</mo><mrow><mi>Δ</mi><msub><mi>s</mi><mi>t</mi></msub></mrow><mo>,</mo><mn>0</mn><mo>)</mo></mrow></mrow></math></div><div class="equation"><math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true"><mrow><msub><mi>c</mi><mi>t</mi></msub><mo>=</mo><mrow><mi>max</mi><mo>(</mo><mn>0</mn><mo>,</mo><mrow><mn>1</mn><mo>−</mo><mfrac><mrow><mn>2</mn><mrow><mo>|</mo><msub><mi>e</mi><mi>t</mi></msub><mo>|</mo></mrow></mrow><msub><mi>w</mi><mi>t</mi></msub></mfrac></mrow><mo>)</mo></mrow></mrow></math></div>
 <p>Δs<sub>t</sub> は指定経路に沿った移動距離［m］、e<sub>t</sub> は経路中心からの横ずれ［m］、w<sub>t</sub> は車線幅［m］。前進分（Δs<sub>t</sub> ＞ 0）にだけ係数 c<sub>t</sub>（中心で1、車線幅の半分以上ずれると0）を掛けて加点し、後退分（Δs<sub>t</sub> ＜ 0）は横ずれにかかわらず距離そのまま減点する。</p><div class="equation"><math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true"><mrow><msub><mi>V</mi><mi>t</mi></msub><mo>=</mo><mn>0.1</mn><mrow><mo>(</mo><mrow><mn>1</mn><mo>−</mo><mfrac><mrow><mo>|</mo><mrow><msub><mi>v</mi><mi>t</mi></msub><mo>−</mo><msubsup><mi>v</mi><mi>t</mi><mo>∗</mo></msubsup></mrow><mo>|</mo></mrow><mn>60</mn></mfrac></mrow><mo>)</mo></mrow></mrow></math></div>
-<p>v<sub>t</sub> は実車速、v<sub>t</sub><sup>∗</sup> は目標速度（どちらもkm/h）。目標と一致すると速度点は0.1点。目標との差が60 km/hを超えると速度点は負になる。分母の60は道路の制限速度［km/h］で、車両の最高速度は80 km/h。</p>
+<p>v<sub>t</sub> は実車速、v<sub>t</sub><sup>∗</sup> は目標速度（どちらもkm/h）。目標と一致すると最大0.1点、差が60 km/hを超えると負になる。分母の60は道路の制限速度［km/h］、車両の最高速度は80 km/h。</p>
 <p class="example">例：実車速が54 km/h、目標が15 km/hなら、速度点は 0.1 × (1 − 39 / 60) ＝ 0.035点。目標どおりなら0.1点。</p>
 <details><summary>横加速度と予測位置の罰の計算式</summary><div class="equation"><math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true"><mrow><msub><mi>L</mi><mi>t</mi></msub><mo>=</mo><mn>0.1</mn><mrow><mi>Δ</mi><mi>t</mi></mrow><msup><mrow><mo>[</mo><mrow><mi>max</mi><mo>(</mo><mn>0</mn><mo>,</mo><mrow><mfrac><msub><mi>a</mi><mi>t</mi></msub><mn>0.8</mn></mfrac><mo>−</mo><mn>1</mn></mrow><mo>)</mo></mrow><mo>]</mo></mrow><mn>2</mn></msup></mrow></math></div><div class="equation"><math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true"><mrow><msub><mi>a</mi><mi>t</mi></msub><mo>=</mo><msup><mrow><mo>(</mo><mfrac><msub><mi>v</mi><mi>t</mi></msub><mn>3.6</mn></mfrac><mo>)</mo></mrow><mn>2</mn></msup><msub><mi>K</mi><mi>t</mi></msub></mrow></math></div>
-<p>Δt は1ステップの長さ（0.1秒）。K<sub>t</sub> は、操作前の車速で1秒間進む先読み区間における指定経路の最大曲率（絶対値）［1/m］。操作後の車速をm/sへ換算して必要横加速度 a<sub>t</sub>［m/s²］を求め、0.8 m/s²を超えた分だけ2乗で減点する（0.8 m/s²以下なら0）。</p><div class="equation"><math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true"><mrow><msub><mi>E</mi><mi>t</mi></msub><mo>=</mo><mn>0.6</mn><mrow><mi>Δ</mi><mi>t</mi></mrow><mfrac><msub><mi>D</mi><mi>t</mi></msub><mrow><mn>1</mn><mtext> m</mtext></mrow></mfrac></mrow></math></div>
-<p>D<sub>t</sub> は、直近の加速度と曲率が続くと仮定した1秒後の予測位置と、同じ移動距離だけ指定経路に沿って進んだ目標点との直線距離［m］で、離れるほど減点する。操作後の速度が0.1 m/s以下のとき、後退中のとき、必要な走行履歴や経路が得られないときは、予測位置の罰を0とする。</p>
+<p>Δt は1ステップの長さ（0.1秒）。K<sub>t</sub> は、操作前の車速で1秒間進む先読み区間における指定経路の最大曲率（絶対値）［1/m］。操作後の車速をm/sへ換算して必要横加速度 a<sub>t</sub>［m/s²］を求め、0.8 m/s²を超えた分だけ2乗で減点する（0.8 m/s²以下なら0）。</p><div class="equation"><math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true"><mrow><msub><mi>E</mi><mi>t</mi></msub><mo>=</mo><msub><mi>w</mi><mi>E</mi></msub><mrow><mi>Δ</mi><mi>t</mi></mrow><mfrac><msub><mi>D</mi><mi>t</mi></msub><mrow><mn>1</mn><mtext> m</mtext></mrow></mfrac></mrow></math></div>
+<p>D<sub>t</sub> は、直近の加速度と曲率が続くと仮定した予測位置から指定経路上の目標点までの距離［m］。5点版は有効な点の平均距離を使い、全点が無効なら減点しない。重み w<sub>E</sub> は標準1秒で0.6、5秒単点で0.6と0.02、1〜5秒の5点で0.6と0.05を比較した。操作後の速度が0.1 m/s以下、後退中、または必要な走行履歴・経路がないときは罰を0とする。</p>
 <p>目標速度 v<sub>t</sub><sup>∗</sup> は前方100 mを1 m刻みで調べ、必要横加速度の基準0.8 m/s²と想定減速度2.0 m/s²から算出する（上限60 km/h）。<a href="Roach_speed_reward_spec/Roach_speed_reward_spec.md">目標速度の式と計算例</a></p>
 <p><a href="../lookahead_learning/lateral_acceleration.py">横加速度の実装</a> · <a href="../lookahead_learning/prediction.py">位置予測の実装</a> · <a href="../experiments/scs_transfer/roach_speed.py">目標速度の実装</a></p></details>
 </td>
 <td>
-<p>ゴール・違反で終了したステップは通常の報酬を置き換え、指定車線ゴールは＋10点、別の車線での到着と道路逸脱は−200点、車両・物体との衝突は−5点とする。</p>
+<p>修正前のRound 10では到着時に指定車線＋10点・別車線−200点だったが、以後の学習（R10再学習・R11）では車線を問わず0点で終了し、到着車線のみ評価用に記録する。</p>
+<p>道路逸脱は−200点、車両・物体との衝突は−5点で終了する。</p>
 <p>50秒の時間切れだけで終わった場合は、最後の進捗点と速度点が残る。</p><div class="equation"><math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true"><mrow><msub><mi>r</mi><mi>t</mi></msub><mo>=</mo><msub><mi>P</mi><mi>t</mi></msub><mo>+</mo><msub><mi>V</mi><mi>t</mi></msub></mrow></math></div><p>このとき L<sub>t</sub> と E<sub>t</sub> はともに0で、時間切れの追加罰も0。</p>
 </td></tr>
 
@@ -105,14 +106,14 @@ caption small { margin-top: .25rem; font-size: .75em; }
 </div>
 <div class="table-scroll" id="measures" tabindex="0" role="region" aria-label="報酬施策の比較表">
 <table id="comparison-rewards">
-<caption>報酬の説明・優先度・実施結果（Round 10まで）<small>「R10」は、優先度が未設定だった8項目に今回付けた印です。ほかの10項目はR7時点の優先度です。</small></caption>
+<caption>報酬の説明・優先度・実施結果（Round 11まで）<small>「R10」は、優先度が未設定だった8項目に今回付けた印です。ほかの10項目はR7時点の優先度です。</small></caption>
 <colgroup><col style="width:17%"><col style="width:31%"><col style="width:9%"><col style="width:17%"><col style="width:26%"></colgroup>
 <thead><tr><th scope="col">報酬・施策</th><th scope="col">説明</th><th class="priority" scope="col">優先度</th><th scope="col">実施状況</th><th scope="col">結果</th></tr></thead>
 <tbody>
 <tr id="measure-6"><th scope="row">指定経路に沿った進捗</th><td>指定経路を1 m進むと最大1点。中心から離れるほど加点を減らし、後退分はそのまま減点する。</td><td class="priority">高</td><td>R10で学習</td><td><a href="round10_report.html">停止時間切れが5/38→28/38件へ増加（R9→R10）。通過は両方0/38件。</a></td></tr>
 <tr id="measure-9"><th scope="row">Roach式の速度報酬</th><td>前方のカーブから目標速度を決め、目標どおりで0.1点。速度差6 km/hごとに0.01点下がる。</td><td class="priority">高</td><td>R9で比較・R10で使用</td><td><a href="round9_report.html">進入が10/38→20/38件へ増加（R9従来式比）。通過は両方0件。</a></td></tr>
 <tr id="measure-7"><th scope="row">必要横加速度の超過</th><td>今の速度で前方のカーブを曲がるのに必要な横加速度が0.8 m/s²を超えると減点する。重みは0.1。</td><td class="priority">高</td><td>R9で有無を比較・R10で使用</td><td><a href="round9_no_lateral.html">外すと左折の車線維持進入は6/19→5/19件。通過は両条件とも0件。</a></td></tr>
-<tr id="prediction"><th scope="row">1秒先の位置のずれ</th><td>1秒先の予測位置と経路上の目標点が離れるほど減点する。R10の重みは0.6。</td><td class="priority">高</td><td>使用中・0.3は再採点のみ</td><td><a href="../outputs/ppo_round10/diagnostics/recovery/branch_returns.csv">重みを0.3へ半減した再採点でも、手本の操舵＋15 km/h制御による復帰が停止を上回る件数は不変（2秒57/66件、終了66/66件）。</a></td></tr>
+<tr id="prediction"><th scope="row">先読み位置の誤差</th><td>予測位置が指定経路上の目標点から離れるほど減点する。複数点版は有効な点の平均を使う。</td><td class="priority">高</td><td>R10で標準1秒、R11で5秒単点・1〜5秒5点を学習・評価</td><td><p>5秒単点（重み0.6→0.02）：車線維持の進入0/76→9/76走、同通過・ゴールは各0/76走。</p><p>1〜5秒5点（重み0.6→0.05）：車線維持の進入0/76→22/76走、同通過・ゴールは各0/76走。</p><a href="round11_report.html">標準1秒を含む5条件の評価とGIF</a></td></tr>
 <tr id="measure-8"><th scope="row">道路逸脱の罰</th><td>道路の外に出たら走行を終了し、−200点とする。</td><td class="priority">高</td><td>使用中・R10の緩和案は再採点のみ</td><td><a href="../outputs/ppo_round10/diagnostics/recovery/branch_returns.csv">再採点で停止を上回った道路逸脱は63件中1件。罰を−100点または−20点に緩めると、どちらも4件に増加。</a></td></tr>
 <tr id="old-lane"><th scope="row">指定車線からの横ずれ</th><td>出発時に決めた車線の中心から離れると、前進距離とは別に減点する。</td><td class="priority">高</td><td>旧マップCで比較・R10は重み0</td><td><a href="official_start_lane_return_experiments.md">係数を0.25→0.10に下げても、ほぼ停止したまま時間切れ。</a></td></tr>
 <tr id="measure-10"><th scope="row"><span id="next">CaRL式の進捗報酬</span></th><td>経路を進んだ分に、車線・速度・快適性などの係数を掛ける。違反があると前進の点が減る。</td><td class="priority">高</td><td>全体は未実施</td><td><a href="round10_progress_reward.html">R10は横ずれ減衰のみ実施。CaRL式全体は未実施。</a></td></tr>
@@ -121,7 +122,7 @@ caption small { margin-top: .25rem; font-size: .75em; }
 <tr id="measure-27"><th scope="row">乗り心地の6項目（CaRL）</th><td>縦・横加速度、加速度の変化など6項目を測り、基準を超えた項目数に応じて前進の点を減らす。</td><td class="priority">低</td><td>未実施</td><td>—</td></tr>
 <tr id="lane-progress"><th scope="row">現在車線に沿った進捗（MetaDrive型）</th><td>その時点で参照している車線に沿って1 m進むごとに1点を与える。</td><td class="priority">低<small>R10</small></td><td>R9まで使用</td><td><a href="round10_report.html">R9（Roach速度報酬併用）では車線維持進入が7/38件、通過は0件。</a></td></tr>
 <tr id="old-speed"><th scope="row">従来の速度報酬</th><td>速度に比例して加点する。R9の比較条件では60 km/h以上で満点の0.1点。</td><td class="priority">低<small>R10</small></td><td>R9の比較元</td><td><a href="round9_report.html">R9の280次元入力では交差点進入が右0/19件、左10/19件。</a></td></tr>
-<tr id="goal"><th scope="row">ゴールと誤車線での到着</th><td>指定車線でゴールすると＋10点、別の車線で到着すると−200点。</td><td class="priority">低<small>R10</small></td><td>R10で使用</td><td><a href="round10_report.html">R10の通常評価では指定車線でのゴールは0/38件。</a></td></tr>
+<tr id="goal"><th scope="row">ゴールと誤車線での到着</th><td>修正前は指定車線到着＋10点・別車線到着−200点。現在は点数のみオフ（終了と車線記録は維持）。</td><td class="priority">対象外</td><td>R10再学習・R11はオフ</td><td><a href="round10_results_overview.html">修正前の16モデル・全376評価では、いずれの到着も0件。</a></td></tr>
 <tr id="collision"><th scope="row">衝突の罰</th><td>車両や物体に衝突したら−5点とする。</td><td class="priority">対象外<small>R10</small></td><td>設定あり・単独比較なし</td><td>今回の交差点は周辺交通なし。衝突罰の効果は未確認。</td></tr>
 <tr id="timeout"><th scope="row">時間切れの罰</th><td>50秒で時間切れになったときに減点する。R10の追加罰は0点。</td><td class="priority">低<small>R10</small></td><td>旧マップCで比較</td><td><a href="official_start_lane_return_experiments.md">旧マップCで時間切れ罰を−25点にしても、ほぼ停止したまま終了。</a></td></tr>
 <tr id="idle"><th scope="row">低速の罰</th><td>低速が続く間は時間に応じて減点する。R10の重みは0。</td><td class="priority">低<small>R10</small></td><td>旧マップCで比較</td><td><a href="official_start_lane_return_experiments.md">10 km/h未満に罰を付けても、旧マップCではほぼ停止のまま。</a></td></tr>

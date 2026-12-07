@@ -98,10 +98,11 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
     """Keep host reward accounting with selectable progress and speed terms."""
 
     def __init__(self, config, *, speed_reward_mode: str, road_speed_limit_kmh: float | None,
-                 progress_reward_mode: str):
+                 progress_reward_mode: str, arrival_reward_enabled: bool = True):
         self.speed_reward_mode = speed_reward_mode
         self.road_speed_limit_kmh = road_speed_limit_kmh
         self.progress_reward_mode = progress_reward_mode
+        self.arrival_reward_enabled = arrival_reward_enabled
         self.roach_speed_profile: RoachSpeedProfile | None = None
         self.progress_geometry: RouteGeometry | None = None
         self._cached_progress_projection: tuple[tuple[float, float], RouteProjection] | None = None
@@ -192,11 +193,13 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
             return base, info
 
         # Explicit branch checks also identify replacements numerically equal to dense reward.
+        upstream_failure = self._has_upstream_terminal_failure(vehicle)
+        arrive_destination = self._is_arrive_destination(vehicle)
         terminal_override = (
-            self._has_upstream_terminal_failure(vehicle)
+            upstream_failure
             or info["wrong_lane_arrival"]
             or info["start_lane_departure"]
-            or self._is_arrive_destination(vehicle)
+            or arrive_destination
             or self._is_out_of_road(vehicle)
             or vehicle.crash_vehicle
             or vehicle.crash_object
@@ -209,13 +212,16 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
             # Building/human failure can clamp a dense scalar to zero. Apply the
             # original terminal calculation to both modes.
             if (
-                self._has_upstream_terminal_failure(vehicle)
+                upstream_failure
                 and self._upstream_terminal_reward(vehicle) is None
-                and not self._is_arrive_destination(vehicle)
+                and not arrive_destination
                 and not self._is_out_of_road(vehicle)
                 and not (vehicle.crash_vehicle or vehicle.crash_object or vehicle.crash_sidewalk)
             ):
                 base = min(info["step_reward"], 0.0)
+            elif (not self.arrival_reward_enabled and arrive_destination
+                  and not upstream_failure and not info["start_lane_departure"]):
+                base = 0.0
             info["scs_transfer_host"] = {"progress": 0.0, "speed": 0.0, "terminal": base}
         else:
             # Controlled ablations disable all host terms other than these two.
@@ -410,6 +416,7 @@ def make_env(
     road_speed_limit_kmh: float | None = None,
     start_lane_observation: bool = False,
     progress_reward_mode: str = "current_lane",
+    arrival_reward_enabled: bool = True,
 ):
     """Return a single Gymnasium environment using only the supplied exact map seeds."""
     if rank < 0:
@@ -418,6 +425,8 @@ def make_env(
         raise ValueError(f"unsupported speed reward mode: {speed_reward_mode}")
     if progress_reward_mode not in PROGRESS_REWARD_MODES:
         raise ValueError(f"unsupported progress reward mode: {progress_reward_mode}")
+    if not isinstance(arrival_reward_enabled, bool):
+        raise ValueError("arrival_reward_enabled must be a boolean")
     if road_speed_limit_kmh is not None and (not math.isfinite(road_speed_limit_kmh) or road_speed_limit_kmh <= 0):
         raise ValueError(f"road_speed_limit_kmh must be positive and finite: {road_speed_limit_kmh}")
     seeds = tuple(validate_scenario_seeds(list(seeds)))
@@ -429,7 +438,7 @@ def make_env(
         )
     host_type = _StartLaneObservationHost if start_lane_observation else _MeasuredHost
     host = host_type(config, speed_reward_mode=speed_reward_mode, road_speed_limit_kmh=road_speed_limit_kmh,
-                     progress_reward_mode=progress_reward_mode)
+                     progress_reward_mode=progress_reward_mode, arrival_reward_enabled=arrival_reward_enabled)
     try:
         lookahead = wrap_lookahead_env(host, **base_selection().profile.lookahead_config)
         return _ExperimentEnv(lookahead, seeds, rank)
@@ -465,12 +474,13 @@ def env_description(
     road_speed_limit_kmh: float | None = None,
     start_lane_observation: bool = False,
     progress_reward_mode: str = "current_lane",
+    arrival_reward_enabled: bool = True,
 ) -> dict:
     """Serialize resolved host and wrapper settings without starting the physics engine."""
     env = make_env(map_name, seeds, speed_kmh, vehicle_max_speed_kmh=vehicle_max_speed_kmh,
                    speed_reward_mode="legacy" if speed_reward_mode is None else speed_reward_mode,
                    road_speed_limit_kmh=road_speed_limit_kmh, start_lane_observation=start_lane_observation,
-                   progress_reward_mode=progress_reward_mode)
+                   progress_reward_mode=progress_reward_mode, arrival_reward_enabled=arrival_reward_enabled)
     try:
         config = env.unwrapped.config
         obs = env.observation_space
@@ -486,6 +496,7 @@ def env_description(
             **({"road_speed_limit_kmh": road_speed_limit_kmh} if road_speed_limit_kmh is not None else {}),
             **({"start_lane_observation": True} if start_lane_observation else {}),
             **({"progress_reward_mode": progress_reward_mode} if progress_reward_mode != "current_lane" else {}),
+            **({"arrival_reward_enabled": False} if not arrival_reward_enabled else {}),
             "control_dt": config["physics_world_step_size"] * config["decision_repeat"],
             "physical_dt": config["physics_world_step_size"],
             "lookahead": lookahead,

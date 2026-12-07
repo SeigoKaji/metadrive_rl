@@ -1,4 +1,4 @@
-"""Evaluate one completed Round 10 course, PPO trial, and training budget."""
+"""Evaluate one completed Round 10 or Round 11 course and PPO trial."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from .round6_settings import INITIAL_LEARNING_RATE, N_STEPS, NUM_ENVS, TRIALS
 from .round8_settings import MAP_SEEDS, POINTS_VARIANT, ROLLOUT_SIZE
 from .run_round9 import OBSERVATION_DIM, ROAD_SPEED_LIMIT_KMH, SPAWN_SPEED_KMH, TARGET_LANES, VEHICLE_MAX_SPEED_KMH
 from .run_round10 import PROGRESS_REWARD_MODE
+from .run_round11 import CONDITIONS as COMPARISON_CONDITIONS
 from .train import ROUND8_CONDITIONS, _read_json
 
 
@@ -25,6 +26,7 @@ LOOKAHEAD_VARIANTS = {
     "single_5s": (5.0,),
     "multi_1to5s": (1.0, 2.0, 3.0, 4.0, 5.0),
 }
+PREDICTION_HORIZONS = {"standard_1s": (1.0,), **LOOKAHEAD_VARIANTS}
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -32,20 +34,29 @@ class MatrixCase(Case):
     trial: str
     budget: int
     lookahead_variant: str | None = None
+    comparison_condition: str | None = None
 
     def metadata(self, root: Path) -> dict:
         metadata = {**super().metadata(root), "trial": self.trial, "requested_total_timesteps": self.budget}
         if self.lookahead_variant is not None:
             metadata.update(
                 lookahead_variant=self.lookahead_variant,
-                prediction_horizons_s=list(LOOKAHEAD_VARIANTS[self.lookahead_variant]),
+                prediction_horizons_s=list(PREDICTION_HORIZONS[self.lookahead_variant]),
                 training_device="cuda",
                 evaluation_device="cpu",
             )
+        if self.comparison_condition is not None:
+            condition = COMPARISON_CONDITIONS[self.comparison_condition]
+            metadata.update(comparison_condition=self.comparison_condition,
+                            experiment_round=condition.experiment_round,
+                            prediction_reward_weight=condition.prediction_weight)
         return metadata
 
 
-def _cases(root: Path, model: str, trial: str, budget: int, lookahead_variant: str | None = None) -> list[MatrixCase]:
+def _cases(
+    root: Path, model: str, trial: str, budget: int, lookahead_variant: str | None = None, *,
+    comparison_condition: str | None = None,
+) -> list[MatrixCase]:
     directory = root / "roach" / model
     summary_path = directory / "training_summary.json"
     summary = _read_json(summary_path)
@@ -68,25 +79,39 @@ def _cases(root: Path, model: str, trial: str, budget: int, lookahead_variant: s
 
     seed = MAP_SEEDS[model]
     saved = config["environment"]
+    prediction_weight = 0.6
+    if comparison_condition is not None:
+        selected = COMPARISON_CONDITIONS[comparison_condition]
+        lookahead_variant = selected.variant
+        prediction_weight = selected.prediction_weight
+        _require_fields(saved, {"arrival_reward_enabled": False}, path)
     runtime = env_description(
         "X", (seed,), SPAWN_SPEED_KMH, vehicle_max_speed_kmh=VEHICLE_MAX_SPEED_KMH,
         speed_reward_mode="roach", road_speed_limit_kmh=ROAD_SPEED_LIMIT_KMH,
         start_lane_observation=True, progress_reward_mode=PROGRESS_REWARD_MODE,
+        arrival_reward_enabled=saved.get("arrival_reward_enabled", True),
     )
     runtime["source"]["path"] = saved["source"]["path"]
     if runtime != saved:
         raise ValueError(f"{path}: saved environment differs from the evaluation environment ({BASE_PROFILE})")
-    horizons = LOOKAHEAD_VARIANTS[lookahead_variant] if lookahead_variant is not None else (1.0,)
+    horizons = (1.0,) if lookahead_variant is None else PREDICTION_HORIZONS[lookahead_variant]
     observation_dim = OBSERVATION_DIM + 3 * (len(horizons) - 1)
     _require_fields(saved["observation_space"], {"type": "Box", "shape": [observation_dim]}, path)
     _require_fields(saved["host"], {"speed_reward": 0.1}, path)
     _require_fields(saved["route_points"], {"distances_m": [5, 25, 50, 75, 100]}, path)
     _require_fields(saved["lookahead"], {
         "lateral_accel_reward_enabled": True, "lateral_accel_weight": 0.1, "max_lateral_accel": 0.8,
-        "prediction_reward_enabled": True, "prediction_reward_weight": 0.6, "lookahead_time_s": horizons[-1],
+        "prediction_reward_enabled": True, "prediction_reward_weight": prediction_weight,
+        "lookahead_time_s": horizons[-1],
     }, path)
     if lookahead_variant is not None:
-        _require_fields(saved["lookahead"], {"lateral_lookahead_s": 1.0, "observation_normalization_m": 100.0}, path)
+        if lookahead_variant == "standard_1s":
+            if (saved["lookahead"].get("lateral_lookahead_s", 1.0) != 1.0
+                    or saved["lookahead"].get("observation_normalization_m", 10.0) != 10.0):
+                raise ValueError(f"{path}: unexpected standard observation or lateral lookahead")
+        else:
+            _require_fields(saved["lookahead"], {"lateral_lookahead_s": 1.0, "observation_normalization_m": 100.0},
+                            path)
         configured_horizons = saved["lookahead"].get("lookahead_times_s", [horizons[-1]])
         if configured_horizons != list(horizons) or config["ppo"]["device"].split(":")[0] != "cuda":
             raise ValueError(f"{path}: training horizons or device does not match {lookahead_variant}")
@@ -110,7 +135,7 @@ def _cases(root: Path, model: str, trial: str, budget: int, lookahead_variant: s
             suffix="-roach" if final else f"-roach-{step:08d}", expected_sha256=ledger["model_sha256"],
             condition=condition, target_lane_number=TARGET_LANES[model],
             profile_sha256=saved["source"]["sha256"], x_timesteps=step, trial=trial, budget=budget,
-            lookahead_variant=lookahead_variant,
+            lookahead_variant=lookahead_variant, comparison_condition=comparison_condition,
         ))
     return cases
 
@@ -124,17 +149,20 @@ def main() -> None:
     parser.add_argument("--model", choices=MAP_SEEDS, required=True)
     parser.add_argument("--budget", type=int, choices=BUDGETS, required=True)
     parser.add_argument("--trial", choices=("A", "D"), required=True)
-    parser.add_argument("--lookahead-variant", choices=LOOKAHEAD_VARIANTS)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--lookahead-variant", choices=LOOKAHEAD_VARIANTS)
+    group.add_argument("--comparison-condition", choices=COMPARISON_CONDITIONS)
     args = parser.parse_args()
-    if args.lookahead_variant is not None and args.budget != BUDGETS[0]:
-        parser.error("--lookahead-variant uses the 600000-step budget")
+    if (args.lookahead_variant is not None or args.comparison_condition is not None) and args.budget != BUDGETS[0]:
+        parser.error("Lookahead comparisons use the 600000-step budget")
     root = args.output_root.resolve()
     torch.set_num_threads(1)
 
     directory = root / "roach" / args.model
     with (directory / ".evaluation.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        for case in _cases(root, args.model, args.trial, args.budget, args.lookahead_variant):
+        for case in _cases(root, args.model, args.trial, args.budget, args.lookahead_variant,
+                           comparison_condition=args.comparison_condition):
             result = _evaluate(case, root, record_media=case.stage == "comparison_x")
             _require_fields(result, {
                 "status": "success", "deterministic": True, "evaluation_seed": EVALUATION_SEED,

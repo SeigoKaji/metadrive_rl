@@ -98,6 +98,7 @@ class Case:
             road_speed_limit_kmh=saved.get("road_speed_limit_kmh"),
             start_lane_observation=saved.get("start_lane_observation", False),
             progress_reward_mode=saved.get("progress_reward_mode", "current_lane"),
+            arrival_reward_enabled=saved.get("arrival_reward_enabled", True),
         )
 
     def metadata(self, root: Path) -> dict[str, Any]:
@@ -117,6 +118,8 @@ class Case:
             **({"start_lane_observation": True} if self.training_environment.get("start_lane_observation") else {}),
             **({"progress_reward_mode": self.training_environment["progress_reward_mode"]}
                if "progress_reward_mode" in self.training_environment else {}),
+            **({"arrival_reward_enabled": False} if not self.training_environment.get("arrival_reward_enabled", True)
+               else {}),
             **({"target_lane_number": self.target_lane_number, "profile_sha256": self.profile_sha256,
                 "x_timesteps": self.x_timesteps}
                if self.target_lane_number is not None else {}),
@@ -510,6 +513,7 @@ def _evaluate(case: Case, root: Path, *, record_media: bool) -> dict[str, Any]:
     metadata = case.metadata(root)
     action_space_type = _action_space_type()
     progress_reward_mode = metadata.get("progress_reward_mode", "current_lane")
+    arrival_reward_enabled = metadata.get("arrival_reward_enabled", True)
     cached_metrics = None
     if destination.is_file():
         existing = json.loads(destination.read_text(encoding="utf-8"))
@@ -517,6 +521,7 @@ def _evaluate(case: Case, root: Path, *, record_media: bool) -> dict[str, Any]:
                 and existing.get("algorithm", "PPO").lower() == case.algorithm
                 and existing.get("action_space_type", "Discrete") == action_space_type
                 and existing.get("progress_reward_mode", "current_lane") == progress_reward_mode
+                and existing.get("arrival_reward_enabled", True) is arrival_reward_enabled
                 and all(existing.get(k) == v for k, v in metadata.items())
                 and (root / existing["step_trace"]).is_file()):
             if not record_media or all(existing[k] and (root / existing[k]).is_file()

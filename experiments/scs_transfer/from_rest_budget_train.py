@@ -43,7 +43,7 @@ def _freeze_profile(root: Path, source: Path | None) -> Path:
 
 def _train(
     root: Path, model_id: str, budget: int, *, resume: bool, smoke: bool, trial: str | None = None,
-    require_cuda: bool = False, **environment_options,
+    require_cuda: bool = False, expected_prediction_reward_weight: float = 0.6, **environment_options,
 ) -> None:
     selected_trial = TRIALS[model_id] if trial is None else trial
     if selected_trial not in TRIALS.values():
@@ -111,6 +111,7 @@ def _train(
     torch.set_num_threads(1)
     condition = replace(ROUND8_CONDITIONS[model_id], speed_kmh=0, requested_total_timesteps=budget)
     run = StandingStartRun(condition, root, resume, smoke, selected_trial, POINTS_VARIANT.hidden_width,
+                           expected_prediction_reward_weight=expected_prediction_reward_weight,
                            **environment_options)
     if run.seed != 0 or not run.lookahead_config.get("route_points_enabled"):
         raise ValueError("Expected the round 8 five-point input profile with RL seed 0")

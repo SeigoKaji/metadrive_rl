@@ -1,6 +1,7 @@
 """Check the Round 10 progress term on straight and curved lanes."""
 
 from contextlib import closing
+from dataclasses import replace
 import math
 
 import numpy as np
@@ -138,3 +139,47 @@ def test_target_route_changes_only_the_progress_term(continuous_five_point_profi
             assert before[2][term] == after[2][term]
         assert after[1] - before[1] == pytest.approx(after[2]["progress"] - before[2]["progress"])
         assert before[3:] == after[3:]
+
+
+@pytest.mark.parametrize(
+    "target_lane, out_of_road, old_reward, new_reward, success",
+    [(True, False, 10.0, 0.0, True), (False, False, -200.0, 0.0, False),
+     (True, True, -200.0, -200.0, False), (False, True, -200.0, -200.0, False)],
+)
+def test_arrival_reward_toggle_preserves_terminal_classification(
+    continuous_five_point_profile, monkeypatch, target_lane, out_of_road, old_reward, new_reward, success,
+):
+    options = {
+        "speed_reward_mode": "roach", "road_speed_limit_kmh": 60.0, "start_lane_observation": True,
+        "progress_reward_mode": "target_route",
+    }
+    saved = environment.env_description("X", (5,), 0, **options)
+    revised = environment.env_description("X", (5,), 0, arrival_reward_enabled=False, **options)
+    assert revised.pop("arrival_reward_enabled") is False
+    assert revised == saved
+
+    moving_rewards = []
+    for enabled, expected_reward in ((True, old_reward), (False, new_reward)):
+        with closing(environment.make_env("X", (5,), 0, arrival_reward_enabled=enabled, **options)) as env:
+            env.reset()
+            _, move_reward, terminated, truncated, _ = env.step(np.array([0.0, 0.5], dtype=np.float32))
+            assert not terminated and not truncated
+            moving_rewards.append(move_reward)
+            host = env.unwrapped
+            state_fn = host._target_lane_state
+            with monkeypatch.context() as patch:
+                patch.setattr(host, "_is_arrive_destination", lambda _vehicle: True)
+                patch.setattr(host, "_is_out_of_road", lambda _vehicle: out_of_road)
+                patch.setattr(host, "_target_lane_state",
+                              lambda vehicle_id: replace(state_fn(vehicle_id), in_target_lane=target_lane))
+                _, reward, terminated, truncated, info = env.step(np.zeros(2, dtype=np.float32))
+            assert terminated and not truncated
+            assert bool(info["arrive_dest"]) is success
+            assert bool(info["wrong_lane_arrival"]) is (not target_lane and not out_of_road)
+            assert bool(info["out_of_road"]) is out_of_road
+            assert reward == expected_reward
+            assert info["scs_transfer"]["rewards"] == {
+                "progress": 0.0, "speed": 0.0, "prediction": 0.0, "lateral_accel": 0.0,
+                "terminal": expected_reward,
+            }
+    assert moving_rewards[0] == moving_rewards[1]

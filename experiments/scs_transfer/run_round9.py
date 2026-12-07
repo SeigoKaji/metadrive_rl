@@ -67,6 +67,7 @@ def _freeze_profile(root: Path, content: bytes) -> Path:
 
 def _evaluate_run(
     root: Path, direction: str, mode: str, *, partial: bool, smoke: bool, progress_reward_mode: str = "current_lane",
+    arrival_reward_enabled: bool | None = True,
 ) -> None:
     import torch
 
@@ -102,6 +103,7 @@ def _evaluate_run(
     config = _read_speed_compatible_config(
         config_path, VEHICLE_MAX_SPEED_KMH, mode, ROAD_SPEED_LIMIT_KMH, start_lane_observation=True,
         progress_reward_mode=progress_reward_mode,
+        arrival_reward_enabled=arrival_reward_enabled,
     )
     seed = MAP_SEEDS[direction]
     saved = config["environment"]

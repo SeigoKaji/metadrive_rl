@@ -87,6 +87,7 @@ def _read_speed_compatible_config(
     path: Path, vehicle_max_speed_kmh: float = MAX_SPEED_KMH, speed_reward_mode: str | None = None,
     road_speed_limit_kmh: float | None = None, *, start_lane_observation: bool = False,
     progress_reward_mode: str = "current_lane",
+    arrival_reward_enabled: bool | None = True,
 ) -> dict:
     if not path.is_file():
         raise ValueError(f"Cannot verify speed settings without {path}. Use a new --output-root.")
@@ -112,6 +113,8 @@ def _read_speed_compatible_config(
         raise ValueError(f"Start-lane observation differs in {path}. Use a new --output-root.")
     if environment.get("progress_reward_mode", "current_lane") != progress_reward_mode:
         raise ValueError(f"Progress reward mode differs in {path}. Use a new --output-root.")
+    if arrival_reward_enabled is not None and environment.get("arrival_reward_enabled", True) is not arrival_reward_enabled:
+        raise ValueError(f"Arrival reward mode differs in {path}. Use a new --output-root.")
     return config
 
 
@@ -158,12 +161,14 @@ def _training_env(
     *, vehicle_max_speed_kmh: float = MAX_SPEED_KMH, speed_reward_mode: str = "legacy",
     road_speed_limit_kmh: float | None = None, start_lane_observation: bool = False,
     progress_reward_mode: str = "current_lane",
+    arrival_reward_enabled: bool = True,
 ) -> Monitor:
     env = make_env(
         condition.map_name, condition.map_seeds, condition.speed_kmh,
         rank=rank, vehicle_max_speed_kmh=vehicle_max_speed_kmh, speed_reward_mode=speed_reward_mode,
         road_speed_limit_kmh=road_speed_limit_kmh, start_lane_observation=start_lane_observation,
         progress_reward_mode=progress_reward_mode,
+        arrival_reward_enabled=arrival_reward_enabled,
     )
     env.action_space.seed(seed + rank)
     env.observation_space.seed(seed + rank)
@@ -284,6 +289,8 @@ class TrainingRun:
         *, vehicle_max_speed_kmh: float = MAX_SPEED_KMH, speed_reward_mode: str | None = None,
         road_speed_limit_kmh: float | None = None, start_lane_observation: bool = False,
         progress_reward_mode: str = "current_lane",
+        arrival_reward_enabled: bool = True,
+        expected_prediction_reward_weight: float = 0.6,
     ):
         self.condition = condition
         self.root = root
@@ -300,6 +307,7 @@ class TrainingRun:
         self.road_speed_limit_kmh = road_speed_limit_kmh
         self.start_lane_observation = start_lane_observation
         self.progress_reward_mode = progress_reward_mode
+        self.arrival_reward_enabled = arrival_reward_enabled
         profile = base_selection().profile
         self.training = profile.training_config
         self.eval_config = profile.evaluation_defaults
@@ -322,8 +330,9 @@ class TrainingRun:
             if not condition.id.startswith("A-") and condition.id not in ROUND8_CONDITIONS:
                 raise ValueError("The PPO trials use the SXS A series or the round 8 X conditions")
             if (profile.train_env_config["discrete_action"]
-                    or self.lookahead_config["prediction_reward_weight"] != 0.6):
-                raise ValueError("Set SCS_TRANSFER_PROFILE to the round 4 continuous PPO profile at weight 0.6")
+                    or self.lookahead_config["prediction_reward_weight"] != expected_prediction_reward_weight):
+                raise ValueError("Set SCS_TRANSFER_PROFILE to the round 4 continuous PPO profile at weight "
+                                 f"{expected_prediction_reward_weight}")
             settings = round6_settings.TRIALS[trial]
             self.n_envs = round6_settings.NUM_ENVS
             self.n_steps = ROUND6_SMOKE_ROLLOUT_STEPS if smoke else round6_settings.N_STEPS
@@ -475,7 +484,8 @@ class TrainingRun:
         _read_speed_compatible_config(source_run / "effective_config.json", self.vehicle_max_speed_kmh,
                                       self.speed_reward_mode, self.road_speed_limit_kmh,
                                       start_lane_observation=self.start_lane_observation,
-                                      progress_reward_mode=self.progress_reward_mode)
+                                      progress_reward_mode=self.progress_reward_mode,
+                                      arrival_reward_enabled=self.arrival_reward_enabled)
         self.source_model_sha256 = _sha256_file(source)
         self.scs_source_steps = int(details["actual_stage_timesteps"])
         if (
@@ -584,13 +594,15 @@ class TrainingRun:
                 config = _read_speed_compatible_config(self.config_path, self.vehicle_max_speed_kmh,
                                                        self.speed_reward_mode, self.road_speed_limit_kmh,
                                                        start_lane_observation=self.start_lane_observation,
-                                                       progress_reward_mode=self.progress_reward_mode)
+                                                       progress_reward_mode=self.progress_reward_mode,
+                                                       arrival_reward_enabled=self.arrival_reward_enabled)
             else:
                 for path in self.root.glob("*/effective_config.json"):
                     _read_speed_compatible_config(path, self.vehicle_max_speed_kmh, self.speed_reward_mode,
                                                   self.road_speed_limit_kmh,
                                                   start_lane_observation=self.start_lane_observation,
-                                                  progress_reward_mode=self.progress_reward_mode)
+                                                  progress_reward_mode=self.progress_reward_mode,
+                                                  arrival_reward_enabled=self.arrival_reward_enabled)
             if not self.resume and any(path.name != ".training.lock" for path in self.run_dir.iterdir()):
                 raise FileExistsError(f"Use --resume for previously started runs: {self.run_dir}")
             if config is not None:
@@ -632,6 +644,7 @@ class TrainingRun:
             vehicle_max_speed_kmh=self.vehicle_max_speed_kmh, speed_reward_mode=self.speed_reward_mode,
             road_speed_limit_kmh=self.road_speed_limit_kmh, start_lane_observation=self.start_lane_observation,
             progress_reward_mode=self.progress_reward_mode,
+            arrival_reward_enabled=self.arrival_reward_enabled,
         )
         set_random_seed(self.seed)
         usage = self.history[-1]["seed_usage"] if self.history else []
@@ -644,6 +657,7 @@ class TrainingRun:
                 speed_reward_mode="legacy" if self.speed_reward_mode is None else self.speed_reward_mode,
                 road_speed_limit_kmh=self.road_speed_limit_kmh, start_lane_observation=self.start_lane_observation,
                 progress_reward_mode=self.progress_reward_mode,
+                arrival_reward_enabled=self.arrival_reward_enabled,
             ))
         # Use anonymous pipes on Linux, where the workspace sandbox blocks
         # forkserver's local socket. Each child initializes its own physics engine.

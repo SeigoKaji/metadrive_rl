@@ -18,6 +18,9 @@ from .round8_settings import CHECKPOINTS, REQUESTED_TIMESTEPS
 from .round9_report import (
     DIRECTIONS, Evaluation, Run, _check_pair, _gif_figure, _link, _load_run, _number, _page_link, _values,
 )
+from .run_round10 import NO_ARRIVAL_REWARD_OUTPUT as NEW_ORIGINAL
+from .run_round10_lookahead import NO_ARRIVAL_REWARD_OUTPUT as NEW_LOOKAHEAD
+from .run_round10_matrix import NO_ARRIVAL_REWARD_OUTPUT as NEW_MATRIX
 from .telemetry import STOP_SECONDS, STOP_SPEED_KMH, _turn_crossing
 
 
@@ -31,15 +34,30 @@ LABELS = ("Round 9", "Round 10")
 PROGRESS_MODES = ("current_lane", "target_route")
 
 
+def _require_archived_output_roots(*roots: Path) -> None:
+    new_roots = [path.resolve() for path in (NEW_ORIGINAL, NEW_MATRIX, NEW_LOOKAHEAD)]
+    for root in roots:
+        resolved = root.resolve()
+        if any(resolved.is_relative_to(path) for path in new_roots):
+            raise ValueError(f"{root}: 旧Round 10レポートには到着報酬ありの出力を指定してください")
+
+
+def _require_archived_arrival_reward(path: Path, settings: dict) -> None:
+    if settings.get("arrival_reward_enabled", True) is not True:
+        raise ValueError(f"{path}: 旧Round 10レポートには到着報酬ありの記録を指定してください")
+
+
 def _comparison_config(run: Run, expected_mode: str) -> Run:
     if not run.config:
         return run
     environment = run.config["environment"]
+    _require_archived_arrival_reward(run.directory / "effective_config.json", environment)
     if (environment.get("progress_reward_mode", "current_lane") != expected_mode
             or environment["observation_space"]["shape"] != [280]
             or environment.get("start_lane_observation") is not True):
         raise ValueError(f"{run.directory}: 進捗報酬方式または280次元入力が設定と一致しません")
     for evaluation in run.evaluations.values():
+        _require_archived_arrival_reward(evaluation.filename, evaluation.result)
         if evaluation.result.get("progress_reward_mode", "current_lane") != expected_mode:
             raise ValueError(f"{evaluation.filename}: 評価の進捗報酬方式が学習時と異なります")
         if expected_mode == "target_route" and any(
@@ -259,6 +277,7 @@ summary {{ cursor: pointer; font-weight: 600; }}
 
 
 def build_report(baseline: Path, output: Path, destination: Path, gifs: Path, *, partial: bool = False) -> None:
+    _require_archived_output_roots(baseline, output)
     pairs = [(_load_run(baseline, "roach", direction), _load_run(output, "roach", direction)) for direction in DIRECTIONS]
     for pair in pairs:
         _check_pair(*(_comparison_config(run, mode) for run, mode in zip(pair, PROGRESS_MODES, strict=True)))

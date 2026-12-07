@@ -1,4 +1,4 @@
-"""Train and evaluate the eight Round 10 time-lookahead variants with CUDA PPO."""
+"""Run the eight Round 10 time-lookahead conditions with CUDA PPO and zero arrival reward."""
 
 from __future__ import annotations
 
@@ -18,11 +18,14 @@ from .round6_settings import N_STEPS, NUM_ENVS
 from .round8_settings import CHECKPOINTS, MAP_SEEDS, REQUESTED_TIMESTEPS
 from .run_round9 import OBSERVATION_DIM, _command, _freeze_profile
 from .run_round10 import DEFAULT_OUTPUT as ORIGINAL_ROUND10
-from .run_round10 import PROGRESS_REWARD_MODE, ROAD_SPEED_LIMIT_KMH, VEHICLE_MAX_SPEED_KMH
+from .run_round10 import (
+    PROGRESS_REWARD_MODE, ROAD_SPEED_LIMIT_KMH, VEHICLE_MAX_SPEED_KMH, _overlaps_archive, _read_profile,
+)
 from .run_round10_matrix import DEFAULT_OUTPUT as ROUND10_MATRIX
 
 
 DEFAULT_OUTPUT = OUTPUT_DIR / "ppo_round10_time_lookahead"
+NO_ARRIVAL_REWARD_OUTPUT = OUTPUT_DIR / "ppo_round10_time_lookahead_no_arrival_reward"
 VARIANT_DIMENSIONS = {"single_5s": OBSERVATION_DIM, "multi_1to5s": OBSERVATION_DIM + 12}
 TRIALS = ("A", "D")
 ENVIRONMENT_OPTIONS = {
@@ -31,6 +34,7 @@ ENVIRONMENT_OPTIONS = {
     "road_speed_limit_kmh": ROAD_SPEED_LIMIT_KMH,
     "start_lane_observation": True,
     "progress_reward_mode": PROGRESS_REWARD_MODE,
+    "arrival_reward_enabled": False,
 }
 
 
@@ -71,16 +75,19 @@ def _check_cuda() -> None:
     )
 
 
-def _train_case(root: Path, direction: str, trial: str, variant: str, *, smoke: bool, resume: bool) -> None:
+def _train_configured_case(
+    root: Path, direction: str, trial: str, observation_dim: int, *,
+    smoke: bool, resume: bool, prediction_weight: float = 0.6,
+) -> None:
     os.environ["SCS_TRANSFER_PROFILE"] = str(root / "input_profile.toml")
     from .environment import env_description
     from .train import ROUND6_SMOKE_ROLLOUT_STEPS
 
     description = env_description("X", (MAP_SEEDS[direction],), 0, **ENVIRONMENT_OPTIONS)
-    if description["observation_space"]["shape"] != [VARIANT_DIMENSIONS[variant]]:
-        raise ValueError(f"{root}: unexpected observation dimensions for {variant}")
+    if description["observation_space"]["shape"] != [observation_dim]:
+        raise ValueError(f"{root}: expected {observation_dim} observation values")
     _train(root / "roach", direction, REQUESTED_TIMESTEPS, resume=resume, smoke=smoke, trial=trial,
-           require_cuda=True, **ENVIRONMENT_OPTIONS)
+           require_cuda=True, expected_prediction_reward_weight=prediction_weight, **ENVIRONMENT_OPTIONS)
 
     directory = root / "roach" / direction
     config = json.loads((directory / "effective_config.json").read_text())
@@ -94,12 +101,18 @@ def _train_case(root: Path, direction: str, trial: str, variant: str, *, smoke: 
             or config["ppo"]["rl_seed"] != 0 or config["ppo"]["device"].split(":")[0] != "cuda"
             or config["condition"]["pretrained"] or config["condition"]["speed_kmh"] != 0
             or config["condition"]["requested_total_timesteps"] != REQUESTED_TIMESTEPS
+            or config["environment"].get("arrival_reward_enabled") is not False
+            or config["environment"]["lookahead"]["prediction_reward_weight"] != prediction_weight
             or initialization["timesteps"] != 0 or initialization["optimizer_state_entries"] != 0
             or initialization["source_model_sha256"] is not None
             or devices["adam_moments"] != [devices["policy_parameters"]]
             or not devices["policy_parameters"].startswith("cuda:")
             or summary["status"] != "success" or summary["checkpoints"] != checkpoints):
         raise RuntimeError(f"{directory}: completed run differs from the requested CUDA experiment")
+
+
+def _train_case(root: Path, direction: str, trial: str, variant: str, *, smoke: bool, resume: bool) -> None:
+    _train_configured_case(root, direction, trial, VARIANT_DIMENSIONS[variant], smoke=smoke, resume=resume)
 
 
 def _run_case(root: Path, phase: str, variant: str, trial: str, direction: str, *, smoke: bool, resume: bool) -> None:
@@ -120,7 +133,7 @@ def _run_case(root: Path, phase: str, variant: str, trial: str, direction: str, 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--output-root", type=Path, default=NO_ARRIVAL_REWARD_OUTPUT)
     parser.add_argument("--jobs", type=int, choices=range(1, 5), default=2)
     parser.add_argument("--phase", choices=("all", "train", "evaluate"), default="all")
     parser.add_argument("--variant", choices=VARIANT_DIMENSIONS, help="Run one lookahead variant")
@@ -134,7 +147,11 @@ def main() -> None:
     if any(root.is_relative_to(protected.resolve()) or protected.resolve().is_relative_to(root)
            for protected in (ORIGINAL_ROUND10, ROUND10_MATRIX)):
         parser.error("Select a separate output directory for the time-lookahead results.")
-    if args.smoke and (root.is_relative_to(DEFAULT_OUTPUT.resolve()) or args.phase == "evaluate"):
+    if (args.train_case or args.phase != "evaluate") and _overlaps_archive(root):
+        parser.error("New training requires an output directory separate from the archived Round 10 lookahead runs.")
+    if args.smoke and (
+        root.is_relative_to(NO_ARRIVAL_REWARD_OUTPUT.resolve()) or args.phase == "evaluate"
+    ):
         parser.error("--smoke requires a separate output root and runs only training.")
     if args.train_case:
         if not (args.variant and args.trial and args.model and root.parts[-2:] == (args.variant, args.trial)):
@@ -146,7 +163,7 @@ def main() -> None:
     variants = (args.variant,) if args.variant else VARIANT_DIMENSIONS
     trials = (args.trial,) if args.trial else TRIALS
     directions = (args.model,) if args.model else MAP_SEEDS
-    source = (ORIGINAL_ROUND10 / "input_profile.toml").read_bytes()
+    source = _read_profile(ORIGINAL_ROUND10)
     if "train" in phases:
         _check_cuda()
     for variant in variants:
