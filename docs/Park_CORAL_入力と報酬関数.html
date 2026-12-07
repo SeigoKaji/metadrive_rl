@@ -1,0 +1,1352 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Park (2025)・CORAL (2026) の入力と報酬関数｜参考2手法の詳細解説</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink: #1c3038;
+  --muted: #46606a;
+  --deep: #164957;
+  --teal: #07596c;
+  --teal-soft: #edf4f5;
+  --surface: #f2f7f7;
+  --row-alt: #f7f9fa;
+  --line: #cbd8da;
+  --accent-line: #83aeb5;
+  --warn-bg: #fff6e8;
+  --warn-border: #c57a1c;
+  --warn-ink: #6a3b00;
+  --note-bg: #eef5f7;
+  --coral-accent: #1d5d75;
+  --park-accent: #166053;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  color: var(--ink);
+  background: #ffffff;
+  font-family: "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, system-ui, sans-serif;
+  line-height: 1.68;
+  overflow-wrap: anywhere;
+}
+header {
+  background: var(--deep);
+  color: #f4f9fa;
+  padding: clamp(1.25rem, 3vw, 2.25rem) clamp(.75rem, 2.5vw, 1.75rem);
+  border-bottom: 4px solid #0d323c;
+}
+.header-inner, main, footer {
+  max-width: 78rem;
+  margin: 0 auto;
+}
+.breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .6rem 1.2rem;
+  font-size: .88rem;
+  margin-bottom: .9rem;
+  padding-bottom: .7rem;
+  border-bottom: 1px solid rgba(255,255,255,.22);
+}
+.breadcrumb a { color: #d7f1f5; text-decoration-color: rgba(215,241,245,.55); }
+.toc { display: flex; flex-wrap: wrap; gap: .45rem 1.1rem; }
+header h1 {
+  margin: 0;
+  font-size: clamp(1.45rem, 3.2vw, 2.15rem);
+  line-height: 1.3;
+  letter-spacing: -.01em;
+}
+header .lead {
+  margin: .75rem 0 0;
+  max-width: 56rem;
+  color: #dfeef0;
+  font-size: .97rem;
+}
+main {
+  padding: clamp(1rem, 2.5vw, 1.85rem) clamp(.75rem, 2.5vw, 1.75rem) 3rem;
+}
+section {
+  scroll-margin-top: 1rem;
+}
+section + section {
+  margin-top: 2.75rem;
+  padding-top: 1.75rem;
+  border-top: 2px solid var(--line);
+}
+h2 {
+  margin: 0 0 .85rem;
+  font-size: clamp(1.28rem, 2.5vw, 1.65rem);
+  line-height: 1.35;
+  color: var(--deep);
+}
+h3 {
+  margin: 1.5rem 0 .6rem;
+  font-size: 1.1rem;
+  line-height: 1.4;
+  color: #143f4c;
+  border-left: 4px solid var(--teal);
+  padding-left: .55rem;
+}
+h4 {
+  margin: 1rem 0 .35rem;
+  font-size: .98rem;
+  color: var(--deep);
+}
+p { margin: 0 0 .65rem; }
+ul, ol { margin: .35rem 0 .8rem; padding-left: 1.35rem; }
+li { margin-bottom: .3rem; }
+a {
+  color: var(--teal);
+  text-decoration-color: #90b4bc;
+  text-underline-offset: .18em;
+}
+a:hover { text-decoration-thickness: 2px; }
+.meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem 1rem;
+  padding: .65rem .85rem;
+  margin: 0 0 1.1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: .9rem;
+}
+.meta-bar strong { color: var(--deep); }
+.badge {
+  display: inline-block;
+  font-size: .78rem;
+  font-weight: 700;
+  padding: .1rem .5rem;
+  border-radius: 999px;
+  vertical-align: middle;
+  margin-right: .35rem;
+}
+.badge-park { background: #dff2ec; color: #0e5245; border: 1px solid #9fd0c2; }
+.badge-coral { background: #e1eef6; color: #124863; border: 1px solid #9ec2d8; }
+.badge-missing { background: #fdeee0; color: #7c3f00; border: 1px solid #dfb07e; font-size: .76rem; }
+.equation {
+  margin: .45rem 0 .65rem;
+  padding: .45rem .7rem;
+  overflow-x: auto;
+  border-left: 3px solid var(--accent-line);
+  background: var(--teal-soft);
+}
+.equation math {
+  font-size: 1.07rem;
+  color: #183e48;
+}
+.eq-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .8rem;
+}
+.eq-num {
+  flex: none;
+  font-size: .86rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.callout {
+  margin: .85rem 0 1rem;
+  padding: .75rem .95rem;
+  border-radius: 6px;
+  border-left: 4px solid var(--teal);
+  background: var(--note-bg);
+  font-size: .94rem;
+}
+.callout.warn {
+  border-left-color: var(--warn-border);
+  background: var(--warn-bg);
+}
+.callout.warn strong { color: var(--warn-ink); }
+.callout p:last-child, .card p:last-child { margin-bottom: 0; }
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin: .85rem 0 1rem;
+}
+.card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: .85rem 1rem;
+  background: #fbfdfd;
+}
+.card h4 { margin-top: 0; }
+.example-box {
+  margin: .75rem 0 1rem;
+  padding: .8rem 1rem;
+  border: 1px solid #b8cfd4;
+  border-radius: 6px;
+  background: #f8fbfb;
+  color: #29424b;
+  font-size: .94rem;
+}
+.example-box h4 { margin-top: 0; color: var(--teal); }
+.table-scroll {
+  overflow-x: auto;
+  margin: .75rem 0 1.15rem;
+}
+table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  min-width: 40rem;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+table.compact { min-width: 34rem; }
+caption {
+  text-align: left;
+  font-weight: 700;
+  font-size: 1rem;
+  padding: .1rem 0 .5rem;
+  color: var(--deep);
+}
+caption small {
+  display: block;
+  font-weight: 400;
+  font-size: .84rem;
+  color: var(--muted);
+  margin-top: .15rem;
+}
+th, td {
+  vertical-align: top;
+  text-align: left;
+  font-size: .92rem;
+  padding: .55rem .65rem;
+  border-bottom: 1px solid var(--line);
+}
+thead th {
+  background: var(--deep);
+  color: #ffffff;
+}
+tbody th {
+  background: var(--surface);
+  font-weight: 700;
+}
+tbody tr:nth-child(even) td { background: var(--row-alt); }
+.num { text-align: right; white-space: nowrap; }
+figure {
+  margin: 1rem 0 1.25rem;
+}
+figure svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #fcfefe;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.figure-scroll { overflow-x: auto; }
+@media screen and (max-width: 780px) {
+  .figure-scroll svg { min-width: var(--figure-width); }
+  .figure-scroll + figcaption::before { content: "図は左右にスクロールできます。"; display: block; }
+}
+figcaption {
+  margin-top: .45rem;
+  font-size: .88rem;
+  color: var(--muted);
+}
+svg text {
+  font-family: "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, system-ui, sans-serif;
+}
+.svg-title { font-weight: 700; fill: #164957; }
+.svg-sub { fill: #46606a; }
+.svg-mono { font-family: ui-monospace, Consolas, monospace; }
+footer {
+  padding: 1.2rem clamp(.75rem, 2.5vw, 1.75rem) 2.5rem;
+  border-top: 1px solid var(--line);
+  font-size: .88rem;
+  color: var(--muted);
+}
+@media (max-width: 780px) {
+  .grid-2 { grid-template-columns: 1fr; }
+  tbody th, thead th:first-child {
+    position: sticky;
+    left: 0;
+    box-shadow: 1px 0 var(--line);
+  }
+}
+@media print {
+  body { font-size: 9.5pt; color: #111; background: #fff; }
+  header { background: #fff; color: #111; border-bottom: 2px solid #333; padding: 0 0 .6rem; }
+  header .lead { color: #333; }
+  .breadcrumb { border-bottom-color: #bbb; }
+  .breadcrumb a, a { color: #111; text-decoration: underline; }
+  main { padding: .8rem 0; }
+  section + section { margin-top: 1.3rem; padding-top: .8rem; }
+  .table-scroll { overflow: visible; }
+  table, table.compact { min-width: 0; }
+  th, td { font-size: 8.5pt; padding: .3rem .4rem; }
+  thead th { background: #e8eef0; color: #111; border-bottom: 1.5px solid #333; }
+  figure, .callout, .example-box, .card, tr { break-inside: avoid; }
+  figure svg { border-color: #999; background: #fff; }
+  tbody th, thead th:first-child { position: static; box-shadow: none; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="header-inner">
+    <div class="breadcrumb">
+      <a href="MetaDrive_4手法比較_改善施策と実験履歴.html">&larr; 4手法＋参考2手法の報酬比較表（実験履歴）へ戻る</a>
+      <nav class="toc" aria-label="ページ内目次">
+        <a href="#overview">概要</a>
+        <a href="#park">参考5：Park (2025)</a>
+        <a href="#coral">参考6：CORAL (2026)</a>
+        <a href="#comparison">MetaDriveとの比較</a>
+        <a href="#sources">一次資料</a>
+      </nav>
+    </div>
+    <h1>Park (2025)・CORAL (2026) の入力と報酬関数</h1>
+    <p class="lead">車は何を見て次の操作を決めるのか。カーブや信号で速度を落とすと、何点になるのか。CARLA を使った2つの研究を、方策に渡す情報と、操作した後に計算する報酬の順に読み解きます。</p>
+  </div>
+</header>
+
+<main>
+  <section id="overview" aria-labelledby="overview-title">
+    <h2 id="overview-title">何を観測し、何を採点するか</h2>
+    <p><strong>Parkら</strong>はカメラで車線や路面を捉え、前方の経路点15個と信号を見て運転します。速度・道路中心線からの距離・横ずれのばらつき・車体の向きの4つを掛け合わせ、違反時はさらに10点を引きます。</p>
+    <p><strong>CORAL</strong>は車両状態・経路・信号・レーザー測距（LiDAR）を99個の数値にして運転します。カーブが急になるほど目標速度を下げ、学習が進むにつれて経路追従や信号遵守の配点を増やします。</p>
+    <p>式中の <var>clip</var>(<var>x</var>, <var>a</var>, <var>b</var>) は、値を下限 <var>a</var> と上限 <var>b</var> の間に収める操作です。</p>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Park 2025とCORAL 2026の概要比較">
+      <table>
+        <caption>参考2手法の設計比較（概要）</caption>
+        <thead>
+          <tr>
+            <th scope="col" style="width:18%">比較軸</th>
+            <th scope="col" style="width:41%"><span class="badge badge-park">参考5</span>Park et al. (2025)</th>
+            <th scope="col" style="width:41%"><span class="badge badge-coral">参考6</span>CORAL（Saleem &amp; Kim, 2026）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">一次資料</th>
+            <td><em>Applied Sciences</em> 15(12), 6838（2025-06）<br><a href="https://www.mdpi.com/2076-3417/15/12/6838">MDPI §3.1–3.4, Table 3, Eqs. (22)–(31)</a></td>
+            <td>arXiv:2608.14332v1（2026-08-14）<br><a href="https://arxiv.org/html/2608.14332v1#S3">arXiv HTML §III–IV, Tables I, II, V, Eqs. (1)–(13)</a></td>
+          </tr>
+          <tr>
+            <th scope="row">学習アルゴリズム・行動</th>
+            <td>連続行動 DRL 複数手法を比較（DDPG / SAC / TD3 / PPO / TQC / CrossQ）。15 Hz 制御、操舵 [−1, 1]（±70°）、スロットル [0, 1]／ブレーキ [−1, 0]（相互排他）、前回指令との加重平均で平滑化。</td>
+            <td>Stable-Baselines3 PPO（対角 Gaussian 方策）。20 Hz 制御、連続3行動：操舵 [−1, 1]、スロットル [0, 1]、ブレーキ [0, 1]。</td>
+          </tr>
+          <tr>
+            <th scope="row">観測入力</th>
+            <td>RGB カメラ（VAE で抽出した道路の特徴）＋RGB・GPS・IMUによる位置と方位の推定＋ナビ（前方の経路点15個と、約18 m先までの信号状態）＋車両制御情報。</td>
+            <td>画像なし・99次元ベクトル：車両計測 4 ＋経路 26（自車座標 10 waypoints＝20値＋補助 6値）＋規則 5 ＋極座標 LiDAR 64（前方 ±90°・最大 30 m）。</td>
+          </tr>
+          <tr>
+            <th scope="row">通常ステップの報酬構造</th>
+            <td><strong>乗算型（4項の積）＋ <var>P</var>（Eq. 31）</strong>：<var>R</var><sub>speed</sub> × <var>R</var><sub>center</sub> × <var>R</var><sub>std</sub> × <var>R</var><sub><var>L</var></sub> + <var>P</var>（平常 <var>P</var> = 0）。黄信号では速度項が負になり得るが、他3項のいずれかが 0 なら積は 0。</td>
+            <td><strong>段階別重み付き加算型</strong>：進捗＋アイドル、経路追従、安全速度、滑らかさ、交通規則の5群を段階重み <var>w</var><sup>(<var>k</var>)</sup> で合成し、[−10, 10] にクリップ。</td>
+          </tr>
+          <tr>
+            <th scope="row">終端・違反の扱い</th>
+            <td>違反5種一覧（Eq. 30：無指示低速 10 s 超、逸脱 &gt; 3 m、超速 &gt; 35 km/h、赤通過、衝突）で <strong><var>P</var> = −10</strong> を加え、そのステップで走行を終了します。全体式は Eq. (31)。</td>
+            <td>通常ステップの [−10, 10] クリップとは<strong>別定義（Eq. 13）</strong>：到達 100·<var>s</var><sub><var>d</var></sub>·<var>s</var><sub><var>k</var></sub>、衝突 −60、時間切れ −10、スタック 0（終端時の加算／置換の順序は原文未特定）。</td>
+          </tr>
+          <tr>
+            <th scope="row">カリキュラム・環境</th>
+            <td>CARLA 市街地（交差点・ラウンドアバウト・信号等）でのアルゴリズム横断比較。</td>
+            <td>CARLA 0.9.15（静的環境・他車/歩行者なし）、20 Hz、50万ステップを5段階（10–20 m → 100–150 m）で固定予算配分。</td>
+          </tr>
+          <tr>
+            <th scope="row">4手法比較表との対応</th>
+            <td><a href="MetaDrive_4手法比較_改善施策と実験履歴.html#ref-park">比較表の「参考5：Park (2025)」行へ</a></td>
+            <td><a href="MetaDrive_4手法比較_改善施策と実験履歴.html#ref-coral">比較表の「参考6：CORAL (2026)」行へ</a></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ==================== SECTION 1: PARK 2025 ==================== -->
+  <section id="park" aria-labelledby="park-title">
+    <h2 id="park-title"><span class="badge badge-park">参考5</span>Park et al. (2025)｜視覚＋15 waypoints 入力と信号色別4項積報酬</h2>
+    <div class="meta-bar">
+      <span><strong>著者・年：</strong>Yechan Park, Woomin Jun, Sungjin Lee (2025)</span>
+      <span><strong>掲載：</strong><em>Applied Sciences</em> 15(12), 6838</span>
+      <span><strong>対象箇所：</strong>§3.1–3.4, Table 3, Eqs. (22)–(31)</span>
+      <span><strong>一次資料：</strong><a href="https://www.mdpi.com/2076-3417/15/12/6838">mdpi.com/2076-3417/15/12/6838</a></span>
+    </div>
+
+    <figure>
+      <div class="figure-scroll" tabindex="0" role="region" aria-labelledby="park-flow-title" style="--figure-width:942px">
+      <svg viewBox="0 0 820 336" role="img" aria-labelledby="park-flow-title park-flow-desc">
+        <title id="park-flow-title">Park (2025) の観測・方策・4項積＋P報酬の対応図</title>
+        <desc id="park-flow-desc">左側にRGBカメラのVAE特徴、経路上の前方15点と約18 m先までの信号状態、RGB・GPS・IMUから推定する位置と方位および車両制御情報の3入力群を配置し、中央の15Hz連続制御DRL方策（操舵プラスマイナス70度、スロットルとブレーキ相互排他、前回指令との加重平均）を経て、右側の全体報酬式31（色別速度、道路中心線距離、標準偏差、向きの4項の積に平常0・違反5種式30でマイナス10のPを加算）へつながる対応を示す。</desc>
+        <defs>
+          <marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0 0 L8 4 L0 8 Z" fill="#0e5245"/>
+          </marker>
+          <marker id="arr-slate" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0 0 L8 4 L0 8 Z" fill="#46606a"/>
+          </marker>
+          <marker id="arr-warn" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0 0 L8 4 L0 8 Z" fill="#b45309"/>
+          </marker>
+        </defs>
+        <text x="18" y="24" font-size="14" class="svg-title">図1　Park (2025)：観測入力 → 15 Hz 連続制御 DRL → 4項の積＋P（Eq. 31）の対応</text>
+
+        <!-- Column headers -->
+        <rect x="18" y="38" width="235" height="24" rx="4" fill="#164957"/>
+        <text x="135" y="54" text-anchor="middle" font-size="12" fill="#fff" font-weight="700">観測入力（§3.1–3.3）</text>
+
+        <rect x="286" y="38" width="187" height="24" rx="4" fill="#164957"/>
+        <text x="379" y="54" text-anchor="middle" font-size="12" fill="#fff" font-weight="700">方策・連続制御（15 Hz）</text>
+
+        <rect x="506" y="38" width="296" height="24" rx="4" fill="#166053"/>
+        <text x="654" y="54" text-anchor="middle" font-size="12" fill="#fff" font-weight="700">報酬関数（§3.4, Table 3, Eqs. 22–31）</text>
+
+        <!-- Left column: Inputs -->
+        <rect x="18" y="74" width="235" height="66" rx="7" fill="#eef6f5" stroke="#6aa397" stroke-width="1.5"/>
+        <text x="30" y="94" font-size="12.2" font-weight="700" fill="#0e5245">1. RGB カメラ（Visual / VAE）</text>
+        <text x="30" y="112" font-size="10.8" fill="#2c444d">前方 RGB 画像を VAE エンコーダで</text>
+        <text x="30" y="127" font-size="10.8" fill="#2c444d">車線・路面・歩道の特徴に変換（§3.1）</text>
+
+        <rect x="18" y="152" width="235" height="76" rx="7" fill="#eef6f5" stroke="#0e5245" stroke-width="1.8"/>
+        <text x="30" y="172" font-size="12.2" font-weight="700" fill="#0e5245">2. ナビゲーション＋信号</text>
+        <text x="30" y="189" font-size="10.8" fill="#2c444d">・A* の計画経路に沿った前方15点</text>
+        <text x="30" y="204" font-size="10.8" fill="#2c444d">・前方約18 mの範囲にある信号の状態</text>
+        <text x="30" y="219" font-size="10" fill="#46606a">※観測範囲(約18 m)は D_stop とは独立</text>
+
+        <rect x="18" y="240" width="235" height="76" rx="7" fill="#eef6f5" stroke="#6aa397" stroke-width="1.5"/>
+        <text x="30" y="260" font-size="12.2" font-weight="700" fill="#0e5245">3. GPS / IMU・車両制御情報</text>
+        <text x="30" y="277" font-size="10.8" fill="#2c444d">・RGB / GPS / IMU → 自車位置と方位</text>
+        <text x="30" y="292" font-size="10.8" fill="#2c444d">・車速 V、操舵 / スロットル / ブレーキ</text>
+        <text x="30" y="307" font-size="10" fill="#46606a">→ 距離 D・向き θ・標準偏差 σ・速度 V</text>
+
+        <!-- Center column: Policy -->
+        <rect x="286" y="92" width="187" height="148" rx="8" fill="#f2f7f7" stroke="#164957" stroke-width="1.8"/>
+        <text x="379" y="114" text-anchor="middle" font-size="12.2" font-weight="700" fill="#164957">連続行動 DRL 群</text>
+        <text x="379" y="132" text-anchor="middle" font-size="10.8" fill="#2c444d">DDPG / SAC / TD3</text>
+        <text x="379" y="147" text-anchor="middle" font-size="10.8" fill="#2c444d">PPO / TQC / CrossQ</text>
+        <line x1="298" y1="158" x2="461" y2="158" stroke="#cbd8da" stroke-width="1"/>
+        <text x="379" y="175" text-anchor="middle" font-size="10.5" font-weight="700" fill="#07596c">操舵 [−1, 1]（±70°）</text>
+        <text x="379" y="191" text-anchor="middle" font-size="10.2" fill="#2c444d">スロットル [0, 1]／ブレーキ [−1, 0]</text>
+        <text x="379" y="206" text-anchor="middle" font-size="10.2" fill="#2c444d">（相互排他・15 Hz 制御）</text>
+        <text x="379" y="222" text-anchor="middle" font-size="9.8" font-weight="700" fill="#0e5245">前回指令との加重平均で平滑化</text>
+
+        <!-- Right column: 4 multiplicative terms + P -->
+        <rect x="506" y="72" width="296" height="156" rx="8" fill="#f4faf8" stroke="#0e5245" stroke-width="1.8"/>
+        <text x="516" y="91" font-size="11.2" font-weight="700" fill="#0e5245">全体報酬 Eq. (31)：R_step = 4項の積 + P</text>
+
+        <rect x="518" y="100" width="132" height="52" rx="5" fill="#fff" stroke="#83aeb5"/>
+        <text x="525" y="116" font-size="10.8" font-weight="700" fill="#164957">① 信号別の速度</text>
+        <text x="525" y="131" font-size="9.6" fill="#46606a">青は式22・赤23・黄26</text>
+        <text x="525" y="145" font-size="9.2" fill="#7c3f00">黄は速度20超で負</text>
+
+        <text x="655" y="130" text-anchor="middle" font-size="15" font-weight="700" fill="#0e5245">×</text>
+
+        <rect x="664" y="100" width="126" height="52" rx="5" fill="#fff" stroke="#83aeb5"/>
+        <text x="671" y="116" font-size="10.8" font-weight="700" fill="#164957">② 道路中心からの距離</text>
+        <text x="671" y="131" font-size="9.8" fill="#46606a">式27　max(1−D/3, 0)</text>
+        <text x="671" y="145" font-size="9.2" fill="#46606a">D ≥ 3 m で 0</text>
+
+        <rect x="518" y="164" width="132" height="52" rx="5" fill="#fff" stroke="#83aeb5"/>
+        <text x="525" y="180" font-size="10.8" font-weight="700" fill="#164957">③ 距離のばらつき</text>
+        <text x="525" y="195" font-size="9.8" fill="#46606a">式28　max(1−|σ|/0.4, 0)</text>
+        <text x="525" y="209" font-size="9.2" fill="#46606a">|σ| ≥ 0.4 で 0</text>
+
+        <text x="655" y="194" text-anchor="middle" font-size="15" font-weight="700" fill="#0e5245">×</text>
+
+        <rect x="664" y="164" width="126" height="52" rx="5" fill="#fff" stroke="#83aeb5"/>
+        <text x="671" y="180" font-size="10.8" font-weight="700" fill="#164957">④ 車体の向き</text>
+        <text x="671" y="195" font-size="9.8" fill="#46606a">式29　max(1−|θ|/90°, 0)</text>
+        <text x="671" y="209" font-size="9.2" fill="#46606a">|θ| ≥ 90° で 0</text>
+
+        <!-- Violation box -->
+        <rect x="506" y="240" width="296" height="78" rx="8" fill="#fff6e8" stroke="#c57a1c" stroke-width="1.8"/>
+        <text x="518" y="259" font-size="11.5" font-weight="700" fill="#7c3f00">ペナルティ P（Eq. 30：平常 0 ／ 違反 −10）</text>
+        <text x="518" y="276" font-size="10.3" fill="#4d2c00">・無指示低速（速度 &lt; 1.0 が 10 s 超）　・逸脱 D &gt; 3 m</text>
+        <text x="518" y="291" font-size="10.3" fill="#4d2c00">・超過速度 V &gt; 35 km/h　・赤信号通過　・衝突</text>
+        <text x="518" y="307" font-size="9.6" fill="#6a3b00">※式 (31) で 4項の積に + P として合算</text>
+
+        <!-- Connectors: Inputs -> Policy -->
+        <path d="M253 107 L270 107 L270 132 L284 132" fill="none" stroke="#46606a" stroke-width="1.6" marker-end="url(#arr-slate)"/>
+        <path d="M253 190 L270 190 L270 166 L284 166" fill="none" stroke="#0e5245" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+        <path d="M253 278 L270 278 L270 202 L284 202" fill="none" stroke="#46606a" stroke-width="1.6" marker-end="url(#arr-slate)"/>
+
+        <!-- Connectors: Policy -> Reward -->
+        <path d="M473 150 L504 150" fill="none" stroke="#0e5245" stroke-width="2" marker-end="url(#arr-teal)"/>
+        <path d="M473 196 L490 196 L490 278 L504 278" fill="none" stroke="#b45309" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arr-warn)"/>
+      </svg>
+      </div>
+      <figcaption>図1：Park et al. (2025) の入力群・15 Hz 連続制御 DRL・報酬構造（Eqs. 22–31）の対応関係（§3.1–3.4 に基づく自作模式図）。4項の積とペナルティ <var>P</var> を式 (31) で合算します。4項のうちいずれか1項が 0 になると積全体は 0 になるため、黄信号で <var>R</var><sub>speed</sub> &lt; 0 となっても他3項に 0 が含まれる場合は積が負にならず 0 になります。</figcaption>
+    </figure>
+
+    <h3>1.1 入力（観測空間）と制御出力（§3.1–3.3）</h3>
+    <p>Park et al. (2025) は、CARLA の市街地環境（交差点・ラウンドアバウト・信号制御を含む地理的・法規的課題）で複数の連続制御 DRL（DDPG・SAC・TD3・PPO・TQC・CrossQ）を比較する枠組みとして、以下の入力と 15 Hz の連続制御系を用いています。</p>
+    <ul>
+      <li><strong>周囲の見え方（§3.1）</strong>　前向きのRGBカメラ画像を変分オートエンコーダ（VAE）で処理し、車線の線・路面・歩道の区別を表す特徴を得ます。</li>
+      <li><strong>自車の位置と進む先（§3.1）</strong>　RGBカメラ・GPS・慣性計測装置（IMU）から現在位置と車体方位を推定します。方策には、A* で計画した経路上の前方15点の座標と、前方約18 mの範囲にある信号の状態も渡します。論文には15点を取る固定距離の一覧は示されていません。</li>
+      <li><strong>車両制御出力と平滑化（§3.1–3.2）：</strong>制御周期は <strong>15 Hz</strong>。操舵は <strong>[−1, 1]（実操舵角 ±70°）</strong>、加減速は<strong>スロットル [0, 1] とブレーキ [−1, 0] の相互排他</strong>で制御し、<strong>前回指令との加重平均</strong>によって制御出力を平滑化する。現在の車両制御・状態情報も観測へ含める。</li>
+    </ul>
+
+    <h3>1.2 信号色別の速度報酬（Eqs. 22–26）と境界・単位の注意点</h3>
+    <p>速度報酬 <var>R</var><sub>speed</sub> は、信号状態（青・情報なし／赤／黄）に応じて Eq. (22)、Eqs. (23)–(25)、Eq. (26) の3系統へ切り替わります。</p>
+
+    <h4>① 青信号または信号情報なし（Eq. 22）</h4>
+    <div class="equation eq-row">
+      <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+        <mrow>
+          <msub><mi>R</mi><mtext>speed, green/none</mtext></msub>
+          <mo>=</mo>
+          <mrow>
+            <mo>{</mo>
+            <mtable columnalign="left left">
+              <mtr>
+                <mtd><mfrac><mi>V</mi><mn>20</mn></mfrac></mtd>
+                <mtd><mtext>if </mtext><mi>V</mi><mo>&lt;</mo><mn>20</mn></mtd>
+              </mtr>
+              <mtr>
+                <mtd><mn>1</mn></mtd>
+                <mtd><mtext>if </mtext><mn>20</mn><mo>&lt;</mo><mi>V</mi><mo>≤</mo><mn>25</mn></mtd>
+              </mtr>
+              <mtr>
+                <mtd><mn>1</mn><mo>−</mo><mfrac><mrow><mi>V</mi><mo>−</mo><mn>25</mn></mrow><mn>10</mn></mfrac></mtd>
+                <mtd><mtext>if </mtext><mn>25</mn><mo>&lt;</mo><mi>V</mi><mo>&lt;</mo><mn>35</mn></mtd>
+              </mtr>
+            </mtable>
+          </mrow>
+        </mrow>
+      </math>
+      <span class="eq-num">Eq. (22)</span>
+    </div>
+    <div class="callout warn">
+      <p><strong>原式 (22) における境界の空白と単位の注意点：</strong></p>
+      <ul>
+        <li><strong>境界の空白：</strong>原式では <var>V</var> &lt; 20 と 20 &lt; <var>V</var> &le; 25 の境目である <strong><var>V</var> = 20 ぴったり</strong>、および 25 &lt; <var>V</var> &lt; 35 と超過速度違反（<var>V</var> &gt; 35 km/h）の境目である <strong><var>V</var> = 35 ぴったり</strong>がいずれの分岐にも含まれておらず、数式上は未定義です（実装時に連続補完すれば 20 で 1、35 で 0 となりますが、本解説では原式の不等号をそのまま記載しています）。</li>
+        <li><strong>単位の扱い：</strong>超過速度違反が 35 km/h 超で定義されているため、<var>V</var> は km/h スケールで読むのが自然ですが、式 (25) の 1/(1 + <var>V</var>) や低速違反の「速度 1.0 未満」では単位が式中に明記されておらず、原典の数値表記を補完・改変せずに扱っています。</li>
+      </ul>
+    </div>
+
+    <h4>② 赤信号（合成式 Eq. 23・停止線距離正規化 Eq. 24・速度正規化 Eq. 25）</h4>
+    <p>赤信号では、停止線距離の正規化項（Eq. 24）と車速の正規化項（Eq. 25）を 0.4 : 0.6 で重み付き合成します（Eq. 23）。</p>
+    <div class="equation eq-row">
+      <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+        <mrow>
+          <msub><mi>R</mi><mtext>speed, red</mtext></msub>
+          <mo>=</mo>
+          <mn>0.4</mn><mspace width="0.167em"/><msub><mi>R</mi><mtext>dist</mtext></msub>
+          <mo>+</mo>
+          <mn>0.6</mn><mspace width="0.167em"/><msub><mi>R</mi><mtext>vel</mtext></msub>
+        </mrow>
+      </math>
+      <span class="eq-num">Eq. (23)</span>
+    </div>
+    <div class="equation eq-row">
+      <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+        <mrow>
+          <msub><mi>R</mi><mtext>dist</mtext></msub>
+          <mo>=</mo>
+          <mn>1</mn><mo>−</mo>
+          <mi>clip</mi>
+          <mrow><mo>(</mo><mfrac><msub><mi>D</mi><mtext>stop</mtext></msub><mn>30</mn></mfrac><mo>,</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo></mrow>
+        </mrow>
+      </math>
+      <span class="eq-num">Eq. (24)</span>
+    </div>
+    <div class="equation eq-row">
+      <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+        <mrow>
+          <msub><mi>R</mi><mtext>vel</mtext></msub>
+          <mo>=</mo>
+          <mi>clip</mi>
+          <mrow><mo>(</mo><mfrac><mn>1</mn><mrow><mn>1</mn><mo>+</mo><mi>V</mi></mrow></mfrac><mo>,</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo></mrow>
+        </mrow>
+      </math>
+      <span class="eq-num">Eq. (25)</span>
+    </div>
+    <p><strong>前方観測範囲（約 18 m）と式 (24) の分母 30 m の区別：</strong>約 18 m は前方の観測範囲であり、停止線までの距離 <var>D</var><sub>stop</sub>［m］とは独立です。たとえば数値例の仮定として <var>D</var><sub>stop</sub> = 18 m で完全停車（<var>V</var> = 0）した場合、距離項（Eq. 24）は 1 − 18/30 = 0.40、速度項（Eq. 25）は 1.00 となり、合成値（Eq. 23）は 0.4 × 0.40 + 0.6 × 1.00 = 0.76 です。停止線（<var>D</var><sub>stop</sub> = 0 m）へ近づいて完全停止するほど 0.4 × 1 + 0.6 × 1 = 1.00 へ近づきます。</p>
+
+    <h4>③ 黄信号（Eq. 26）</h4>
+    <div class="equation eq-row">
+      <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+        <mrow>
+          <msub><mi>R</mi><mtext>speed, yellow</mtext></msub>
+          <mo>=</mo>
+          <mn>1</mn><mo>−</mo><mfrac><mi>V</mi><mn>20</mn></mfrac>
+        </mrow>
+      </math>
+      <span class="eq-num">Eq. (26)</span>
+    </div>
+    <p>黄信号では減速・停止準備を促すため <var>V</var> = 0 で +1、<var>V</var> = 20 で 0 となります。<strong>下限 0 へのクリップがない</strong>ため、<var>V</var> &gt; 20 では<strong>負の値</strong>をとります（例：<var>V</var> = 30 km/h で −0.5）。ただし全体報酬式 (31) は4項の積なので、<strong>他の3項（<var>R</var><sub>center</sub>, <var>R</var><sub>std</sub>, <var>R</var><sub><var>L</var></sub>）がいずれも正のときに限り積が負へ反転</strong>し、いずれか1項でも 0 であれば積は 0 となります（黄信号の負値であっても積が負になるとは限りません）。</p>
+
+    <figure>
+      <div class="figure-scroll" tabindex="0" role="region" aria-labelledby="park-speed-title" style="--figure-width:804px">
+      <svg viewBox="0 0 700 286" role="img" aria-labelledby="park-speed-title park-speed-desc">
+        <title id="park-speed-title">Park (2025) 信号色別の速度報酬曲線（Eqs. 22–26）</title>
+        <desc id="park-speed-desc">横軸に車速V（0から40 km/h）、縦軸に速度報酬（-1.0から+1.2）をとり、青・情報なし（V=20と35を白抜き丸で未定義境界として明示）、黄信号（Vが20を超えると負）、赤信号（停止線距離0m・15m・30mの3曲線）、および35 km/h超の超過速度違反領域を示す。</desc>
+        <text x="16" y="21" font-size="13.5" class="svg-title">図2　Park (2025)：信号色別の速度報酬曲線（Eqs. 22–26）</text>
+
+        <!-- Overspeed violation zone V > 35 -->
+        <rect x="551.5" y="40" width="68.5" height="200" fill="#fdeee0"/>
+        <text x="585.7" y="57" text-anchor="middle" font-size="10" font-weight="700" fill="#8c3b00">V &gt; 35</text>
+        <text x="585.7" y="70" text-anchor="middle" font-size="9.5" fill="#8c3b00">超速違反</text>
+        <text x="585.7" y="83" text-anchor="middle" font-size="10" font-weight="700" fill="#8c3b00">P = −10</text>
+
+        <!-- Horizontal grid lines -->
+        <line x1="72" y1="58.2" x2="620" y2="58.2" stroke="#dce5e7" stroke-width="1"/>
+        <line x1="72" y1="103.6" x2="620" y2="103.6" stroke="#dce5e7" stroke-width="1"/>
+        <line x1="72" y1="194.5" x2="620" y2="194.5" stroke="#dce5e7" stroke-width="1"/>
+        <line x1="72" y1="240.0" x2="620" y2="240.0" stroke="#dce5e7" stroke-width="1"/>
+
+        <!-- Vertical reference lines -->
+        <line x1="346.0" y1="40" x2="346.0" y2="240" stroke="#cbd8da" stroke-width="1" stroke-dasharray="3 3"/>
+        <line x1="414.5" y1="40" x2="414.5" y2="240" stroke="#cbd8da" stroke-width="1" stroke-dasharray="3 3"/>
+        <line x1="483.0" y1="40" x2="483.0" y2="240" stroke="#e2d5c4" stroke-width="1" stroke-dasharray="3 3"/>
+        <line x1="551.5" y1="40" x2="551.5" y2="240" stroke="#c57a1c" stroke-width="1.2" stroke-dasharray="4 3"/>
+
+        <!-- Axes -->
+        <line x1="72" y1="40" x2="72" y2="244" stroke="#46606a" stroke-width="1.5"/>
+        <line x1="72" y1="149.1" x2="622" y2="149.1" stroke="#46606a" stroke-width="1.5"/>
+
+        <!-- Y ticks -->
+        <g font-size="10.5" fill="#46606a" text-anchor="end" class="svg-mono">
+          <text x="65" y="62">+1.0</text>
+          <text x="65" y="107">+0.5</text>
+          <text x="65" y="153">0.0</text>
+          <text x="65" y="198">−0.5</text>
+          <text x="65" y="243">−1.0</text>
+        </g>
+        <text x="16" y="45" font-size="10.5" fill="#46606a">速度報酬</text>
+
+        <!-- X ticks -->
+        <g font-size="10.5" fill="#46606a" text-anchor="middle" class="svg-mono">
+          <text x="72" y="258">0</text>
+          <text x="209" y="258">10</text>
+          <text x="346" y="258">20</text>
+          <text x="414.5" y="258">25</text>
+          <text x="483" y="258">30</text>
+          <text x="551.5" y="258">35</text>
+          <text x="620" y="258">40</text>
+        </g>
+        <text x="346" y="276" text-anchor="middle" font-size="11" fill="#46606a">車速 V［km/h 相当］（青／信号なしの式では V=20, 35 が未定義）</text>
+
+        <!-- Red curves (Eqs. 23-25) -->
+        <polyline points="72.0,58.2 85.7,85.5 99.4,94.5 113.1,99.1 140.5,103.6 181.6,106.7 236.4,108.5 318.6,109.9 414.5,110.6 551.5,111.2" fill="none" stroke="#c0392b" stroke-width="2" stroke-dasharray="6 3"/>
+        <polyline points="72.0,76.4 85.7,103.6 99.4,112.7 113.1,117.3 140.5,121.8 181.6,124.8 236.4,126.7 318.6,128.0 414.5,128.8 551.5,129.4" fill="none" stroke="#d96b5b" stroke-width="1.8" stroke-dasharray="3 3"/>
+        <polyline points="72.0,94.5 85.7,121.8 99.4,130.9 113.1,135.5 140.5,140.0 181.6,143.0 236.4,144.9 318.6,146.2 414.5,147.0 551.5,147.6" fill="none" stroke="#e4a199" stroke-width="1.5" stroke-dasharray="2 3"/>
+
+        <!-- Yellow line (Eq. 26) -->
+        <polyline points="72.0,58.2 346.0,149.1 483.0,194.5 620.0,240.0" fill="none" stroke="#c57a1c" stroke-width="2.4"/>
+
+        <!-- Green / No light piecewise line (Eq. 22) -->
+        <polyline points="72.0,149.1 346.0,58.2" fill="none" stroke="#0e7c66" stroke-width="3"/>
+        <polyline points="346.0,58.2 414.5,58.2" fill="none" stroke="#0e7c66" stroke-width="3"/>
+        <polyline points="414.5,58.2 551.5,149.1" fill="none" stroke="#0e7c66" stroke-width="3"/>
+
+        <!-- Open circles for undefined boundaries V=20, V=35; closed circle for V=25 -->
+        <circle cx="346.0" cy="58.2" r="4.8" fill="#ffffff" stroke="#0e7c66" stroke-width="2.2"/>
+        <circle cx="414.5" cy="58.2" r="4.2" fill="#0e7c66"/>
+        <circle cx="551.5" cy="149.1" r="4.8" fill="#ffffff" stroke="#0e7c66" stroke-width="2.2"/>
+
+        <!-- Example points at V=30 -->
+        <circle cx="483.0" cy="103.6" r="4.5" fill="#0e7c66" stroke="#fff" stroke-width="1.5"/>
+        <circle cx="483.0" cy="194.5" r="4.5" fill="#c57a1c" stroke="#fff" stroke-width="1.5"/>
+        <text x="491" y="99" font-size="10.2" font-weight="700" fill="#0e5245">30 km/h 青: +0.5</text>
+        <text x="461" y="209" text-anchor="end" font-size="10.2" font-weight="700" fill="#8c4e00">30 km/h 黄: −0.5</text>
+
+        <!-- Boundary annotations -->
+        <text x="346" y="47" text-anchor="middle" font-size="9.5" fill="#0e5245">○ V=20 未定義</text>
+        <text x="537" y="164" text-anchor="end" font-size="9.5" fill="#0e5245">○ V=35 未定義</text>
+
+        <!-- Legend box -->
+        <rect x="86" y="160" width="246" height="72" rx="5" fill="#ffffff" fill-opacity="0.93" stroke="#cbd8da"/>
+        <line x1="96" y1="175" x2="120" y2="175" stroke="#0e7c66" stroke-width="3"/>
+        <text x="126" y="179" font-size="10.5" fill="#1c3038">青／信号なし（Eq. 22）</text>
+        <line x1="96" y1="193" x2="120" y2="193" stroke="#c57a1c" stroke-width="2.4"/>
+        <text x="126" y="197" font-size="10.5" fill="#1c3038">黄信号 1−V/20（Eq. 26・負あり）</text>
+        <line x1="96" y1="211" x2="120" y2="211" stroke="#c0392b" stroke-width="2" stroke-dasharray="6 3"/>
+        <text x="126" y="215" font-size="10.2" fill="#1c3038">赤：上から停止線まで 0・15・30 m</text>
+        <text x="96" y="227" font-size="9.2" fill="#46606a">※前方観測範囲（約18 m）は D_stop とは独立</text>
+      </svg>
+      </div>
+      <figcaption>図2：Parkらの信号別の速度報酬。赤の3本は、赤信号を取得したときの停止線距離をそれぞれ0、15、30 mと仮定して描いた曲線です。白抜き丸（○）は原式 (22) の分岐に含まれない <var>V</var> = 20 および <var>V</var> = 35 の境界空白を示します。黄信号（Eq. 26）は 20 を超えると負になり、赤信号（合成 Eq. 23・距離 Eq. 24・速度 Eq. 25）は低速かつ停止線に近いほど 1.0 に近づきます。</figcaption>
+    </figure>
+
+    <h3>1.3 残り3項（Eqs. 27–29）・違反5種（Eq. 30）・全体報酬式（Eq. 31）</h3>
+    <div class="grid-2">
+      <div class="card">
+        <h4>道路中心線距離（Eq. 27）</h4>
+        <div class="equation">
+          <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+            <mrow><msub><mi>R</mi><mtext>center</mtext></msub><mo>=</mo><mi>max</mi><mrow><mo>(</mo><mrow><mn>1</mn><mo>−</mo><mfrac><mi>D</mi><mn>3</mn></mfrac></mrow><mo>,</mo><mn>0</mn><mo>)</mo></mrow></mrow>
+          </math>
+        </div>
+        <p><var>D</var> は道路中心線からの距離［m］。中心で 1、3 m 以上離れると 0。さらに <var>D</var> &gt; 3 m は逸脱違反（Eq. 30：<var>P</var> = −10）の対象。</p>
+      </div>
+      <div class="card">
+        <h4>標準偏差（Eq. 28）</h4>
+        <div class="equation">
+          <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+            <mrow><msub><mi>R</mi><mtext>std</mtext></msub><mo>=</mo><mi>max</mi><mrow><mo>(</mo><mrow><mn>1</mn><mo>−</mo><mfrac><mrow><mo>|</mo><mi>σ</mi><mo>|</mo></mrow><mn>0.4</mn></mfrac></mrow><mo>,</mo><mn>0</mn><mo>)</mo></mrow></mrow>
+          </math>
+        </div>
+        <p><var>σ</var> は自車から道路中心線までの距離の標準偏差（最大許容値 0.4）。0 で 1、|<var>σ</var>| &ge; 0.4 で 0。※原典上の集計窓や単位の詳細は補完せず原式表記を維持。</p>
+      </div>
+      <div class="card">
+        <h4>車両の向き（Eq. 29）</h4>
+        <div class="equation">
+          <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+            <mrow><msub><mi>R</mi><mi>L</mi></msub><mo>=</mo><mi>max</mi><mrow><mo>(</mo><mrow><mn>1</mn><mo>−</mo><mfrac><mrow><mo>|</mo><mi>θ</mi><mo>|</mo></mrow><mrow><mn>90</mn><mo>°</mo></mrow></mfrac></mrow><mo>,</mo><mn>0</mn><mo>)</mo></mrow></mrow>
+          </math>
+        </div>
+        <p><var>θ</var> は道路方向と車両の向きの角度差［°（度）］。0° で 1、90° 以上で 0。</p>
+      </div>
+      <div class="card">
+        <h4>全体報酬式（Eq. 31）</h4>
+        <div class="equation">
+          <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+            <mrow>
+              <msub><mi>R</mi><mtext>step</mtext></msub>
+              <mo>=</mo>
+              <msub><mi>R</mi><mtext>speed</mtext></msub><mo>×</mo>
+              <msub><mi>R</mi><mtext>center</mtext></msub><mo>×</mo>
+              <msub><mi>R</mi><mtext>std</mtext></msub><mo>×</mo>
+              <msub><mi>R</mi><mi>L</mi></msub>
+              <mo>+</mo><mi>P</mi>
+            </mrow>
+          </math>
+        </div>
+        <p>4項の積にペナルティ <var>P</var>（Eq. 30：平常 <strong>0</strong>／下記違反5種のいずれか発生時 <strong>−10</strong>）を加えた全体ステップ報酬です。いずれかの違反が起きると、そのステップでエピソードが終了します。</p>
+      </div>
+    </div>
+
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Park 2025の違反条件とペナルティ">
+      <table class="compact">
+        <caption>Park (2025) の違反5種一覧（Table 3・Eq. 30、平常 <var>P</var> = 0 ／ 違反時 <var>P</var> = −10）</caption>
+        <thead>
+          <tr>
+            <th scope="col" style="width:26%">違反項目</th>
+            <th scope="col" style="width:52%">発生条件</th>
+            <th scope="col" style="width:22%" class="num">ペナルティ <var>P</var></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">無指示の長時間低速</th><td>停止指示がない状態で、速度 <strong>1.0 未満</strong>が <strong>10 s 超</strong>継続</td><td class="num">−10</td></tr>
+          <tr><th scope="row">車線逸脱</th><td>道路中心線からの距離 <var>D</var> &gt; <strong>3 m</strong></td><td class="num">−10</td></tr>
+          <tr><th scope="row">超過速度</th><td>車速 <var>V</var> &gt; <strong>35 km/h</strong></td><td class="num">−10</td></tr>
+          <tr><th scope="row">赤信号通過</th><td>赤信号の停止線・交差点を無視して通過</td><td class="num">−10</td></tr>
+          <tr><th scope="row">衝突</th><td>他車・障害物等との衝突</td><td class="num">−10</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="example-box">
+      <h4>数値例（Park 2025）</h4>
+      <ul>
+        <li><strong>例1（青／信号なし vs 黄信号、車速 30 km/h・平常 <var>P</var> = 0 の仮定）：</strong>横ずれ <var>D</var> = 0.6 m（<var>R</var><sub>center</sub> = 1 − 0.6/3 = 0.8）、|<var>σ</var>| = 0.08（<var>R</var><sub>std</sub> = 1 − 0.08/0.4 = 0.8）、|<var>θ</var>| = 9°（<var>R</var><sub><var>L</var></sub> = 1 − 9/90 = 0.9）のとき、残り3項の積は 0.8 × 0.8 × 0.9 = <strong>0.576</strong>。
+          <ul>
+            <li><strong>青／信号なし：</strong><var>R</var><sub>speed</sub> = 1 − (30 − 25)/10 = <strong>+0.5</strong> → <var>R</var><sub>step</sub> ＝ +0.5 × 0.576 + 0 ＝ <strong>+0.288</strong>。</li>
+            <li><strong>黄信号：</strong><var>R</var><sub>speed</sub> = 1 − 30/20 = <strong>−0.5</strong> → <var>R</var><sub>step</sub> ＝ −0.5 × 0.576 + 0 ＝ <strong>−0.288</strong>（他3項がすべて正のため負へ反転）。なお、もし <var>D</var> = 3.0 m（<var>R</var><sub>center</sub> = 0）など他3項のいずれかが 0 の場合は −0.5 × 0 ＝ <strong>0</strong> となり、黄信号の負値であっても積は負になりません。</li>
+          </ul>
+        </li>
+        <li><strong>例2（赤信号・停止線手前停止の仮定）：</strong>仮に停止線まで <var>D</var><sub>stop</sub> = 6 m で完全停止（<var>V</var> = 0）、道路中心線 <var>D</var> = 0 m・|<var>σ</var>| = 0・|<var>θ</var>| = 0°・違反なし（<var>P</var> = 0）とすると、距離項（Eq. 24）= 1 − 6/30 = 0.80、速度項（Eq. 25）= 1.00、合成速度報酬（Eq. 23）= 0.4 × 0.80 + 0.6 × 1.00 = <strong>0.92</strong> → <var>R</var><sub>step</sub> ＝ 0.92 × 1 × 1 × 1 + 0 ＝ <strong>+0.92</strong>。</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ==================== SECTION 2: CORAL 2026 ==================== -->
+  <section id="coral" aria-labelledby="coral-title">
+    <h2 id="coral-title"><span class="badge badge-coral">参考6</span>CORAL（Saleem &amp; Kim, 2026）｜99次元入力と5段階カリキュラム連動報酬</h2>
+    <div class="meta-bar">
+      <span><strong>著者・公開：</strong>Anisa Saleem, Duksu Kim（2026-08-14, arXiv v1）</span>
+      <span><strong>対象箇所：</strong>§III–IV, Tables I, II, V, Eqs. (1)–(13)</span>
+      <span><strong>一次資料：</strong><a href="https://arxiv.org/html/2608.14332v1#S3">arxiv.org/html/2608.14332v1#S3</a></span>
+    </div>
+
+    <figure>
+      <div class="figure-scroll" tabindex="0" role="region" aria-labelledby="coral-flow-title" style="--figure-width:965px">
+      <svg viewBox="0 0 840 375" role="img" aria-labelledby="coral-flow-title coral-flow-desc">
+        <title id="coral-flow-title">CORAL (2026) の99次元観測・Multi-Stream PPO・5群段階報酬の対応図</title>
+        <desc id="coral-flow-desc">左側に99次元観測（計測4、経路26、規則5、前方±90度・64方向30mのLiDAR64）を配置し、中央の独立MLPエンコーダ・192から256への融合層・ActorとCriticヘッド・3連続行動（操舵・スロットル・ブレーキ）を経て、右側の5群の段階重み付き報酬（通常ステップはマイナス10からプラス10にクリップ）と別定義の終端報酬Eq.13へ対応する流れを示す。</desc>
+        <defs>
+          <marker id="c-arr-b" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0 0 L8 4 L0 8 Z" fill="#124863"/>
+          </marker>
+          <marker id="c-arr-t" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0 0 L8 4 L0 8 Z" fill="#07596c"/>
+          </marker>
+          <marker id="c-arr-w" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0 0 L8 4 L0 8 Z" fill="#a85513"/>
+          </marker>
+        </defs>
+        <text x="16" y="23" font-size="14" class="svg-title">図3　CORAL (2026)：99次元観測（4＋26＋5＋64）→ Multi-Stream PPO（3行動）→ 5群報酬の対応</text>
+
+        <!-- Headers -->
+        <rect x="16" y="36" width="234" height="23" rx="4" fill="#164957"/>
+        <text x="133" y="51.5" text-anchor="middle" font-size="11.5" fill="#fff" font-weight="700">99次元観測ベクトル（§III-B, Eq. 1）</text>
+
+        <rect x="278" y="36" width="224" height="23" rx="4" fill="#164957"/>
+        <text x="390" y="51.5" text-anchor="middle" font-size="11.5" fill="#fff" font-weight="700">Multi-Stream PPO（§III-C）</text>
+
+        <rect x="530" y="36" width="294" height="23" rx="4" fill="#1d5d75"/>
+        <text x="677" y="51.5" text-anchor="middle" font-size="11.5" fill="#fff" font-weight="700">5群の段階重み付き報酬（§III-D, Eqs. 2–13）</text>
+
+        <!-- Left: 4 observation streams -->
+        <rect x="16" y="70" width="234" height="58" rx="6" fill="#edf4f7" stroke="#1d5d75" stroke-width="1.6"/>
+        <text x="26" y="88" font-size="11.5" font-weight="700" fill="#124863">① Telemetry（4次元）</text>
+        <text x="26" y="104" font-size="10.3" fill="#2c444d">正規化速度、操舵、スロットル、ブレーキ</text>
+        <text x="26" y="119" font-size="9.5" fill="#46606a">→ 安全速度 R_saf・滑らかさ R_smo・idle判定</text>
+
+        <rect x="16" y="138" width="234" height="82" rx="6" fill="#e8f4f2" stroke="#07596c" stroke-width="1.8"/>
+        <text x="26" y="156" font-size="11.5" font-weight="700" fill="#07596c">② Route（26次元）</text>
+        <text x="26" y="172" font-size="10.3" fill="#2c444d">・自車座標の前方10点（20座標）</text>
+        <text x="26" y="186" font-size="10.3" fill="#2c444d">・補助6値：横ずれ、ゴール相対3値、</text>
+        <text x="26" y="200" font-size="10.3" fill="#2c444d">　経路向き一致、局所曲率 κ</text>
+        <text x="26" y="213" font-size="9.5" fill="#46606a">→ 進捗 R_mis・経路 R_rt・曲率目標速度 R_saf</text>
+
+        <rect x="16" y="230" width="234" height="56" rx="6" fill="#fff6e8" stroke="#c57a1c" stroke-width="1.6"/>
+        <text x="26" y="248" font-size="11.5" font-weight="700" fill="#7c3f00">③ Rules（5次元）</text>
+        <text x="26" y="264" font-size="10.3" fill="#4d2c00">赤/黄/青フラグ(3)＋トリガ距離＋赤停止帯</text>
+        <text x="26" y="279" font-size="9.5" fill="#6a3b00">→ 規則 R_rule（S2〜）・赤待ちidle免除</text>
+
+        <rect x="16" y="296" width="234" height="62" rx="6" fill="#f2f5f7" stroke="#5b7580" stroke-width="1.6"/>
+        <text x="26" y="314" font-size="11.5" font-weight="700" fill="#2c444d">④ Polar LiDAR（64次元）</text>
+        <text x="26" y="330" font-size="10.3" fill="#2c444d">前方 ±90°（180°）を64分割（2.8°/bin）</text>
+        <text x="26" y="345" font-size="10.3" fill="#2c444d">各方向の最短障害物距離 / 30 m（障害回避）</text>
+
+        <!-- Center: Multi-Stream Encoders + Fusion + Heads -->
+        <g font-size="9.8" class="svg-mono" text-anchor="middle" fill="#124863">
+          <rect x="278" y="79" width="70" height="36" rx="5" fill="#ffffff" stroke="#1d5d75"/>
+          <text x="313" y="95">MLP</text><text x="313" y="108">4→32</text>
+
+          <rect x="278" y="159" width="70" height="36" rx="5" fill="#ffffff" stroke="#07596c"/>
+          <text x="313" y="175">MLP</text><text x="313" y="188">26→64</text>
+
+          <rect x="278" y="240" width="70" height="36" rx="5" fill="#ffffff" stroke="#c57a1c"/>
+          <text x="313" y="256">MLP</text><text x="313" y="269">5→32</text>
+
+          <rect x="278" y="309" width="70" height="36" rx="5" fill="#ffffff" stroke="#5b7580"/>
+          <text x="313" y="325">MLP</text><text x="313" y="338">64→64</text>
+        </g>
+
+        <!-- Fusion & Heads -->
+        <rect x="372" y="106" width="130" height="92" rx="7" fill="#f2f7f7" stroke="#164957" stroke-width="1.8"/>
+        <text x="437" y="126" text-anchor="middle" font-size="11.2" font-weight="700" fill="#164957">特徴結合＋共有MLP</text>
+        <text x="437" y="144" text-anchor="middle" font-size="10.2" class="svg-mono" fill="#2c444d">concat: 192次元</text>
+        <text x="437" y="160" text-anchor="middle" font-size="10.2" class="svg-mono" fill="#2c444d">192→1024→512→256</text>
+        <line x1="382" y1="170" x2="492" y2="170" stroke="#cbd8da"/>
+        <text x="437" y="186" text-anchor="middle" font-size="9.8" fill="#46606a">Actor / Critic 各 256→128→64</text>
+
+        <rect x="372" y="216" width="130" height="84" rx="7" fill="#e8f4f2" stroke="#07596c" stroke-width="1.6"/>
+        <text x="437" y="236" text-anchor="middle" font-size="11" font-weight="700" fill="#07596c">PPO 3連続行動</text>
+        <text x="437" y="254" text-anchor="middle" font-size="10.2" class="svg-mono" fill="#1c3038">steer ∈ [−1, 1]</text>
+        <text x="437" y="270" text-anchor="middle" font-size="10.2" class="svg-mono" fill="#1c3038">throttle ∈ [0, 1]</text>
+        <text x="437" y="286" text-anchor="middle" font-size="10.2" class="svg-mono" fill="#1c3038">brake ∈ [0, 1]</text>
+
+        <!-- Right: 5 reward groups + clip + terminal -->
+        <rect x="530" y="70" width="294" height="206" rx="8" fill="#f5fafb" stroke="#1d5d75" stroke-width="1.8"/>
+        <text x="542" y="89" font-size="11.5" font-weight="700" fill="#124863">通常ステップ：段階重み付き和（Eq. 2）</text>
+
+        <g font-size="10.4">
+          <rect x="542" y="97" width="270" height="27" rx="4" fill="#fff" stroke="#9ec2d8"/>
+          <text x="550" y="114"><tspan font-weight="700" fill="#124863">w_mis · R_mis</tspan>：進捗 Δd/0.35 + idle罰（Eqs. 3–5）</text>
+
+          <rect x="542" y="129" width="270" height="27" rx="4" fill="#fff" stroke="#83aeb5"/>
+          <text x="550" y="146"><tspan font-weight="700" fill="#07596c">w_rt · R_rt</tspan>：0.60 align + 0.40 path（Eqs. 6–8）</text>
+
+          <rect x="542" y="161" width="270" height="27" rx="4" fill="#fff" stroke="#83aeb5"/>
+          <text x="550" y="178"><tspan font-weight="700" fill="#166053">w_saf · R_saf</tspan>：曲率連動 v* 一致（Eqs. 9–11）</text>
+
+          <rect x="542" y="193" width="270" height="27" rx="4" fill="#fff" stroke="#9ec2d8"/>
+          <text x="550" y="210"><tspan font-weight="700" fill="#3a5160">w_smo · R_smo</tspan>：行動変化・舵変化・同時踏罰（Eq. 12）</text>
+
+          <rect x="542" y="225" width="270" height="27" rx="4" fill="#fffaf2" stroke="#dfb07e"/>
+          <text x="550" y="242"><tspan font-weight="700" fill="#8c4e00">w_rule · R_rule</tspan>：赤越線 −8 等（Stage 2以降）</text>
+        </g>
+        <text x="677" y="269" text-anchor="middle" font-size="10.5" font-weight="700" fill="#124863">合計 R_t を [−10, +10] にクリップ</text>
+
+        <!-- Separate Terminal Box -->
+        <rect x="530" y="288" width="294" height="76" rx="8" fill="#fff6e8" stroke="#c57a1c" stroke-width="1.8"/>
+        <text x="542" y="306" font-size="11.2" font-weight="700" fill="#7c3f00">別定義の終端報酬（Eq. 13・加算/置換順序未特定）</text>
+        <text x="542" y="322" font-size="10.2" fill="#4d2c00">・到達：100 · max(0.75, d₀/25) · (1 + 0.4k)</text>
+        <text x="542" y="337" font-size="10.2" fill="#4d2c00">・衝突：−60　・時間切れ（5,000歩）：−10</text>
+        <text x="542" y="352" font-size="9.9" fill="#6a3b00">・スタック終了：0（直前までアイドル罰を蓄積）</text>
+
+        <!-- Arrows: Streams -> Encoders -->
+        <line x1="250" y1="97" x2="276" y2="97" stroke="#124863" stroke-width="1.5" marker-end="url(#c-arr-b)"/>
+        <line x1="250" y1="177" x2="276" y2="177" stroke="#07596c" stroke-width="1.6" marker-end="url(#c-arr-t)"/>
+        <line x1="250" y1="258" x2="276" y2="258" stroke="#a85513" stroke-width="1.5" marker-end="url(#c-arr-w)"/>
+        <line x1="250" y1="327" x2="276" y2="327" stroke="#5b7580" stroke-width="1.5" marker-end="url(#c-arr-b)"/>
+
+        <!-- Arrows: Encoders -> Fusion -->
+        <path d="M348 97 L360 97 L360 128 L370 128" fill="none" stroke="#124863" stroke-width="1.4" marker-end="url(#c-arr-b)"/>
+        <path d="M348 177 L360 177 L360 148 L370 148" fill="none" stroke="#07596c" stroke-width="1.5" marker-end="url(#c-arr-t)"/>
+        <path d="M348 258 L360 258 L360 165 L370 165" fill="none" stroke="#a85513" stroke-width="1.4" marker-end="url(#c-arr-w)"/>
+        <path d="M348 327 L360 327 L360 182 L370 182" fill="none" stroke="#5b7580" stroke-width="1.4" marker-end="url(#c-arr-b)"/>
+
+        <!-- Fusion -> Action -> Rewards -->
+        <line x1="437" y1="198" x2="437" y2="214" stroke="#07596c" stroke-width="1.8" marker-end="url(#c-arr-t)"/>
+        <path d="M502 246 L516 246 L516 174 L528 174" fill="none" stroke="#124863" stroke-width="2" marker-end="url(#c-arr-b)"/>
+        <path d="M502 272 L516 272 L516 324 L528 324" fill="none" stroke="#a85513" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#c-arr-w)"/>
+      </svg>
+      </div>
+      <figcaption>図3：CORAL (2026) の99次元観測（§III-B）、マルチストリーム PPO ネットワーク（§III-C）、および5群の段階別重み付き報酬＋別定義終端報酬（§III-D）の対応図（自作模式図）。</figcaption>
+    </figure>
+
+    <h3>2.1 99次元観測ベクトル・ネットワーク・3連続行動（§III-B–C, Eq. 1）</h3>
+    <div class="equation eq-row">
+      <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+        <mrow>
+          <msub><mi mathvariant="bold">o</mi><mi>t</mi></msub>
+          <mo>=</mo>
+          <mrow>
+            <mo>[</mo>
+            <msubsup><mi mathvariant="bold">o</mi><mi>t</mi><mtext>telemetry</mtext></msubsup><mo>,</mo>
+            <msubsup><mi mathvariant="bold">o</mi><mi>t</mi><mtext>route</mtext></msubsup><mo>,</mo>
+            <msubsup><mi mathvariant="bold">o</mi><mi>t</mi><mtext>rules</mtext></msubsup><mo>,</mo>
+            <msubsup><mi mathvariant="bold">o</mi><mi>t</mi><mtext>lidar</mtext></msubsup>
+            <mo>]</mo>
+          </mrow>
+          <mo>∈</mo><msup><mi>ℝ</mi><mn>99</mn></msup>
+        </mrow>
+      </math>
+      <span class="eq-num"><a href="https://arxiv.org/html/2608.14332v1#S3.E1">Eq. (1)</a></span>
+    </div>
+
+    <div class="table-scroll" tabindex="0" role="region" aria-label="CORAL 99次元観測の内訳">
+      <table class="compact">
+        <caption>CORAL 99次元観測（4＋26＋5＋64）とエンコーダ構成（§III-B–C）</caption>
+        <thead>
+          <tr>
+            <th scope="col" style="width:18%">ストリーム</th>
+            <th scope="col" style="width:10%" class="num">次元</th>
+            <th scope="col" style="width:52%">具体的な内容と単位・範囲</th>
+            <th scope="col" style="width:20%">MLP エンコーダ</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">車両状態</th>
+            <td class="num">4</td>
+            <td>正規化した車速、操舵、スロットル、ブレーキ指令。</td>
+            <td>4 → 32 次元</td>
+          </tr>
+          <tr>
+            <th scope="row">経路</th>
+            <td class="num">26</td>
+            <td>自車座標系における前方 <strong>10個の経路点の相対座標（20値）</strong>＋補助 <strong>6値</strong>（参照経路からの横ずれ、自車座標系へ投影したゴール位置 2値＋正規化ゴール距離 1値［ゴール相対 3値］、経路方向との向き一致、局所経路曲率）。</td>
+            <td>26 → 64 次元</td>
+          </tr>
+          <tr>
+            <th scope="row">信号情報</th>
+            <td class="num">5</td>
+            <td>信号状態の二値フラグ 3値（<var>I</var><sub>red</sub>, <var>I</var><sub>yellow</sub>, <var>I</var><sub>green</sub>）、信号トリガ領域までの正規化距離、赤信号停止帯フラグ。</td>
+            <td>5 → 32 次元</td>
+          </tr>
+          <tr>
+            <th scope="row">Polar LiDAR</th>
+            <td class="num">64</td>
+            <td>自車前方 <strong>±90°（180°視野）</strong>を等間隔 <strong>64方向（約 2.8°/bin）</strong>に分割し、各セクタ内の最短障害物距離を最大検知距離 <strong>30 m</strong> で正規化（値が小さいほど近傍障害物、大きいほど自由空間）。</td>
+            <td>64 → 64 次元</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p>4ストリームの埋め込み（計 192 次元）を結合後、共有 MLP（192 → 1024 → 512 → 256）を通し、独立した Actor ヘッド（256 → 128 → 64、対角 Gaussian 方策）と Critic ヘッド（256 → 128 → 64）へ分岐します。行動は連続3次元 <strong><var>a</var><sub><var>t</var></sub> = [<var>a</var><sub><var>t</var></sub><sup>steer</sup>, <var>a</var><sub><var>t</var></sub><sup>throttle</sup>, <var>a</var><sub><var>t</var></sub><sup>brake</sup>]</strong>（操舵 [−1, 1]、スロットル・ブレーキ [0, 1]）。制御周期は <strong>0.05 s（20 Hz）</strong>、観測・報酬正規化あり、PPO 主要設定は学習率 1×10<sup>−4</sup>、<var>n</var><sub>steps</sub> = 2048、バッチ 256、8エポック、<var>γ</var> = 0.99、<var>λ</var> = 0.95、clip = 0.2、エントロピー係数 0.01、価値係数 0.5、勾配上限 0.5、総予算 500,000 ステップです（<a href="https://arxiv.org/html/2608.14332v1#S4.T3">Table III</a>・<a href="https://arxiv.org/html/2608.14332v1#S4.T4">Table IV</a>）。</p>
+
+    <h3>2.2 5段階カリキュラムと段階別重み付き報酬（§III-D–E, Tables I &amp; V, Eq. 2）</h3>
+    <div class="equation eq-row">
+      <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+        <mrow>
+          <msub><mi>R</mi><mi>t</mi></msub>
+          <mo>=</mo>
+          <msubsup><mi>w</mi><mtext>mis</mtext><mrow><mo>(</mo><mi>k</mi><mo>)</mo></mrow></msubsup><msub><mi>R</mi><mtext>mis</mtext></msub>
+          <mo>+</mo>
+          <msubsup><mi>w</mi><mtext>rt</mtext><mrow><mo>(</mo><mi>k</mi><mo>)</mo></mrow></msubsup><msub><mi>R</mi><mtext>rt</mtext></msub>
+          <mo>+</mo>
+          <msubsup><mi>w</mi><mtext>saf</mtext><mrow><mo>(</mo><mi>k</mi><mo>)</mo></mrow></msubsup><msub><mi>R</mi><mtext>saf</mtext></msub>
+          <mo>+</mo>
+          <msubsup><mi>w</mi><mtext>smo</mtext><mrow><mo>(</mo><mi>k</mi><mo>)</mo></mrow></msubsup><msub><mi>R</mi><mtext>smo</mtext></msub>
+          <mo>+</mo>
+          <msubsup><mi>w</mi><mtext>rule</mtext><mrow><mo>(</mo><mi>k</mi><mo>)</mo></mrow></msubsup><msub><mi>R</mi><mtext>rule</mtext></msub>
+        </mrow>
+      </math>
+      <span class="eq-num"><a href="https://arxiv.org/html/2608.14332v1#S3.E2">Eq. (2)</a></span>
+    </div>
+    <p>各ステップの重み付き和 <var>R</var><sub><var>t</var></sub> は学習安定化のため <strong>[−10, 10] にクリップ</strong>されます。一方、ゴール到達・衝突・時間切れ・スタックの終端イベントはこれとは<strong>別定義（Eq. 13）</strong>として扱われます（終端ステップで通常ステップ報酬に加算するか置換するかの適用順序は原文では未特定）。段階遷移は成功率判定ではなく固定ステップ予算（6万・15万・25万・35万ステップで切替、計 50万ステップ）です。</p>
+
+    <div class="table-scroll" tabindex="0" role="region" aria-label="CORAL段階別設定・重み・基準速度">
+      <table>
+        <caption>CORAL 段階別カリキュラム・重み <var>w</var><sup>(<var>k</var>)</sup>・基準速度 <var>v</var><sub>base</sub>（<a href="https://arxiv.org/html/2608.14332v1#S3.T1">Table I</a>・<a href="https://arxiv.org/html/2608.14332v1#S4.T5">Table V</a>・§III-E）</caption>
+        <thead>
+          <tr>
+            <th scope="col">Stage <var>k</var></th>
+            <th scope="col">経路距離</th>
+            <th scope="col">配分ステップ</th>
+            <th scope="col" class="num"><var>w</var><sub>mis</sub></th>
+            <th scope="col" class="num"><var>w</var><sub>rt</sub></th>
+            <th scope="col" class="num"><var>w</var><sub>saf</sub></th>
+            <th scope="col" class="num"><var>w</var><sub>smo</sub></th>
+            <th scope="col" class="num"><var>w</var><sub>rule</sub></th>
+            <th scope="col" class="num"><var>v</var><sub>base</sub>［m/s］</th>
+            <th scope="col" class="num"><var>N</var><sub>pat</sub>［歩］</th>
+            <th scope="col">開始80歩免除</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Stage 0</th><td>10–20 m</td><td>60,000（0–6万）</td><td class="num">1.00</td><td class="num">0.20</td><td class="num">0.60</td><td class="num">0.10</td><td class="num">0.00</td><td class="num">4.0</td><td class="num">35（1.75 s）</td><td>なし</td></tr>
+          <tr><th scope="row">Stage 1</th><td>20–40 m</td><td>90,000（6–15万）</td><td class="num">1.00</td><td class="num">0.50</td><td class="num">0.80</td><td class="num">0.15</td><td class="num">0.00</td><td class="num">5.0</td><td class="num">35（1.75 s）</td><td>あり（4 s）</td></tr>
+          <tr><th scope="row">Stage 2</th><td>40–70 m</td><td>100,000（15–25万）</td><td class="num">0.90</td><td class="num">0.80</td><td class="num">0.80</td><td class="num">0.20</td><td class="num">0.50</td><td class="num">5.5</td><td class="num">35（1.75 s）</td><td>あり（4 s）</td></tr>
+          <tr><th scope="row">Stage 3</th><td>70–100 m</td><td>100,000（25–35万）</td><td class="num">0.80</td><td class="num">0.90</td><td class="num">0.90</td><td class="num">0.25</td><td class="num">0.80</td><td class="num">6.0</td><td class="num">25（1.25 s）</td><td>あり（4 s）</td></tr>
+          <tr><th scope="row">Stage 4</th><td>100–150 m</td><td>150,000（35–50万）</td><td class="num">0.75</td><td class="num">1.00</td><td class="num">0.90</td><td class="num">0.30</td><td class="num">1.00</td><td class="num">6.5</td><td class="num">25（1.25 s）</td><td>あり（4 s）</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <figure>
+      <div class="figure-scroll" tabindex="0" role="region" aria-labelledby="coral-curves-title" style="--figure-width:885px">
+      <svg viewBox="0 0 770 296" role="img" aria-labelledby="coral-curves-title coral-curves-desc">
+        <title id="coral-curves-title">CORAL (2026) の段階別重み推移（Table I）と曲率連動の目標速度曲線（Eqs. 9–10）</title>
+        <desc id="coral-curves-desc">左パネルはStage 0からStage 4までの5つの報酬重み推移を折れ線で示す。右パネルは局所曲率の絶対値（0から0.10 1/m）に対する目標速度曲線（Stage 0から4）を示し、曲率1/12 1/m（半径12m以下）で最低速度2.5 m/sに飽和すること、およびStage 4・半径24mで目標速度3.5 m/sとなる例を強調する。</desc>
+        <text x="14" y="21" font-size="13.5" class="svg-title">図4　CORAL (2026)：段階別の報酬重み推移（左・Table I）と曲率連動の目標速度曲線（右・Eqs. 9–10）</text>
+
+        <!-- LEFT PANEL: Stage weights -->
+        <text x="208" y="42" text-anchor="middle" font-size="11.5" font-weight="700" fill="#164957">5段階の報酬の重み</text>
+        <line x1="58" y1="55" x2="358" y2="55" stroke="#e0e8ea"/>
+        <line x1="58" y1="100" x2="358" y2="100" stroke="#e0e8ea"/>
+        <line x1="58" y1="145" x2="358" y2="145" stroke="#e0e8ea"/>
+        <line x1="58" y1="190" x2="358" y2="190" stroke="#e0e8ea"/>
+        <line x1="58" y1="50" x2="58" y2="238" stroke="#46606a" stroke-width="1.4"/>
+        <line x1="58" y1="235" x2="365" y2="235" stroke="#46606a" stroke-width="1.4"/>
+        <g font-size="10" fill="#46606a" text-anchor="end" class="svg-mono">
+          <text x="52" y="59">1.00</text>
+          <text x="52" y="104">0.75</text>
+          <text x="52" y="149">0.50</text>
+          <text x="52" y="194">0.25</text>
+          <text x="52" y="239">0.00</text>
+        </g>
+        <g font-size="10" fill="#46606a" text-anchor="middle">
+          <text x="58" y="251">S0</text><text x="133" y="251">S1</text><text x="208" y="251">S2</text><text x="283" y="251">S3</text><text x="358" y="251">S4</text>
+        </g>
+        <g font-size="8.7" fill="#6b8088" text-anchor="middle">
+          <text x="58" y="263">10–20m</text><text x="133" y="263">20–40m</text><text x="208" y="263">40–70m</text><text x="283" y="263">70–100m</text><text x="358" y="263">100–150m</text>
+        </g>
+
+        <!-- Weight lines -->
+        <polyline points="58,55.0 133,55.0 208,73.0 283,91.0 358,100.0" fill="none" stroke="#1d5d75" stroke-width="2.5"/>
+        <polyline points="58,199.0 133,145.0 208,91.0 283,73.0 358,55.0" fill="none" stroke="#0e7c66" stroke-width="2.5"/>
+        <polyline points="58,127.0 133,91.0 208,91.0 283,73.0 358,73.0" fill="none" stroke="#5c6bc0" stroke-width="2.2" stroke-dasharray="5 3"/>
+        <polyline points="58,217.0 133,208.0 208,199.0 283,190.0 358,181.0" fill="none" stroke="#78909c" stroke-width="2"/>
+        <polyline points="58,235.0 133,235.0 208,145.0 283,91.0 358,55.0" fill="none" stroke="#c57a1c" stroke-width="2.5"/>
+
+        <!-- Weight markers -->
+        <g fill="#1d5d75"><circle cx="58" cy="55" r="3"/><circle cx="133" cy="55" r="3"/><circle cx="208" cy="73" r="3"/><circle cx="283" cy="91" r="3"/><circle cx="358" cy="100" r="3"/></g>
+        <g fill="#0e7c66"><circle cx="58" cy="199" r="3"/><circle cx="133" cy="145" r="3"/><circle cx="208" cy="91" r="3"/><circle cx="283" cy="73" r="3"/><circle cx="358" cy="55" r="3"/></g>
+        <g fill="#c57a1c"><circle cx="58" cy="235" r="3"/><circle cx="133" cy="235" r="3"/><circle cx="208" cy="145" r="3"/><circle cx="283" cy="91" r="3"/><circle cx="358" cy="55" r="3"/></g>
+
+        <!-- Left Legend -->
+        <g font-size="9.5" fill="#1c3038">
+          <line x1="36" y1="281" x2="52" y2="281" stroke="#1d5d75" stroke-width="2.5"/><text x="56" y="284">進捗</text>
+          <line x1="88" y1="281" x2="104" y2="281" stroke="#0e7c66" stroke-width="2.5"/><text x="108" y="284">経路</text>
+          <line x1="132" y1="281" x2="148" y2="281" stroke="#5c6bc0" stroke-width="2.2" stroke-dasharray="5 3"/><text x="152" y="284">安全</text>
+          <line x1="184" y1="281" x2="200" y2="281" stroke="#78909c" stroke-width="2"/><text x="204" y="284">滑らかさ</text>
+          <line x1="238" y1="281" x2="254" y2="281" stroke="#c57a1c" stroke-width="2.5"/><text x="258" y="284">規則（S2開始）</text>
+        </g>
+
+        <!-- Divider -->
+        <line x1="396" y1="36" x2="396" y2="284" stroke="#dce5e7" stroke-width="1"/>
+
+        <!-- RIGHT PANEL: Curvature vs Target speed -->
+        <text x="595" y="42" text-anchor="middle" font-size="11.5" font-weight="700" fill="#164957">曲率で変わる目標速度（式9・10）</text>
+
+        <!-- Saturation shading |kappa| >= 1/12 -->
+        <rect x="691.7" y="50" width="48.3" height="185" fill="#edf4f5"/>
+        <line x1="691.7" y1="50" x2="691.7" y2="235" stroke="#83aeb5" stroke-width="1.2" stroke-dasharray="4 3"/>
+        <text x="716" y="64" text-anchor="middle" font-size="9" fill="#07596c">飽和帯</text>
+        <text x="716" y="75" text-anchor="middle" font-size="8.6" fill="#07596c">R≤12 m</text>
+
+        <!-- Grid lines -->
+        <line x1="450" y1="68.5" x2="740" y2="68.5" stroke="#e0e8ea"/>
+        <line x1="450" y1="124.0" x2="740" y2="124.0" stroke="#e0e8ea"/>
+        <line x1="450" y1="179.5" x2="740" y2="179.5" stroke="#e0e8ea"/>
+        <line x1="450" y1="216.5" x2="740" y2="216.5" stroke="#cbd8da" stroke-dasharray="3 3"/>
+
+        <!-- Axes -->
+        <line x1="450" y1="50" x2="450" y2="238" stroke="#46606a" stroke-width="1.4"/>
+        <line x1="450" y1="235" x2="744" y2="235" stroke="#46606a" stroke-width="1.4"/>
+
+        <!-- Y ticks -->
+        <g font-size="9.8" fill="#46606a" text-anchor="end" class="svg-mono">
+          <text x="444" y="72">6.5</text>
+          <text x="444" y="127">5.0</text>
+          <text x="444" y="164">4.0</text>
+          <text x="444" y="183">3.5</text>
+          <text x="444" y="220">2.5</text>
+        </g>
+        <text x="415" y="60" font-size="9.5" fill="#46606a">v* (m/s)</text>
+
+        <!-- X ticks -->
+        <g font-size="9.2" fill="#46606a" text-anchor="middle">
+          <text x="450" y="250">0</text><text x="450" y="262">直線</text>
+          <text x="510.4" y="250">1/48</text><text x="510.4" y="262">R=48m</text>
+          <text x="570.8" y="250">1/24</text><text x="570.8" y="262">R=24m</text>
+          <text x="631.2" y="250">1/16</text><text x="631.2" y="262">R=16m</text>
+          <text x="691.7" y="250">1/12</text><text x="691.7" y="262">R=12m</text>
+        </g>
+        <text x="595" y="282" text-anchor="middle" font-size="10" fill="#46606a">局所曲率 |κ|［1/m］（下段は旋回半径 R = 1/|κ|）</text>
+
+        <!-- 5 curves -->
+        <polyline points="450.0,161.0 464.5,167.5 479.0,173.5 493.5,179.2 508.0,184.4 522.5,189.3 537.0,193.8 551.5,197.8 566.0,201.5 580.5,204.8 595.0,207.6 609.5,210.1 624.0,212.1 638.5,213.8 653.0,215.1 667.5,215.9 682.0,216.4 696.5,216.5 711.0,216.5 725.5,216.5 740.0,216.5" fill="none" stroke="#9eb6be" stroke-width="1.6"/>
+        <polyline points="450.0,124.0 464.5,134.8 479.0,144.9 493.5,154.3 508.0,163.1 522.5,171.2 537.0,178.6 551.5,185.4 566.0,191.5 580.5,196.9 595.0,201.7 609.5,205.8 624.0,209.2 638.5,212.0 653.0,214.1 667.5,215.6 682.0,216.4 696.5,216.5 711.0,216.5 725.5,216.5 740.0,216.5" fill="none" stroke="#7aa3b0" stroke-width="1.6"/>
+        <polyline points="450.0,105.5 464.5,118.4 479.0,130.5 493.5,141.9 508.0,152.4 522.5,162.1 537.0,171.0 551.5,179.2 566.0,186.5 580.5,193.0 595.0,198.7 609.5,203.7 624.0,207.8 638.5,211.1 653.0,213.7 667.5,215.4 682.0,216.3 696.5,216.5 711.0,216.5 725.5,216.5 740.0,216.5" fill="none" stroke="#538ba0" stroke-width="1.8"/>
+        <polyline points="450.0,87.0 464.5,102.1 479.0,116.2 493.5,129.4 508.0,141.7 522.5,153.0 537.0,163.5 551.5,172.9 566.0,181.5 580.5,189.1 595.0,195.8 609.5,201.5 624.0,206.3 638.5,210.2 653.0,213.2 667.5,215.2 682.0,216.3 696.5,216.5 711.0,216.5 725.5,216.5 740.0,216.5" fill="none" stroke="#2c6f89" stroke-width="2"/>
+        <polyline points="450.0,68.5 464.5,85.7 479.0,101.9 493.5,117.0 508.0,131.0 522.5,144.0 537.0,155.9 551.5,166.7 566.0,176.5 580.5,185.2 595.0,192.8 609.5,199.4 624.0,204.9 638.5,209.3 653.0,212.7 667.5,215.0 682.0,216.3 696.5,216.5 711.0,216.5 725.5,216.5 740.0,216.5" fill="none" stroke="#0d4f69" stroke-width="2.8"/>
+
+        <!-- Stage labels at kappa=0 -->
+        <text x="456" y="65" font-size="9.5" font-weight="700" fill="#0d4f69">S4 (6.5)</text>
+        <text x="456" y="158" font-size="9" fill="#5b7580">S0 (4.0)</text>
+
+        <!-- Highlight: S4, R=24m => v* = 3.5 m/s -->
+        <line x1="570.8" y1="179.5" x2="570.8" y2="235" stroke="#c57a1c" stroke-width="1.2" stroke-dasharray="3 2"/>
+        <line x1="450" y1="179.5" x2="570.8" y2="179.5" stroke="#c57a1c" stroke-width="1.2" stroke-dasharray="3 2"/>
+        <circle cx="570.8" cy="179.5" r="5" fill="#c57a1c" stroke="#fff" stroke-width="1.6"/>
+        <rect x="577" y="128" width="110" height="40" rx="4" fill="#fff6e8" stroke="#c57a1c"/>
+        <text x="583" y="143" font-size="9.5" font-weight="700" fill="#7c3f00">例：S4・R=24 m</text>
+        <text x="583" y="156" font-size="9.5" fill="#4d2c00">κ̂ = 0.5 → 3.5 m/s</text>
+        <text x="583" y="166" font-size="8.6" fill="#6a3b00">（12.6 km/h）</text>
+      </svg>
+      </div>
+      <figcaption>図4：左は Table I の段階別重み推移（初期は進捗重視、後半は経路追従・安全・交通規則へ移行）。右は Eqs. (9)–(10) による曲率連動目標速度で、半径 12 m 以下の急カーブでは全段階とも最低速度 <var>v</var><sub>min</sub> = 2.5 m/s に張り付きます。</figcaption>
+    </figure>
+
+    <h3>2.3 5群の報酬式と終端報酬の詳細（Eqs. 3–13, Table V）</h3>
+
+    <h4>① Mission 報酬：進捗＋アイドル罰（Eqs. 3–5）</h4>
+    <div class="equation eq-row">
+      <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+        <mrow>
+          <msub><mi>R</mi><mtext>prog</mtext></msub>
+          <mo>=</mo>
+          <mi>clip</mi><mrow><mo>(</mo><mfrac><mrow><mi>Δ</mi><msub><mi>d</mi><mi>t</mi></msub></mrow><mn>0.35</mn></mfrac><mo>,</mo><mo>−</mo><mn>1</mn><mo>,</mo><mn>1</mn><mo>)</mo></mrow>
+          <mspace width="1em"/>
+          <mtext>（ただし </mtext><msub><mi>v</mi><mi>t</mi></msub><mo>&lt;</mo><mn>0.2</mn><mtext> m/s で </mtext><msub><mi>R</mi><mtext>prog</mtext></msub><mo>=</mo><mn>0</mn><mtext>）</mtext>
+        </mrow>
+      </math>
+      <span class="eq-num"><a href="https://arxiv.org/html/2608.14332v1#S3.E3">Eq. (3)</a></span>
+    </div>
+    <div class="equation eq-row">
+      <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+        <mrow>
+          <msub><mi>R</mi><mtext>idle</mtext></msub>
+          <mo>=</mo>
+          <mo>−</mo><mi>clip</mi><mrow><mo>(</mo><mfrac><mrow><mi>max</mi><mo>(</mo><mn>0</mn><mo>,</mo><msubsup><mi>N</mi><mi>t</mi><mtext>idle</mtext></msubsup><mo>−</mo><msub><mi>N</mi><mtext>pat</mtext></msub><mo>)</mo></mrow><mn>80</mn></mfrac><mo>,</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo></mrow>
+          <mo>,</mo><mspace width="1em"/>
+          <msub><mi>R</mi><mtext>mis</mtext></msub><mo>=</mo><msub><mi>R</mi><mtext>prog</mtext></msub><mo>+</mo><msub><mi>R</mi><mtext>idle</mtext></msub>
+        </mrow>
+      </math>
+      <span class="eq-num"><a href="https://arxiv.org/html/2608.14332v1#S3.E4">Eqs. (4)–(5)</a></span>
+    </div>
+    <ul>
+      <li><strong>進捗 <var>R</var><sub>prog</sub>：</strong>残り経路距離の減少量 Δ<var>d</var><sub><var>t</var></sub> = <var>d</var><sub><var>t</var>−1</sub> − <var>d</var><sub><var>t</var></sub>［m］を正規化定数 <var>d̄</var> = 0.35 m で割り [−1, 1] にクリップ。停車中の微振動で点が溜まらないよう、車速 <var>v</var><sub><var>t</var></sub> &lt; 0.2 m/s では 0 に抑制する。</li>
+      <li><strong>アイドル罰 <var>R</var><sub>idle</sub> ∈ [−1, 0]：</strong>車速が <var>v</var><sub>idle</sub> = <strong>0.6 m/s</strong> 未満の間はカウンタ <var>N</var><sub><var>t</var></sub><sup>idle</sup> を加算（それ以外でリセット）。猶予期間 <var>N</var><sub>pat</sub>（Stages 0–2 は <strong>35 steps = 1.75 s</strong>、Stages 3–4 は <strong>25 steps = 1.25 s</strong>）を超えると線形に増え、さらに <strong>80 steps（4 s）</strong>で −1 に飽和する。</li>
+      <li><strong>2つの免除条件：</strong>（1）<strong>20 m 停止帯内で赤信号に正当停止</strong>している間はアイドル罰を無効化。（2）<strong>Stages 1–4 のエピソード開始 80 steps（4 s）</strong>のウォームアップ期間も無効化（飽和長 80 steps と同値だが実装上は別定数）。</li>
+    </ul>
+
+    <h4>② Route-Following 報酬：整列＋経路追従（Eqs. 6–8）</h4>
+    <div class="equation eq-row">
+      <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+        <mrow>
+          <msub><mi>R</mi><mtext>align</mtext></msub>
+          <mo>=</mo>
+          <mn>0.25</mn><mspace width="0.167em"/><msub><mi>A</mi><mtext>route</mtext></msub>
+          <mo>+</mo>
+          <mn>0.75</mn><mspace width="0.167em"/><mi>cos</mi><mrow><mo>(</mo><msub><mi>θ</mi><mtext>wp</mtext></msub><mo>)</mo></mrow>
+        </mrow>
+      </math>
+      <span class="eq-num"><a href="https://arxiv.org/html/2608.14332v1#S3.E6">Eq. (6)</a></span>
+    </div>
+    <div class="equation eq-row">
+      <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+        <mrow>
+          <msub><mi>R</mi><mtext>path</mtext></msub>
+          <mo>=</mo>
+          <mn>1</mn>
+          <mo>−</mo>
+          <mfrac><mrow><mo>|</mo><msubsup><mi>e</mi><mi>t</mi><mtext>lat</mtext></msubsup><mo>|</mo></mrow><mrow><msub><mi>W</mi><mtext>lane</mtext></msub><mo>/</mo><mn>2</mn></mrow></mfrac>
+          <mo>−</mo>
+          <mn>0.25</mn><mfrac><mrow><mo>|</mo><msubsup><mi>θ</mi><mi>t</mi><mtext>head</mtext></msubsup><mo>|</mo></mrow><mrow><mi>π</mi><mo>/</mo><mn>2</mn></mrow></mfrac>
+        </mrow>
+      </math>
+      <span class="eq-num"><a href="https://arxiv.org/html/2608.14332v1#S3.E7">Eq. (7)</a></span>
+    </div>
+    <div class="equation eq-row">
+      <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+        <mrow>
+          <msub><mi>R</mi><mtext>rt</mtext></msub>
+          <mo>=</mo>
+          <mn>0.60</mn><mspace width="0.167em"/><msub><mi>R</mi><mtext>align</mtext></msub>
+          <mo>+</mo>
+          <mn>0.40</mn><mspace width="0.167em"/><msub><mi>R</mi><mtext>path</mtext></msub>
+        </mrow>
+      </math>
+      <span class="eq-num"><a href="https://arxiv.org/html/2608.14332v1#S3.E8">Eq. (8)</a></span>
+    </div>
+    <p><var>A</var><sub>route</sub> は車両向きと計画経路方向の余弦一致度、<var>θ</var><sub>wp</sub> は次の waypoint への角度、<var>e</var><sub><var>t</var></sub><sup>lat</sup> は<strong>計画経路</strong>からの横ずれ［m］、<var>W</var><sub>lane</sub> は車線幅［m］、<var>θ</var><sub><var>t</var></sub><sup>head</sup> は計画経路方向に対する向き誤差［rad］。Table V より (<var>β</var><sub>1</sub>, <var>β</var><sub>2</sub>, <var>β</var><sub>3</sub>, <var>β</var><sub>4</sub>) = (0.25, 0.75, 0.60, 0.40)、<var>λ</var><sub><var>h</var></sub> = 0.25。重要な点として、基準は「今いる車線の中心」ではなく<strong>計画経路そのもの</strong>です（§IV-A でベースラインとの差を生む主因と分析されています）。</p>
+
+    <h4>③ Safety 報酬：曲率連動の目標速度（Eqs. 9–11）</h4>
+    <div class="equation eq-row">
+      <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+        <mrow>
+          <msub><mover><mi>κ</mi><mo>^</mo></mover><mi>t</mi></msub>
+          <mo>=</mo>
+          <mi>clip</mi><mrow><mo>(</mo><mrow><mn>12</mn><mrow><mo>|</mo><msub><mi>κ</mi><mi>t</mi></msub><mo>|</mo></mrow></mrow><mo>,</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo></mrow>
+          <mo>,</mo><mspace width="1em"/>
+          <msubsup><mi>v</mi><mi>t</mi><mo>∗</mo></msubsup>
+          <mo>=</mo>
+          <mn>2.5</mn><mo>+</mo><mrow><mo>(</mo><msub><mi>v</mi><mtext>base</mtext></msub><mo>−</mo><mn>2.5</mn><mo>)</mo></mrow><msup><mrow><mo>(</mo><mrow><mn>1</mn><mo>−</mo><msub><mover><mi>κ</mi><mo>^</mo></mover><mi>t</mi></msub></mrow><mo>)</mo></mrow><mn>2</mn></msup>
+        </mrow>
+      </math>
+      <span class="eq-num"><a href="https://arxiv.org/html/2608.14332v1#S3.E9">Eqs. (9)–(10)</a></span>
+    </div>
+    <div class="equation eq-row">
+      <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+        <mrow>
+          <msub><mi>R</mi><mtext>saf</mtext></msub>
+          <mo>=</mo>
+          <mn>1</mn><mo>−</mo><mfrac><mrow><mo>|</mo><msub><mi>v</mi><mi>t</mi></msub><mo>−</mo><msubsup><mi>v</mi><mi>t</mi><mo>∗</mo></msubsup><mo>|</mo></mrow><msubsup><mi>v</mi><mi>t</mi><mo>∗</mo></msubsup></mfrac>
+        </mrow>
+      </math>
+      <span class="eq-num"><a href="https://arxiv.org/html/2608.14332v1#S3.E11">Eq. (11)</a></span>
+    </div>
+    <p><var>κ</var><sub><var>t</var></sub> は連続経路セグメントから推定した局所曲率［m<sup>−1</sup>］、曲率ゲイン 12 m により旋回半径約 12 m 以下で <var>κ̂</var><sub><var>t</var></sub> = 1 に飽和し、目標速度 <var>v</var><sub><var>t</var></sub><sup>∗</sup>（原表記 <var>v</var><sub><var>t</var></sub><sup>target</sup>）は最低値 <var>v</var><sub>min</sub> = 2.5 m/s になります。段階別の直線基準速度は <var>v</var><sub>base</sub> = {4.0, 5.0, 5.5, 6.0, 6.5} m/s（14.4〜23.4 km/h）。</p>
+    <p><span class="badge badge-missing">論文に数値なし</span> §III-D 本文では Eq. (11) の主要項に加え、「超過速度」および「過度な操舵×速度の組合せ」を抑制する追加ペナルティの存在が述べられていますが、それらの<strong>具体的な数式・係数・閾値は本文および Table V に未記載</strong>です。</p>
+
+    <h4>④ Smoothness 報酬：操作変化と同時踏み抑制（Eq. 12）</h4>
+    <div class="equation eq-row">
+      <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+        <mrow>
+          <msub><mi>R</mi><mtext>smo</mtext></msub>
+          <mo>=</mo>
+          <mo>−</mo><mn>0.08</mn><msubsup><mrow><mo>‖</mo><mrow><msub><mi mathvariant="bold">a</mi><mi>t</mi></msub><mo>−</mo><msub><mi mathvariant="bold">a</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub></mrow><mo>‖</mo></mrow><mn>2</mn><mn>2</mn></msubsup>
+          <mo>−</mo><mn>0.05</mn><mrow><mo>|</mo><mrow><msub><mi>δ</mi><mi>t</mi></msub><mo>−</mo><msub><mi>δ</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub></mrow><mo>|</mo></mrow>
+          <mo>−</mo><mn>0.30</mn><mspace width="0.167em"/><msub><mi>𝕀</mi><mtext>tb</mtext></msub>
+        </mrow>
+      </math>
+      <span class="eq-num"><a href="https://arxiv.org/html/2608.14332v1#S3.E12">Eq. (12)</a></span>
+    </div>
+    <p>Table V より (<var>α</var><sub><var>a</var></sub>, <var>α</var><sub><var>δ</var></sub>, <var>α</var><sub>tb</sub>) = (0.08, 0.05, 0.30)。<var>δ</var><sub><var>t</var></sub> は操舵値、<var>𝕀</var><sub>tb</sub> はスロットルとブレーキを同時に事前定義閾値超で入力したとき 1（それ以外 0）。<span class="badge badge-missing">本文に未記載</span> <var>𝕀</var><sub>tb</sub> の<strong>事前定義閾値の具体的数値は本文に未記載</strong>です。</p>
+
+    <h4>⑤ Rule-Compliance 報酬：信号遵守（Stage 2 以降）</h4>
+    <p>赤信号の停止線越線に対して大きなペナルティ <strong><var>C</var><sub>red</sub> = −8.0</strong>（Table V）を課し、重み <var>w</var><sub>rule</sub><sup>(<var>k</var>)</sup> を Stage 0–1 で 0.00、Stage 2 で 0.50、Stage 3 で 0.80、Stage 4 で 1.00 へと段階的に立ち上げます。<span class="badge badge-missing">本文に未記載</span> 正当な赤信号停止と青信号での再発進に対する正のボーナスが §III-D 本文で言及されていますが、それらの<strong>数値・具体式は本文および Table V に未記載</strong>です。</p>
+
+    <h4>⑥ 終端報酬（Eq. 13・通常ステップの [−10, 10] クリップとは別定義）</h4>
+    <div class="equation eq-row">
+      <math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true">
+        <mrow>
+          <msup><mi>R</mi><mtext>term</mtext></msup>
+          <mo>=</mo>
+          <mrow>
+            <mo>{</mo>
+            <mtable columnalign="left left">
+              <mtr>
+                <mtd><msub><mi>R</mi><mtext>goal</mtext></msub><mo>=</mo><mn>100</mn><mo>·</mo><mi>max</mi><mrow><mo>(</mo><mn>0.75</mn><mo>,</mo><mfrac><msub><mi>d</mi><mn>0</mn></msub><mn>25</mn></mfrac><mo>)</mo></mrow><mo>·</mo><mrow><mo>(</mo><mrow><mn>1</mn><mo>+</mo><mn>0.4</mn><mi>k</mi></mrow><mo>)</mo></mrow></mtd>
+                <mtd><mtext>ゴール到達</mtext></mtd>
+              </mtr>
+              <mtr>
+                <mtd><msub><mi>R</mi><mtext>crash</mtext></msub><mo>=</mo><mo>−</mo><mn>60</mn></mtd>
+                <mtd><mtext>衝突</mtext></mtd>
+              </mtr>
+              <mtr>
+                <mtd><msub><mi>R</mi><mtext>timeout</mtext></msub><mo>=</mo><mo>−</mo><mn>10</mn></mtd>
+                <mtd><mtext>時間切れ（5,000 steps＝250 s）</mtext></mtd>
+              </mtr>
+              <mtr>
+                <mtd><mn>0</mn></mtd>
+                <mtd><mtext>スタック終了（専用終端報酬なし）</mtext></mtd>
+              </mtr>
+            </mtable>
+          </mrow>
+        </mrow>
+      </math>
+      <span class="eq-num"><a href="https://arxiv.org/html/2608.14332v1#S3.E13">Eq. (13)</a></span>
+    </div>
+    <p><var>d</var><sub>0</sub> は初期経路長［m］、<var>k</var> ∈ {0, 1, 2, 3, 4} はカリキュラム段階。長距離・高段階ほどゴール到達報酬が大きくスケールします。スタック終了には専用終端罰を置かず、停止中に蓄積したアイドル罰 <var>R</var><sub>idle</sub> で抑止します。<span class="badge badge-missing">原文未特定</span> 終端ステップにおいて <var>R</var><sup>term</sup> を通常ステップ報酬 <var>R</var><sub><var>t</var></sub> に<strong>加算するのか置換するのか（およびクリップとの適用順序）は原文では明示的に特定されていません</strong>。</p>
+
+    <h3>2.4 訓練時の段階別終了許容（Table II）と §IV 通常評価条件の区別</h3>
+    <p>CORAL を読む上で重要なのは、<strong>訓練時の終了条件（Table II）</strong>と<strong>§IV の評価プロトコル</strong>が意図的に分けられている点です。</p>
+
+    <div class="table-scroll" tabindex="0" role="region" aria-label="CORAL Table II 訓練時の段階別終了許容ステップ数">
+      <table class="compact">
+        <caption>訓練時の段階別終了許容（<a href="https://arxiv.org/html/2608.14332v1#S3.T2">Table II</a>：20 Hz での連続違反許容ステップ数。「–」はその段階で無効）</caption>
+        <thead>
+          <tr>
+            <th scope="col">違反終了条件（訓練時）</th>
+            <th scope="col" class="num">Stage 0</th>
+            <th scope="col" class="num">Stage 1</th>
+            <th scope="col" class="num">Stage 2</th>
+            <th scope="col" class="num">Stage 3</th>
+            <th scope="col" class="num">Stage 4</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">歩道進入（Sidewalk incursion）</th><td class="num">–</td><td class="num">45（2.25 s）</td><td class="num">40（2.00 s）</td><td class="num">22（1.10 s）</td><td class="num">14（0.70 s）</td></tr>
+          <tr><th scope="row">道路外（Off-road）</th><td class="num">150（7.50 s）</td><td class="num">90（4.50 s）</td><td class="num">55（2.75 s）</td><td class="num">28（1.40 s）</td><td class="num">18（0.90 s）</td></tr>
+          <tr><th scope="row">経路外（Off-route）</th><td class="num">–</td><td class="num">110（5.50 s）</td><td class="num">65（3.25 s）</td><td class="num">35（1.75 s）</td><td class="num">32（1.60 s）</td></tr>
+          <tr><th scope="row">対向車線（Opposite lane）</th><td class="num">120（6.00 s）</td><td class="num">80（4.00 s）</td><td class="num">45（2.25 s）</td><td class="num">22（1.10 s）</td><td class="num">14（0.70 s）</td></tr>
+          <tr><th scope="row">スタック（Stuck）</th><td class="num">–</td><td class="num">–</td><td class="num">260（13.0 s）</td><td class="num">190（9.50 s）</td><td class="num">130（6.50 s）</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="callout">
+      <p><strong>§IV 通常評価プロトコルと訓練条件の区別（<a href="https://arxiv.org/html/2608.14332v1#S4">§IV</a>）：</strong></p>
+      <ul>
+        <li><strong>評価時の終了条件は固定4種：</strong>Table II の段階別終了許容は使わず、評価では（i）最終 waypoint から <strong>3.0 m 以内への到達</strong>、（ii）<strong>衝突</strong>、（iii）正当赤信号待ちを除き <strong>0.15 m/s 未満が連続 600 steps（30 s）</strong>のスタック終了、（iv）<strong>5,000 steps（250 s）</strong>の時間切れ、の4条件で終了する。</li>
+        <li><strong>訓練中記録 vs 学習後決定論評価：</strong>ベースライン比較（<a href="https://arxiv.org/html/2608.14332v1#S4.T6">Table VI</a>）は学習タウン Town05 で各段階の訓練中 20 走（中間 10＋終了時 10）を集計。一方、他タウン転移（<a href="https://arxiv.org/html/2608.14332v1#S4.T7">Table VII</a>：Town05＋未学習 7 タウン各 100 走、Stage-4 相当 100–150 m）およびアブレーション（<a href="https://arxiv.org/html/2608.14332v1#S4.T8">Table VIII</a>・<a href="https://arxiv.org/html/2608.14332v1#S4.T9">Table IX</a>）は 50 万ステップ最終モデルを<strong>決定論的（探索ノイズなし）</strong>に評価する。</li>
+        <li><strong>静的環境である点：</strong>全実験は他車・歩行者のいない静的環境であり、衝突は静止構造物との衝突のみ。実際、§IV-D（Table IX）では LiDAR 64 次元を完全に外しても Town05 の成功率は 99.0% → 98.0%（各条件100走）であり、著者ら自身も動的交通下での検証は今後の課題と明記している。また最終モデルの8タウン合計赤信号違反率は 347 / 986（約 35%）で、信号遵守は改善途上と報告されている。</li>
+      </ul>
+    </div>
+
+    <div class="example-box">
+      <h4>数値例（CORAL 2026）</h4>
+      <ul>
+        <li><strong>例1（Stage 4・旋回半径 24 m カーブの目標速度）：</strong><var>κ</var> = 1/24 m<sup>−1</sup> → <var>κ̂</var> = clip(12 / 24, 0, 1) = <strong>0.5</strong>。Stage 4 は <var>v</var><sub>base</sub> = 6.5 m/s なので、<var>v</var><sup>∗</sup> = 2.5 + (6.5 − 2.5)(1 − 0.5)<sup>2</sup> = 2.5 + 4.0 × 0.25 = <strong>3.5 m/s（12.6 km/h）</strong>。式 (11) の速度項は実速が目標と一致すると1.00です。実速が1.75 m/sでも5.25 m/sでも、目標との差は1.75 m/sなので、速度項は <strong>0.50</strong> です。5.25 m/s側ではさらに速度超過の罰がかかり得ます。その係数は本文に記載されていません。</li>
+        <li><strong>例2（Stage 4・初期距離 <var>d</var><sub>0</sub> = 125 m のゴール到達報酬）：</strong><var>s</var><sub><var>d</var></sub> = max(0.75, 125/25) = <strong>5.0</strong>、<var>s</var><sub>4</sub> = 1 + 0.4 × 4 = <strong>2.6</strong> → <var>R</var><sub>goal</sub> = 100 × 5.0 × 2.6 = <strong>1,300</strong>（通常ステップの [−10, 10] クリップとは別定義。終端ステップで通常報酬へ加算するか置換するかは原文未特定）。比較として Stage 0・<var>d</var><sub>0</sub> = 15 m では <var>s</var><sub><var>d</var></sub> = max(0.75, 0.60) = 0.75、<var>s</var><sub>0</sub> = 1.0 → <var>R</var><sub>goal</sub> = <strong>75</strong>。</li>
+        <li><strong>例3（Stage 4・1ステップ重み付き和と赤信号越線）：</strong>上記 <var>R</var> = 24 m カーブを 3.5 m/s で 0.05 s 走行（Δ<var>d</var> = 0.175 m → <var>R</var><sub>mis</sub> = 0.50、idle 罰 = 0）、横ずれ 0.35 m・車線幅 3.5 m・向き誤差 6°・次点角 10°（<var>R</var><sub>rt</sub> ≈ 0.91）、<var>R</var><sub>saf</sub> = 1.00（追加の超過速度罰・操舵×速度罰 = 0 と仮定）、操舵差 0.1（スロットル・ブレーキのペダル変化量 = 0、同時踏み <var>𝕀</var><sub>tb</sub> = 0 と仮定し <var>R</var><sub>smo</sub> = −0.08×0.1<sup>2</sup> − 0.05×0.1 ≈ −0.006）、正当停止／青再発進ボーナス = 0 と仮定すると、信号違反なしでは <var>R</var><sub><var>t</var></sub> ≈ 0.75(0.50) + 1.00(0.91) + 0.90(1.00) + 0.30(−0.006) ≈ <strong>+2.18</strong>。同ステップで赤信号を越線（<var>C</var><sub>red</sub> = −8.0）すると +2.18 − 8.0 = <strong>−5.82</strong>（仮に −10 を下回れば −10 でクリップ）。</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ==================== SECTION 3: SYNTHESIS ==================== -->
+  <section id="comparison" aria-labelledby="comparison-title">
+    <h2 id="comparison-title">MetaDriveの実験とどう対応するか</h2>
+    <p><strong>Parkの15点とRound 12の15点。</strong> Parkらは A* で計画した経路から前方15点を選びます。MetaDrive の Round 12②で比べたのは、同じ指定経路上の決めた距離から5点を取る従来版と、近距離を密にして15点を取る版です。1〜5秒先の時間先読み5点と報酬は両方に共通です。</p>
+    <p>通常走行の最終方策では、指定車線を保ったカーブ出口通過は両方とも0/4でした。入口30 m手前から同じ速度制御を使った学習途中の評価では5点が9/72、15点が0/72でした。次の比較候補①は指定車線の接線と車体の向きの差を採点する案です。③の速度超過罰は保留です。<a href="cpu_metadrive_artifacts/round12_fixed_points_cpu_metadrive/report.md">Round 12②の条件・左右別成績・外側逸脱の内訳</a></p>
+    <p>既存4手法（<a href="MetaDrive_4手法比較_改善施策と実験履歴.html#reward-definitions">4手法＋参考2手法の報酬比較表</a>）と並べて見ると、参考2手法の特徴は以下のように整理できます。</p>
+    <ul>
+      <li><strong>経路表現と計画経路基準の報酬：</strong>Park (2025) は前方 15 waypoints＋視覚 VAE、CORAL (2026) は自車座標の前方 10 waypoints（20値）＋横ずれ・向き・曲率などの明示的な数値特徴を入力に持ちます。特に CORAL は「今いる車線中心」ではなく<strong>計画経路そのものに対する横ずれ・向き一致・曲率</strong>を観測と報酬の両方に揃えたことが長距離成功率を分けたと分析しています。</li>
+      <li><strong>乗算型（Park・CaRL）と加算型（CORAL・Roach・MetaDrive）：</strong>Park は4項すべてを掛けるため、いずれか1項でも 0 になると積全体が 0 に落ちる強い連動を持ちます（黄信号で速度項が負になっても、他3項がすべて正なら負へ反転する一方、1項でも 0 が含まれると積は 0 になります）。一方 CORAL は5群の重み付き和を段階的に移行し、初期段階の進捗獲得と後半の厳密な経路追従・規則遵守を時間軸で分離します。</li>
+      <li><strong>到達報酬の射程に関する注記（当プロジェクト）：</strong>既存の比較表に掲載している公開済み GPU 比較（Round 10 再学習・Round 11）では到着報酬をオフ（0点）にしていますが、ローカル CPU 版の Round 11 再学習および Round 12②では MetaDrive 標準の到達報酬（車線を問わず +10点、誤車線到着は評価用に記録）を用いています。既存ページ内の旧0点履歴は公開済み GPU 比較の条件を指す点に留意してください。</li>
+    </ul>
+  </section>
+
+  <!-- ==================== SECTION 4: SOURCES ==================== -->
+  <section id="sources" aria-labelledby="sources-title">
+    <h2 id="sources-title">一次資料・関連ページ</h2>
+    <ul>
+      <li><strong>比較一覧ページ（相互リンク）：</strong><a href="MetaDrive_4手法比較_改善施策と実験履歴.html">4手法＋参考2手法の報酬関数と実験結果（Round 11まで）</a>（<a href="MetaDrive_4手法比較_改善施策と実験履歴.html#ref-park">参考5：Park 行</a>・<a href="MetaDrive_4手法比較_改善施策と実験履歴.html#ref-coral">参考6：CORAL 行</a>・<a href="MetaDrive_4手法比較_改善施策と実験履歴.html#measures">施策比較表</a>）</li>
+      <li><strong>Park et al. (2025) 一次資料：</strong>Yechan Park, Woomin Jun, Sungjin Lee, &ldquo;A Comparative Study of Deep Reinforcement Learning Algorithms for Urban Autonomous Driving: Addressing the Geographic and Regulatory Challenges in CARLA,&rdquo; <em>Applied Sciences</em>, 15(12), 6838 (2025) — <a href="https://www.mdpi.com/2076-3417/15/12/6838">https://www.mdpi.com/2076-3417/15/12/6838</a>（§3.1–3.4, Table 3, Eqs. 22–31）</li>
+      <li><strong>CORAL (2026) 一次資料：</strong>Anisa Saleem, Duksu Kim, &ldquo;CORAL: Curriculum-Optimized Reward Adaptation for LiDAR-Based Goal-Directed Urban Driving,&rdquo; arXiv:2608.14332v1 (2026-08-14) — <a href="https://arxiv.org/html/2608.14332v1">HTML版全文</a>（<a href="https://arxiv.org/html/2608.14332v1#S3.SS2">§III-B 観測</a>・<a href="https://arxiv.org/html/2608.14332v1#S3.SS4">§III-D 報酬</a>・<a href="https://arxiv.org/html/2608.14332v1#S3.T1">Table I</a>・<a href="https://arxiv.org/html/2608.14332v1#S3.T2">Table II</a>・<a href="https://arxiv.org/html/2608.14332v1#S4.T5">Table V</a>・<a href="https://arxiv.org/html/2608.14332v1#S4">§IV 評価</a>）</li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <p>本ページはオフライン閲覧・モバイル表示・印刷に対応した自立解説HTMLです。数式はブラウザ標準の MathML、図は原著の記述に基づき自作したインライン SVG を使用しています。</p>
+</footer>
+</body>
+</html>

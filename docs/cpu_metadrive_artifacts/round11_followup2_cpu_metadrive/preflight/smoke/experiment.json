@@ -1,0 +1,6 @@
+{
+  "experiment": "round11_followup2",
+  "device": "cpu",
+  "target_speed_observation": true,
+  "smoke": true
+}

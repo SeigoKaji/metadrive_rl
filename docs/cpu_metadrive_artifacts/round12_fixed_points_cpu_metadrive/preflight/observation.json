@@ -1,0 +1,96 @@
+{
+  "environment_config_pairs": [
+    {
+      "trial": "A",
+      "direction": "X-R",
+      "map_seed": 0,
+      "control_profile_sha256": "81673668afddc333de1306cdbf86aa380f233241d1244dc8e2c6f737391c7d05",
+      "candidate_profile_sha256": "968049633dcca4d0d1dc654491c7f808255be1fc39559d29c2f10c8c5e4cbda2"
+    },
+    {
+      "trial": "A",
+      "direction": "X-L",
+      "map_seed": 5,
+      "control_profile_sha256": "81673668afddc333de1306cdbf86aa380f233241d1244dc8e2c6f737391c7d05",
+      "candidate_profile_sha256": "968049633dcca4d0d1dc654491c7f808255be1fc39559d29c2f10c8c5e4cbda2"
+    },
+    {
+      "trial": "D",
+      "direction": "X-R",
+      "map_seed": 0,
+      "control_profile_sha256": "81673668afddc333de1306cdbf86aa380f233241d1244dc8e2c6f737391c7d05",
+      "candidate_profile_sha256": "968049633dcca4d0d1dc654491c7f808255be1fc39559d29c2f10c8c5e4cbda2"
+    },
+    {
+      "trial": "D",
+      "direction": "X-L",
+      "map_seed": 5,
+      "control_profile_sha256": "81673668afddc333de1306cdbf86aa380f233241d1244dc8e2c6f737391c7d05",
+      "candidate_profile_sha256": "968049633dcca4d0d1dc654491c7f808255be1fc39559d29c2f10c8c5e4cbda2"
+    }
+  ],
+  "right_turn_probe": {
+    "trial": "A",
+    "direction": "X-R",
+    "map_seed": 0,
+    "reset_seed": 0,
+    "paired_approach_steps": 50,
+    "requested_action": [
+      0.0,
+      1.0
+    ],
+    "paired_observations": 52,
+    "terminal_probe": "reset, place 0.75 m before route end, then step with zero action",
+    "metadrive_arrival_reward": 10.0,
+    "additive_arrival_reward": 0.0,
+    "initial_speed_kmh": 0,
+    "actual_speed_observation_index": 3,
+    "speed_after_approach_kmh": 49.70993499758115,
+    "effective_prediction_penalty_steps": 50
+  },
+  "observation": {
+    "control_dimension": 292,
+    "candidate_dimension": 322,
+    "unchanged_prefix_dimension": 277,
+    "control_distances_m": [
+      5.0,
+      25.0,
+      50.0,
+      75.0,
+      100.0
+    ],
+    "candidate_distances_m": [
+      5,
+      10,
+      15,
+      20,
+      25,
+      30,
+      35,
+      40,
+      45,
+      50,
+      60,
+      70,
+      80,
+      90,
+      100
+    ],
+    "common_distances_m": [
+      5.0,
+      25.0,
+      50.0,
+      100.0
+    ],
+    "fixed_normalization_m": 100.0,
+    "time_preview_horizons_s": [
+      1.0,
+      2.0,
+      3.0,
+      4.0,
+      5.0
+    ],
+    "target_speed_input": false,
+    "prediction_reward_weight": 0.05
+  }
+}

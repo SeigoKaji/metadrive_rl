@@ -1,0 +1,17 @@
+{
+  "experiment": "round11_followup1",
+  "source": "/home/kajiseigo/workspace/metadrive_rl/metadrive_rl-main/outputs/ppo_round11_cpu_metadrive",
+  "pilot": "A-X-R-X-0-roach",
+  "profile_sha256": "81673668afddc333de1306cdbf86aa380f233241d1244dc8e2c6f737391c7d05",
+  "code_sha256": {
+    "round11_followup1_cohort": "7f9c691768f569788df5bfea0d021b7eda84c9e5b9a62e7b15afe24a0dc826cf",
+    "round11_followup1_replay": "8505e20a0551f5b78763f073c8aac72cb55cf69beedcdbb39e55a681293bea4b",
+    "round11_followup1_metrics": "abdfe06f2d2c03b7bce86711fca17b000eae46104833e4ea0027ed9149b74b0a",
+    "evaluate": "b42a5624f3304002c54aa3d4eaeff6e29f52fb8d40ce9ccb8fcfa34e7477c8e2",
+    "environment": "db2363a4367d8e4df8efdf52059c2c1cbfa6bc71fedd9ee47121002fcdd3530e",
+    "geometry": "e2b2feaa7c76dab779d2923d74a7f4f17d1667be35d9635f1e45848f6c4b41a3",
+    "from_rest_control_probe": "d7d8ee48c2ba2dab0c2d958604eef7fd91ba91e3431ee8530766a4fc168faa48",
+    "roach_speed": "1aa3e518c93197d59bf50eefd14cd9e77a691e43b7d514d0022c30dda57a2fee",
+    "telemetry": "c4a2d3edf3ca5f198d1ef919152e5f52185bcc9fe85ac66c60d97416134c6a31"
+  }
+}

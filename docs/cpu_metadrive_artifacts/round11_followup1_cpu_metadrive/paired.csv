@@ -1,0 +1,10 @@
+group,trial,direction,pairs,gained_strict_passage,lost_strict_passage,passed_both,failed_both,gained_entry,lost_entry,entry_observed_both,median_entry_actual_delta_kmh,speed_pedal_entry_within_3_kmh,speed_pedal_strict_passage_when_entry_within_3_kmh
+全体,,,25,9,0,0,16,0,0,25,-29.415880064720746,25,9
+右折,,X-R,15,2,0,0,13,0,0,15,-29.415880064720746,15,2
+左折,,X-L,10,7,0,0,3,0,0,10,-29.25188349109216,10,7
+試験A,A,,18,6,0,0,12,0,0,18,-30.810200571015255,18,6
+試験D,D,,7,3,0,0,4,0,0,7,-22.465623719265654,7,3
+試験A 右折,A,X-R,11,2,0,0,9,0,0,11,-30.084068215977645,11,2
+試験A 左折,A,X-L,7,4,0,0,3,0,0,7,-35.24957838444544,7,4
+試験D 右折,D,X-R,4,0,0,0,4,0,0,4,-26.99874940587525,4,0
+試験D 左折,D,X-L,3,3,0,0,0,0,0,3,-15.870021505778443,3,3

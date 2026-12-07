@@ -1,0 +1,12 @@
+{
+  "repo_head": "0a72ea9132f91d6964619ba21efb1ae07730de1c",
+  "python": "3.12.3",
+  "packages": {
+    "metadrive-simulator": "0.4.3",
+    "panda3d": "1.10.16",
+    "torch": "2.13.0",
+    "stable-baselines3": "2.9.0",
+    "numpy": "2.5.2",
+    "gymnasium": "1.3.0"
+  }
+}

@@ -1,0 +1,195 @@
+{
+  "matched_trainings": 12,
+  "matched_evaluation_pairs": 228,
+  "checkpoints": [
+    32768,
+    65536,
+    98304,
+    131072,
+    163840,
+    196608,
+    229376,
+    262144,
+    294912,
+    327680,
+    360448,
+    393216,
+    425984,
+    458752,
+    491520,
+    524288,
+    557056,
+    589824,
+    622592
+  ],
+  "policies": [
+    {
+      "condition": "standard_1s",
+      "trial": "A",
+      "direction": "X-R",
+      "map_seed": 0,
+      "profile_sha256": "da4692d6148dbf4441ba724e585f13b39eca8ba45690f12e6b45ab2702c390c7",
+      "control_dimension": 280,
+      "input_dimension": 281,
+      "evaluated_pairs": 19,
+      "reset_target_speed_fractions": [
+        0.8226785659790039
+      ],
+      "actual_timesteps": 622592
+    },
+    {
+      "condition": "standard_1s",
+      "trial": "A",
+      "direction": "X-L",
+      "map_seed": 5,
+      "profile_sha256": "da4692d6148dbf4441ba724e585f13b39eca8ba45690f12e6b45ab2702c390c7",
+      "control_dimension": 280,
+      "input_dimension": 281,
+      "evaluated_pairs": 19,
+      "reset_target_speed_fractions": [
+        0.8408567309379578
+      ],
+      "actual_timesteps": 622592
+    },
+    {
+      "condition": "standard_1s",
+      "trial": "D",
+      "direction": "X-R",
+      "map_seed": 0,
+      "profile_sha256": "da4692d6148dbf4441ba724e585f13b39eca8ba45690f12e6b45ab2702c390c7",
+      "control_dimension": 280,
+      "input_dimension": 281,
+      "evaluated_pairs": 19,
+      "reset_target_speed_fractions": [
+        0.8226785659790039
+      ],
+      "actual_timesteps": 622592
+    },
+    {
+      "condition": "standard_1s",
+      "trial": "D",
+      "direction": "X-L",
+      "map_seed": 5,
+      "profile_sha256": "da4692d6148dbf4441ba724e585f13b39eca8ba45690f12e6b45ab2702c390c7",
+      "control_dimension": 280,
+      "input_dimension": 281,
+      "evaluated_pairs": 19,
+      "reset_target_speed_fractions": [
+        0.8408567309379578
+      ],
+      "actual_timesteps": 622592
+    },
+    {
+      "condition": "single_5s_w002",
+      "trial": "A",
+      "direction": "X-R",
+      "map_seed": 0,
+      "profile_sha256": "e4f745df3c2fcdd18307a64a7d8ae70a2a524625afb4237bd4672a3424e93386",
+      "control_dimension": 280,
+      "input_dimension": 281,
+      "evaluated_pairs": 19,
+      "reset_target_speed_fractions": [
+        0.8226785659790039
+      ],
+      "actual_timesteps": 622592
+    },
+    {
+      "condition": "single_5s_w002",
+      "trial": "A",
+      "direction": "X-L",
+      "map_seed": 5,
+      "profile_sha256": "e4f745df3c2fcdd18307a64a7d8ae70a2a524625afb4237bd4672a3424e93386",
+      "control_dimension": 280,
+      "input_dimension": 281,
+      "evaluated_pairs": 19,
+      "reset_target_speed_fractions": [
+        0.8408567309379578
+      ],
+      "actual_timesteps": 622592
+    },
+    {
+      "condition": "single_5s_w002",
+      "trial": "D",
+      "direction": "X-R",
+      "map_seed": 0,
+      "profile_sha256": "e4f745df3c2fcdd18307a64a7d8ae70a2a524625afb4237bd4672a3424e93386",
+      "control_dimension": 280,
+      "input_dimension": 281,
+      "evaluated_pairs": 19,
+      "reset_target_speed_fractions": [
+        0.8226785659790039
+      ],
+      "actual_timesteps": 622592
+    },
+    {
+      "condition": "single_5s_w002",
+      "trial": "D",
+      "direction": "X-L",
+      "map_seed": 5,
+      "profile_sha256": "e4f745df3c2fcdd18307a64a7d8ae70a2a524625afb4237bd4672a3424e93386",
+      "control_dimension": 280,
+      "input_dimension": 281,
+      "evaluated_pairs": 19,
+      "reset_target_speed_fractions": [
+        0.8408567309379578
+      ],
+      "actual_timesteps": 622592
+    },
+    {
+      "condition": "multi_1to5s_w005",
+      "trial": "A",
+      "direction": "X-R",
+      "map_seed": 0,
+      "profile_sha256": "81673668afddc333de1306cdbf86aa380f233241d1244dc8e2c6f737391c7d05",
+      "control_dimension": 292,
+      "input_dimension": 293,
+      "evaluated_pairs": 19,
+      "reset_target_speed_fractions": [
+        0.8226785659790039
+      ],
+      "actual_timesteps": 622592
+    },
+    {
+      "condition": "multi_1to5s_w005",
+      "trial": "A",
+      "direction": "X-L",
+      "map_seed": 5,
+      "profile_sha256": "81673668afddc333de1306cdbf86aa380f233241d1244dc8e2c6f737391c7d05",
+      "control_dimension": 292,
+      "input_dimension": 293,
+      "evaluated_pairs": 19,
+      "reset_target_speed_fractions": [
+        0.8408567309379578
+      ],
+      "actual_timesteps": 622592
+    },
+    {
+      "condition": "multi_1to5s_w005",
+      "trial": "D",
+      "direction": "X-R",
+      "map_seed": 0,
+      "profile_sha256": "81673668afddc333de1306cdbf86aa380f233241d1244dc8e2c6f737391c7d05",
+      "control_dimension": 292,
+      "input_dimension": 293,
+      "evaluated_pairs": 19,
+      "reset_target_speed_fractions": [
+        0.8226785659790039
+      ],
+      "actual_timesteps": 622592
+    },
+    {
+      "condition": "multi_1to5s_w005",
+      "trial": "D",
+      "direction": "X-L",
+      "map_seed": 5,
+      "profile_sha256": "81673668afddc333de1306cdbf86aa380f233241d1244dc8e2c6f737391c7d05",
+      "control_dimension": 292,
+      "input_dimension": 293,
+      "evaluated_pairs": 19,
+      "reset_target_speed_fractions": [
+        0.8408567309379578
+      ],
+      "actual_timesteps": 622592
+    }
+  ]
+}

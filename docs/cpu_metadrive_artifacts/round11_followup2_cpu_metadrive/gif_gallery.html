@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Round 11 追実験②　走行GIF一覧</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f4;color:#172e2c;font:15px/1.45 "Source Sans 3","Yu Gothic UI",Meiryo,system-ui,sans-serif}
+main{max-width:1800px;margin:auto;padding:16px clamp(12px,2vw,28px)}
+h1,h2,p,figure{margin:0}.page-head{display:flex;align-items:baseline;gap:8px 24px;flex-wrap:wrap;padding-bottom:12px}
+h1{font-size:clamp(22px,2.4vw,32px);letter-spacing:-.03em}.page-head p,.group header p,figcaption span{color:#47605b}
+.group{display:grid;grid-template-columns:clamp(112px,10vw,160px) minmax(0,1fr);gap:12px;align-items:start;border-top:1px solid #c2d1cc;padding:8px 0}
+.group header{padding-top:3px}.group h2{font-size:18px}.group header p{font-size:13px;margin-top:3px}
+.clips{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+figure{overflow:hidden;min-width:0;background:#fff;border:1px solid #d1dcd7;border-radius:6px}
+img{display:block;width:100%;height:clamp(100px,calc((100vh - 278px)/4),300px);object-fit:contain;background:#f8faf9}
+figcaption{padding:4px 7px;display:flex;align-items:baseline;gap:2px 8px;flex-wrap:wrap}figcaption strong{font-size:13px}figcaption span{font-size:12px}
+@media(max-width:1000px){.group{grid-template-columns:1fr;gap:5px}.group header{display:flex;align-items:baseline;gap:10px}.group header p{margin:0}.clips{grid-template-columns:repeat(2,minmax(0,1fr))}img{height:auto;aspect-ratio:840/570}}
+@media(max-width:480px){.clips{gap:5px}main{padding:10px 6px}figcaption{display:block}figcaption span{display:block;font-size:11px}.page-head p{font-size:13px}}
+</style></head><body><main>
+<header class="page-head"><h1>Round 11 追実験②　走行GIF一覧</h1><p>目標速度入力なしのCPU対照　最終方策12本（622,592遷移）・学習途中1本</p></header>
+<section class="group" aria-labelledby="group-1">
+<header><h2 id="group-1">1秒先の1点</h2><p>重み0.6</p></header>
+<div class="clips"><figure>
+  <img src="../ppo_round10_cpu_metadrive/standard_1s/A/evaluation/X-R-X-0-roach/episode_0001.gif" alt="1秒先の1点 ・ 重み0.6 ／ 試験A 右折・最終方策（622,592遷移）の走行" loading="eager" width="840" height="570">
+  <figcaption><strong>試験A 右折</strong><span>入口到達・出口未達 ／ 道路外で終了</span></figcaption>
+</figure><figure>
+  <img src="../ppo_round10_cpu_metadrive/standard_1s/A/evaluation/X-L-X-5-roach/episode_0001.gif" alt="1秒先の1点 ・ 重み0.6 ／ 試験A 左折・最終方策（622,592遷移）の走行" loading="eager" width="840" height="570">
+  <figcaption><strong>試験A 左折</strong><span>入口到達・出口未達 ／ 時間切れ</span></figcaption>
+</figure><figure>
+  <img src="../ppo_round10_cpu_metadrive/standard_1s/D/evaluation/X-R-X-0-roach/episode_0001.gif" alt="1秒先の1点 ・ 重み0.6 ／ 試験D 右折・最終方策（622,592遷移）の走行" loading="eager" width="840" height="570">
+  <figcaption><strong>試験D 右折</strong><span>入口未達 ／ 時間切れ</span></figcaption>
+</figure><figure>
+  <img src="../ppo_round10_cpu_metadrive/standard_1s/D/evaluation/X-L-X-5-roach/episode_0001.gif" alt="1秒先の1点 ・ 重み0.6 ／ 試験D 左折・最終方策（622,592遷移）の走行" loading="eager" width="840" height="570">
+  <figcaption><strong>試験D 左折</strong><span>入口未達 ／ 時間切れ</span></figcaption>
+</figure></div>
+</section>
+<section class="group" aria-labelledby="group-2">
+<header><h2 id="group-2">5秒先の1点</h2><p>重み0.02</p></header>
+<div class="clips"><figure>
+  <img src="../ppo_round11_cpu_metadrive/single_5s_w002/A/evaluation/X-R-X-0-roach/episode_0001.gif" alt="5秒先の1点 ・ 重み0.02 ／ 試験A 右折・最終方策（622,592遷移）の走行" loading="eager" width="840" height="570">
+  <figcaption><strong>試験A 右折</strong><span>入口未達 ／ 時間切れ</span></figcaption>
+</figure><figure>
+  <img src="../ppo_round11_cpu_metadrive/single_5s_w002/A/evaluation/X-L-X-5-roach/episode_0001.gif" alt="5秒先の1点 ・ 重み0.02 ／ 試験A 左折・最終方策（622,592遷移）の走行" loading="eager" width="840" height="570">
+  <figcaption><strong>試験A 左折</strong><span>入口未達 ／ 時間切れ</span></figcaption>
+</figure><figure>
+  <img src="../ppo_round11_cpu_metadrive/single_5s_w002/D/evaluation/X-R-X-0-roach/episode_0001.gif" alt="5秒先の1点 ・ 重み0.02 ／ 試験D 右折・最終方策（622,592遷移）の走行" loading="eager" width="840" height="570">
+  <figcaption><strong>試験D 右折</strong><span>入口未達 ／ 時間切れ</span></figcaption>
+</figure><figure>
+  <img src="../ppo_round11_cpu_metadrive/single_5s_w002/D/evaluation/X-L-X-5-roach/episode_0001.gif" alt="5秒先の1点 ・ 重み0.02 ／ 試験D 左折・最終方策（622,592遷移）の走行" loading="eager" width="840" height="570">
+  <figcaption><strong>試験D 左折</strong><span>入口未達 ／ 時間切れ</span></figcaption>
+</figure></div>
+</section>
+<section class="group" aria-labelledby="group-3">
+<header><h2 id="group-3">1〜5秒先の5点</h2><p>重み0.05</p></header>
+<div class="clips"><figure>
+  <img src="../ppo_round11_cpu_metadrive/multi_1to5s_w005/A/evaluation/X-R-X-0-roach/episode_0001.gif" alt="1〜5秒先の5点 ・ 重み0.05 ／ 試験A 右折・最終方策（622,592遷移）の走行" loading="eager" width="840" height="570">
+  <figcaption><strong>試験A 右折</strong><span>入口到達・出口未達 ／ 道路外で終了</span></figcaption>
+</figure><figure>
+  <img src="../ppo_round11_cpu_metadrive/multi_1to5s_w005/A/evaluation/X-L-X-5-roach/episode_0001.gif" alt="1〜5秒先の5点 ・ 重み0.05 ／ 試験A 左折・最終方策（622,592遷移）の走行" loading="eager" width="840" height="570">
+  <figcaption><strong>試験A 左折</strong><span>入口未達 ／ 道路外で終了</span></figcaption>
+</figure><figure>
+  <img src="../ppo_round11_cpu_metadrive/multi_1to5s_w005/D/evaluation/X-R-X-0-roach/episode_0001.gif" alt="1〜5秒先の5点 ・ 重み0.05 ／ 試験D 右折・最終方策（622,592遷移）の走行" loading="eager" width="840" height="570">
+  <figcaption><strong>試験D 右折</strong><span>入口未達 ／ 時間切れ</span></figcaption>
+</figure><figure>
+  <img src="../ppo_round11_cpu_metadrive/multi_1to5s_w005/D/evaluation/X-L-X-5-roach/episode_0001.gif" alt="1〜5秒先の5点 ・ 重み0.05 ／ 試験D 左折・最終方策（622,592遷移）の走行" loading="eager" width="840" height="570">
+  <figcaption><strong>試験D 左折</strong><span>入口未達 ／ 時間切れ</span></figcaption>
+</figure></div>
+</section>
+<section class="group" aria-labelledby="group-4">
+<header><h2 id="group-4">学習途中</h2><p>1〜5秒先の5点 ・ 重み0.05<br>524,288遷移</p></header>
+<div class="clips"><figure>
+  <img src="../ppo_round11_cpu_metadrive/multi_1to5s_w005/D/evaluation/X-L-X-5-roach-00524288/episode_0001.gif" alt="1〜5秒先の5点 ・ 重み0.05 ／ 試験D 左折・学習途中（524,288遷移）の走行" loading="eager" width="840" height="570">
+  <figcaption><strong>試験D 左折</strong><span>車線逸脱を伴って出口通過 ／ 目的地到達</span></figcaption>
+</figure></div>
+</section>
+</main></body></html>

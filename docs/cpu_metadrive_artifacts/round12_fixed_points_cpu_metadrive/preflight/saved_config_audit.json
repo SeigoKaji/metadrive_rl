@@ -1,0 +1,42 @@
+{
+  "matched_trainings": 4,
+  "matched_evaluation_pairs": 76,
+  "cases": [
+    {
+      "trial": "A",
+      "direction": "X-R",
+      "map_seed": 0,
+      "evaluated_pairs": 19,
+      "actual_timesteps": 622592,
+      "control": "/home/kajiseigo/workspace/metadrive_rl/metadrive_rl-main/outputs/ppo_round11_cpu_metadrive/multi_1to5s_w005/A",
+      "candidate": "/home/kajiseigo/workspace/metadrive_rl/metadrive_rl-main/outputs/round12_fixed_points_cpu_metadrive/multi_1to5s_w005/A"
+    },
+    {
+      "trial": "A",
+      "direction": "X-L",
+      "map_seed": 5,
+      "evaluated_pairs": 19,
+      "actual_timesteps": 622592,
+      "control": "/home/kajiseigo/workspace/metadrive_rl/metadrive_rl-main/outputs/ppo_round11_cpu_metadrive/multi_1to5s_w005/A",
+      "candidate": "/home/kajiseigo/workspace/metadrive_rl/metadrive_rl-main/outputs/round12_fixed_points_cpu_metadrive/multi_1to5s_w005/A"
+    },
+    {
+      "trial": "D",
+      "direction": "X-R",
+      "map_seed": 0,
+      "evaluated_pairs": 19,
+      "actual_timesteps": 622592,
+      "control": "/home/kajiseigo/workspace/metadrive_rl/metadrive_rl-main/outputs/ppo_round11_cpu_metadrive/multi_1to5s_w005/D",
+      "candidate": "/home/kajiseigo/workspace/metadrive_rl/metadrive_rl-main/outputs/round12_fixed_points_cpu_metadrive/multi_1to5s_w005/D"
+    },
+    {
+      "trial": "D",
+      "direction": "X-L",
+      "map_seed": 5,
+      "evaluated_pairs": 19,
+      "actual_timesteps": 622592,
+      "control": "/home/kajiseigo/workspace/metadrive_rl/metadrive_rl-main/outputs/ppo_round11_cpu_metadrive/multi_1to5s_w005/D",
+      "candidate": "/home/kajiseigo/workspace/metadrive_rl/metadrive_rl-main/outputs/round12_fixed_points_cpu_metadrive/multi_1to5s_w005/D"
+    }
+  ]
+}
