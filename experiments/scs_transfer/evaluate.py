@@ -97,8 +97,10 @@ class Case:
             speed_reward_mode=saved.get("speed_reward_mode", "legacy"),
             road_speed_limit_kmh=saved.get("road_speed_limit_kmh"),
             start_lane_observation=saved.get("start_lane_observation", False),
+            target_speed_observation=saved.get("target_speed_observation", False),
             progress_reward_mode=saved.get("progress_reward_mode", "current_lane"),
             arrival_reward_enabled=saved.get("arrival_reward_enabled", True),
+            arrival_reward_mode=saved.get("arrival_reward_mode"),
         )
 
     def metadata(self, root: Path) -> dict[str, Any]:
@@ -116,10 +118,13 @@ class Case:
             **({"road_speed_limit_kmh": self.training_environment["road_speed_limit_kmh"]}
                if "road_speed_limit_kmh" in self.training_environment else {}),
             **({"start_lane_observation": True} if self.training_environment.get("start_lane_observation") else {}),
+            **({"target_speed_observation": True} if self.training_environment.get("target_speed_observation") else {}),
             **({"progress_reward_mode": self.training_environment["progress_reward_mode"]}
                if "progress_reward_mode" in self.training_environment else {}),
             **({"arrival_reward_enabled": False} if not self.training_environment.get("arrival_reward_enabled", True)
                else {}),
+            **({"arrival_reward_mode": self.training_environment["arrival_reward_mode"]}
+               if "arrival_reward_mode" in self.training_environment else {}),
             **({"target_lane_number": self.target_lane_number, "profile_sha256": self.profile_sha256,
                 "x_timesteps": self.x_timesteps}
                if self.target_lane_number is not None else {}),
@@ -293,6 +298,9 @@ def _record(
         record["route_point_clipped"] = lookahead["route_point_clipped"]
     if "speed_reward_mode" in case.training_environment:
         record["speed_reward_details"] = measured["speed_reward_details"]
+    if "target_speed_observation" in measured:
+        record["target_speed_observation"] = measured["target_speed_observation"]
+        record["target_speed_observation_skip_reason"] = measured.get("target_speed_observation_skip_reason")
     if case.training_environment.get("progress_reward_mode") == "target_route":
         record["progress_reward_details"] = measured["progress_reward_details"]
     if "road_speed_limit_kmh" in case.training_environment:
@@ -514,6 +522,7 @@ def _evaluate(case: Case, root: Path, *, record_media: bool) -> dict[str, Any]:
     action_space_type = _action_space_type()
     progress_reward_mode = metadata.get("progress_reward_mode", "current_lane")
     arrival_reward_enabled = metadata.get("arrival_reward_enabled", True)
+    arrival_reward_mode = metadata.get("arrival_reward_mode")
     cached_metrics = None
     if destination.is_file():
         existing = json.loads(destination.read_text(encoding="utf-8"))
@@ -522,6 +531,7 @@ def _evaluate(case: Case, root: Path, *, record_media: bool) -> dict[str, Any]:
                 and existing.get("action_space_type", "Discrete") == action_space_type
                 and existing.get("progress_reward_mode", "current_lane") == progress_reward_mode
                 and existing.get("arrival_reward_enabled", True) is arrival_reward_enabled
+                and existing.get("arrival_reward_mode") == arrival_reward_mode
                 and all(existing.get(k) == v for k, v in metadata.items())
                 and (root / existing["step_trace"]).is_file()):
             if not record_media or all(existing[k] and (root / existing[k]).is_file()

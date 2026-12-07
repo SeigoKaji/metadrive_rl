@@ -7,7 +7,8 @@ import pytest
 from experiments.scs_transfer import run_round11
 
 
-def test_round11_runs_all_twenty_cases_with_the_frozen_comparison_profiles(tmp_path, monkeypatch):
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_round11_runs_all_twenty_cases_with_the_frozen_comparison_profiles(tmp_path, monkeypatch, device):
     calls = []
     weights = {
         "standard_1s": 0.6, "single_5s_w060": 0.6, "multi_1to5s_w060": 0.6,
@@ -24,26 +25,32 @@ def test_round11_runs_all_twenty_cases_with_the_frozen_comparison_profiles(tmp_p
         common = ("--model", direction, "--trial", trial, "--comparison-condition", name)
         if phase == "train":
             assert module == "run_round11"
-            assert options == (*common, "--train-case", "--resume")
+            expected_options = (*common, "--train-case", "--resume")
+            if device == "cpu":
+                expected_options += ("--device", "cpu")
         else:
             assert module == "round10_matrix_evaluate"
-            assert options == (*common, "--budget", "600000")
+            expected_options = (*common, "--budget", "600000")
+            if device == "cpu":
+                expected_options += ("--training-device", "cpu")
+        assert options == expected_options
         variant = name.rsplit("_w", 1)[0]
         if name == "standard_1s":
             archive = run_round11.ROUND10_PROFILE_ARCHIVE
         else:
             archive = run_round11.ROUND10_ARCHIVE / "ppo_round10_time_lookahead" / variant / "input_profile.toml"
         expected = tomllib.loads(archive.read_text(encoding="utf-8"))
-        expected["training"]["device"] = "cuda"
+        expected["training"]["device"] = device
         expected["lookahead"]["prediction_reward_weight"] = weights[name]
         assert tomllib.loads(profile.read_text(encoding="utf-8")) == expected
         calls.append((phase, name, trial, direction))
 
     monkeypatch.setattr(run_round11, "_command", record)
-    monkeypatch.setattr(run_round11, "_check_cuda", lambda: None)
+    cuda_checks = []
+    monkeypatch.setattr(run_round11, "_check_cuda", lambda: cuda_checks.append(True))
     monkeypatch.setattr(sys, "argv", [
         "run_round11", "--standard-root", str(standard_root), "--lookahead-root", str(lookahead_root),
-        "--resume",
+        "--device", device, "--jobs", "4", "--resume",
     ])
     run_round11.main()
 
@@ -52,6 +59,27 @@ def test_round11_runs_all_twenty_cases_with_the_frozen_comparison_profiles(tmp_p
     assert len(calls) == 40
     assert set(calls[:20]) == {("train", *case) for case in expected}
     assert set(calls[20:]) == {("evaluate", *case) for case in expected}
+    assert cuda_checks == ([True] if device == "cuda" else [])
+
+
+def test_round11_cpu_worker_uses_metadrive_arrival_reward(tmp_path, monkeypatch):
+    name = "multi_1to5s_w005"
+    worker_root = tmp_path / name / "D"
+    worker_root.mkdir(parents=True)
+    condition = run_round11.CONDITIONS[name]
+    (worker_root / "input_profile.toml").write_bytes(run_round11._profile(condition, "cpu"))
+    calls = []
+    monkeypatch.setattr(run_round11, "_train_configured_case", lambda *args, **kwargs: calls.append((args, kwargs)))
+    monkeypatch.setattr(sys, "argv", [
+        "run_round11", "--train-case", "--output-root", str(worker_root), "--device", "cpu",
+        "--comparison-condition", name, "--trial", "D", "--model", "X-L", "--resume",
+    ])
+
+    run_round11.main()
+
+    assert calls == [((worker_root, "X-L", "D", condition.observation_dim), {
+        "smoke": False, "resume": True, "prediction_weight": 0.05, "device": "cpu", "arrival_reward_mode": "metadrive",
+    })]
 
 
 @pytest.mark.parametrize("name", ["single_5s_w002", "multi_1to5s_w005"])

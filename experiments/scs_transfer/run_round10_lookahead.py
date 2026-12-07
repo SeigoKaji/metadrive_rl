@@ -77,38 +77,50 @@ def _check_cuda() -> None:
 
 def _train_configured_case(
     root: Path, direction: str, trial: str, observation_dim: int, *,
-    smoke: bool, resume: bool, prediction_weight: float = 0.6,
+    smoke: bool, resume: bool, prediction_weight: float = 0.6, device: str = "cuda",
+    arrival_reward_mode: str | None = None,
+    target_speed_observation: bool = False,
 ) -> None:
     os.environ["SCS_TRANSFER_PROFILE"] = str(root / "input_profile.toml")
     from .environment import env_description
     from .train import ROUND6_SMOKE_ROLLOUT_STEPS
 
-    description = env_description("X", (MAP_SEEDS[direction],), 0, **ENVIRONMENT_OPTIONS)
+    environment_options = dict(ENVIRONMENT_OPTIONS)
+    if arrival_reward_mode is not None:
+        environment_options.update(arrival_reward_enabled=True, arrival_reward_mode=arrival_reward_mode)
+    if target_speed_observation:
+        environment_options["target_speed_observation"] = True
+    description = env_description("X", (MAP_SEEDS[direction],), 0, **environment_options)
     if description["observation_space"]["shape"] != [observation_dim]:
         raise ValueError(f"{root}: expected {observation_dim} observation values")
     _train(root / "roach", direction, REQUESTED_TIMESTEPS, resume=resume, smoke=smoke, trial=trial,
-           require_cuda=True, expected_prediction_reward_weight=prediction_weight, **ENVIRONMENT_OPTIONS)
+           require_cuda=device == "cuda", expected_prediction_reward_weight=prediction_weight, **environment_options)
 
     directory = root / "roach" / direction
     config = json.loads((directory / "effective_config.json").read_text())
     summary = json.loads((directory / "training_summary.json").read_text())
-    devices = json.loads((directory / "training_devices.json").read_text())
     initialization = json.loads((directory / "initialization.json").read_text())
     n_steps = ROUND6_SMOKE_ROLLOUT_STEPS if smoke else N_STEPS
     rollout = NUM_ENVS * n_steps
     checkpoints = [rollout, 2 * rollout] if smoke else list(CHECKPOINTS)
     if (config["trial"] != trial or config["ppo"]["num_envs"] != NUM_ENVS or config["ppo"]["n_steps"] != n_steps
-            or config["ppo"]["rl_seed"] != 0 or config["ppo"]["device"].split(":")[0] != "cuda"
+            or config["ppo"]["rl_seed"] != 0 or config["ppo"]["device"].split(":")[0] != device
             or config["condition"]["pretrained"] or config["condition"]["speed_kmh"] != 0
             or config["condition"]["requested_total_timesteps"] != REQUESTED_TIMESTEPS
-            or config["environment"].get("arrival_reward_enabled") is not False
+            or config["environment"].get("arrival_reward_enabled", True) is not environment_options["arrival_reward_enabled"]
+            or config["environment"].get("arrival_reward_mode") != arrival_reward_mode
+            or config["environment"].get("target_speed_observation", False) is not target_speed_observation
+            or config["environment"]["observation_space"]["shape"] != [observation_dim]
             or config["environment"]["lookahead"]["prediction_reward_weight"] != prediction_weight
             or initialization["timesteps"] != 0 or initialization["optimizer_state_entries"] != 0
             or initialization["source_model_sha256"] is not None
-            or devices["adam_moments"] != [devices["policy_parameters"]]
-            or not devices["policy_parameters"].startswith("cuda:")
             or summary["status"] != "success" or summary["checkpoints"] != checkpoints):
-        raise RuntimeError(f"{directory}: completed run differs from the requested CUDA experiment")
+        raise RuntimeError(f"{directory}: completed run differs from the requested {device} experiment")
+    if device == "cuda":
+        devices = json.loads((directory / "training_devices.json").read_text())
+        if (devices["adam_moments"] != [devices["policy_parameters"]]
+                or not devices["policy_parameters"].startswith("cuda:")):
+            raise RuntimeError(f"{directory}: expected CUDA policy parameters and Adam moments")
 
 
 def _train_case(root: Path, direction: str, trial: str, variant: str, *, smoke: bool, resume: bool) -> None:

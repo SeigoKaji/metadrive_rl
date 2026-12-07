@@ -1,4 +1,4 @@
-"""Publish the 20 arrival-reward-off models and their matched evaluations."""
+"""Report all 20 Round 10 and 11 models and their matched evaluations."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 from dataclasses import dataclass
 from hashlib import file_digest, sha256
 from math import ceil
+from os.path import relpath
 from pathlib import Path
 from statistics import median
 from urllib.parse import quote
@@ -23,6 +24,7 @@ from .round10_matrix_report import Run, _brake_before_entry, _goal_in_lane, _tur
 from .round10_report import _entry_speeds, _outcome_flags, _page
 from .run_round9 import TARGET_LANES
 from .run_round11 import CONDITIONS as TRAINING_CONDITIONS
+from .run_round11 import CPU_LOOKAHEAD_OUTPUT, CPU_STANDARD_OUTPUT
 from .run_round11 import LOOKAHEAD_OUTPUT as DEFAULT_ROOT
 from .run_round11 import STANDARD_OUTPUT as DEFAULT_BASELINE
 from .telemetry import STOP_SECONDS, STOP_SPEED_KMH
@@ -30,6 +32,8 @@ from .telemetry import STOP_SECONDS, STOP_SPEED_KMH
 
 DEFAULT_HTML = PROJECT / "docs/round11_report.html"
 DEFAULT_ASSETS = PROJECT / "docs/round11_artifacts"
+CPU_HTML = PROJECT / "outputs/round11_metadrive_report.html"
+CPU_PROGRESS_HTML = PROJECT / "outputs/round11_metadrive_progress.html"
 
 
 @dataclass(frozen=True)
@@ -88,7 +92,18 @@ def _require_fields(data: dict, expected: dict, path: Path) -> None:
         raise ValueError(f"{path}: 不一致の項目 {', '.join(differences)}")
 
 
-def _load_record(root: Path, condition: Condition, trial: str, direction: str) -> Record:
+def _require_arrival_settings(data: dict, path: Path, training_device: str) -> None:
+    if training_device == "cpu":
+        _require_fields(data, {"arrival_reward_mode": "metadrive"}, path)
+        if data.get("arrival_reward_enabled", True) is not True:
+            raise ValueError(f"{path}: MetaDrive標準の到達報酬が有効な設定が必要です")
+    else:
+        _require_fields(data, {"arrival_reward_enabled": False}, path)
+        if data.get("arrival_reward_mode") is not None:
+            raise ValueError(f"{path}: 到着報酬オフの設定が必要です")
+
+
+def _load_record(root: Path, condition: Condition, trial: str, direction: str, training_device: str) -> Record:
     run_root = root / condition.name / trial
     directory = run_root / "roach" / direction
     path = directory / "effective_config.json"
@@ -107,13 +122,16 @@ def _load_record(root: Path, condition: Condition, trial: str, direction: str) -
     seed = MAP_SEEDS[direction]
     _require_fields(config, {"trial": trial, "smoke": False, "requested_total_timesteps": REQUESTED_TIMESTEPS}, path)
     _require_fields(config["transfer"], {"source_model_sha256": None}, path)
-    _require_fields(env, {"arrival_reward_enabled": False, "map_name": "X", "scenario_seeds": [seed],
+    _require_arrival_settings(env, path, training_device)
+    _require_fields(env, {"map_name": "X", "scenario_seeds": [seed],
                           "spawn_speed_kmh": 0, "road_speed_limit_kmh": 60, "speed_reward_reference_kmh": 60,
                           "start_lane_observation": True, "progress_reward_mode": "target_route",
                           "speed_reward_mode": "roach"}, path)
     _require_fields(env["observation_space"], {"shape": [condition.observation_dim]}, path)
     _require_fields(env["route_points"], {"distances_m": [5, 25, 50, 75, 100]}, path)
     _require_fields(host, {"speed_reward": 0.1}, path)
+    if training_device == "cpu":
+        _require_fields(host, {"success_reward": 10.0, "out_of_road_penalty": 200.0}, path)
     _require_fields(host["vehicle_config"], {"max_speed_km_h": 80.0}, path)
     _require_fields(lookahead, {
         "lookahead_time_s": condition.horizons[-1], "prediction_reward_enabled": True,
@@ -130,8 +148,8 @@ def _load_record(root: Path, condition: Condition, trial: str, direction: str) -
         "learning_rate_final": settings.final_learning_rate,
         "learning_rate_schedule": "linear_by_rollout" if trial == "D" else "constant",
     }, path)
-    if ppo["device"].split(":")[0] != "cuda":
-        raise ValueError(f"{path}: GPUで学習した設定が必要です")
+    if ppo["device"].split(":")[0] != training_device:
+        raise ValueError(f"{path}: 学習デバイスは {training_device} が必要です")
     profile = run_root / "input_profile.toml"
     if not profile.is_file():
         profile = run_root.parent / profile.name
@@ -143,12 +161,13 @@ def _load_record(root: Path, condition: Condition, trial: str, direction: str) -
         init_path = directory / "initialization.json"
         _require_fields(read_json(init_path), {"source_model_sha256": None, "rl_seed": 0, "timesteps": 0,
                                               "optimizer_state_entries": 0}, init_path)
-        devices_path = directory / "training_devices.json"
-        devices = read_json(devices_path)
-        device = devices.get("policy_parameters", "")
-        if (not device.startswith("cuda:") or devices.get("adam_moments") != [device]
-                or devices.get("sampled_rollout_batches", "").split(":")[0] != "cuda"):
-            raise ValueError(f"{devices_path}: GPU上での学習を確認できません")
+        if training_device == "cuda":
+            devices_path = directory / "training_devices.json"
+            devices = read_json(devices_path)
+            device = devices.get("policy_parameters", "")
+            if (not device.startswith("cuda:") or devices.get("adam_moments") != [device]
+                    or devices.get("sampled_rollout_batches", "").split(":")[0] != "cuda"):
+                raise ValueError(f"{devices_path}: GPU上での学習を確認できません")
 
     for step in CHECKPOINTS:
         final = step == CHECKPOINTS[-1]
@@ -158,14 +177,15 @@ def _load_record(root: Path, condition: Condition, trial: str, direction: str) -
         result = read_json(result_path)
         if not result:
             continue
+        _require_arrival_settings(result, result_path, training_device)
         _require_fields(result, {
             "status": "success", "case_id": case_id, "x_timesteps": step, "trial": trial, "map_seed": seed,
             "target_lane_number": TARGET_LANES[direction], "evaluation_initial_speed_kmh": 0,
             "evaluation_episodes": 1, "deterministic": True,
-            "requested_total_timesteps": REQUESTED_TIMESTEPS, "arrival_reward_enabled": False,
+            "requested_total_timesteps": REQUESTED_TIMESTEPS,
             "experiment_round": condition.experiment_round, "comparison_condition": condition.name,
             "lookahead_variant": condition.variant, "prediction_horizons_s": list(condition.horizons),
-            "prediction_reward_weight": condition.prediction_weight, "training_device": "cuda",
+            "prediction_reward_weight": condition.prediction_weight, "training_device": training_device,
             "evaluation_device": "cpu", "profile_sha256": env["source"]["sha256"],
         }, result_path)
         ledger = read_json(directory / "checkpoints" / f"{step:08d}.json")
@@ -179,6 +199,9 @@ def _load_record(root: Path, condition: Condition, trial: str, direction: str) -
                     for row in rows
                 )):
             raise ValueError(f"{result_path}: 評価ログが設定またはチェックポイントと一致しません")
+        episode = result["episodes"][0]
+        if training_device == "cpu" and episode["termination_reason"] in ("success", "wrong_lane_arrival"):
+            _require_fields(rows[-1], {"reward_terminal": 10.0, "reward_total": 10.0}, result_path)
         measurements = [{key: row[key] for key in TRACE_FIELDS} for row in rows]
         run.evaluations[step] = Evaluation(result_path, result, measurements)
     return record
@@ -216,10 +239,12 @@ def _need_asset(run: Run, evaluation: Evaluation, key: str) -> Path:
     return path
 
 
-def _check_complete(run: Run) -> None:
+def _check_complete(run: Run, training_device: str) -> None:
     if run.training_status != "success" or len(run.evaluations) != len(CHECKPOINTS) or run.final is None:
         raise ValueError(f"{run.directory}: 学習と全19時点の評価が必要です")
     for filename in RUN_FILES:
+        if filename == "training_devices.json" and training_device == "cpu":
+            continue
         if not (run.directory / filename).is_file():
             raise ValueError(f"{run.directory / filename}: 学習の記録がありません")
     for key in ("gif", "trajectory_plot", "timeseries_plot", "step_trace"):
@@ -268,7 +293,22 @@ def _metrics(evaluations: list[Evaluation]) -> list[str]:
     return [*(f"{count}/{size}" for count in counts), f"{brakes.count(True)}/{reached}" if reached else "—", speeds]
 
 
-def _gif_gallery(records: list[Record], assets: ReportAssets) -> str:
+def _checkpoint_goal_gifs(records: list[Record], assets: ReportAssets) -> str:
+    links = []
+    for record in records:
+        for step, evaluation in record.run.evaluations.items():
+            if step == CHECKPOINTS[-1] or not evaluation.episode["success"]:
+                continue
+            gif = local_path(record.run.root, evaluation.result.get("gif"))
+            if gif is not None:
+                label = f"{record.condition.label} · {record.label} · {step:,}遷移"
+                links.append(f"<li>{assets.link(gif, label)}</li>")
+    if not links:
+        return ""
+    return "<h3>学習途中で指定車線にゴールした走行</h3><ul>" + "".join(links) + "</ul>"
+
+
+def _gif_gallery(records: list[Record], assets: ReportAssets, *, include_checkpoint_goals: bool = False) -> str:
     parts = []
     for condition in CONDITIONS:
         cards = []
@@ -277,7 +317,7 @@ def _gif_gallery(records: list[Record], assets: ReportAssets) -> str:
             if record.condition != condition or final is None:
                 continue
             gif = _need_asset(record.run, final, "gif")
-            source = quote(assets._published_path(gif).relative_to(assets.html.parent).as_posix())
+            source = quote(Path(relpath(assets._published_path(gif), assets.html.parent)).as_posix())
             speed, _ = _entry_speeds(final)
             speed_text = f"進入速度 {_number(speed, 1)} km/h" if speed is not None else "旋回進入なし"
             caption = f"<strong>{escaped(record.label)}</strong><br>{escaped(speed_text)} · {escaped(final.outcome)}"
@@ -290,7 +330,9 @@ def _gif_gallery(records: list[Record], assets: ReportAssets) -> str:
         cards_html = '<div class="media-grid">' + "".join(cards) + '</div>' if cards else paragraph("最終評価待ち")
         parts.append(heading + cards_html)
     selectors = " · ".join(f'<a href="#gif-{c.name}">{escaped(c.label)}</a>' for c in CONDITIONS)
-    return section("gifs", "最終モデルの走行GIF", paragraph(
+    checkpoint_goals = _checkpoint_goal_gifs(records, assets) if include_checkpoint_goals else ""
+    title = "走行GIF" if checkpoint_goals else "最終モデルの走行GIF"
+    return section("gifs", title, checkpoint_goals + paragraph(
         "各組み合わせの最終評価を掲載します。画像を選ぶと元のGIFを開けます。"
     ) + f'<nav aria-label="先読み条件でGIFを選ぶ">{selectors}</nav>' + "".join(parts))
 
@@ -367,20 +409,31 @@ def _logs(records: list[Record], assets: ReportAssets) -> str:
     return section("logs", "各時点の評価ログ", "".join(parts))
 
 
-def _settings(records: list[Record], assets: ReportAssets) -> str:
+def _settings(records: list[Record], assets: ReportAssets, training_device: str) -> str:
     rows = []
     for condition in CONDITIONS:
         root = next(record.run.root.parent for record in records if record.condition == condition)
-        profile = assets.link(root / "input_profile.toml", "入力TOML")
+        profile_path = root / "input_profile.toml" if assets.directory is not None else _profile_path(root)
+        profile = assets.link(profile_path, "入力TOML")
         rows.append(_values(
             f"Round {condition.experiment_round}", condition.title, condition.prediction_weight,
             condition.observation_dim, f"±{condition.normalization_m:g} m",
         ) + [profile])
+    if training_device == "cpu":
+        training_settings = (
+            "MetaDrive標準の到達報酬を使用します。衝突や道路逸脱を伴わない到達は車線を問わず+10、道路逸脱は−200です。"
+            "初速0 km/h、学習シード0から個別に学習します。"
+            "指定60万ステップに対し実学習量は各622,592遷移です。学習と評価はCPUで行います。"
+        )
+    else:
+        training_settings = (
+            "全モデルで到着報酬を無効にし、初速0 km/h、学習シード0から個別に学習しました。"
+            "指定60万ステップに対し実学習量は各622,592遷移です。学習はGPU、評価はCPUで行いました。"
+        )
     return section("conditions", "実験条件", table(
         ("ラウンド", "先読み", "予測報酬の重み", "入力次元", "時間先読み点の正規化幅", "設定"), rows,
     ) + paragraph(
-        "全モデルで到着報酬を無効にし、初速0 km/h、学習シード0から個別に学習しました。"
-        "指定60万ステップに対し実学習量は各622,592遷移です。学習はGPU、評価はCPUで行いました。"
+        training_settings +
         "制限速度は60 km/h、車両最高速度は80 km/hです。Roach速度報酬と横加速度ペナルティの重みは各0.1です。"
         "横加速度ペナルティは1秒先を参照し、5点版の予測報酬は有効な時点の平均を使います。"
     ) + paragraph(
@@ -391,38 +444,46 @@ def _settings(records: list[Record], assets: ReportAssets) -> str:
     ))
 
 
+def _profile_path(root: Path) -> Path:
+    profiles = [path for trial in PPO_TRIALS if (path := root / trial / "input_profile.toml").is_file()]
+    if not profiles:
+        return root / "input_profile.toml"
+    first, *others = profiles
+    profile = first.read_bytes()
+    if any(path.read_bytes() != profile for path in others):
+        raise ValueError(f"{root}: 試験A・Dのプロファイルが異なります")
+    return first
+
+
 def _publish(records: list[Record], assets: ReportAssets) -> None:
     for record in records:
         assets.publish_run(record.run)
     for condition in CONDITIONS:
         run_root = next(record.run.root.parent for record in records if record.condition == condition)
-        model_profiles = [path for trial in PPO_TRIALS if (path := run_root / trial / "input_profile.toml").is_file()]
-        if model_profiles:
-            profile = model_profiles[0].read_bytes()
-            if any(path.read_bytes() != profile for path in model_profiles[1:]):
-                raise ValueError(f"{run_root}: 試験A・Dのプロファイルが異なります")
-        else:
-            model_profiles = [run_root / "input_profile.toml"]
-        _copy(model_profiles[0], assets._published_path(run_root / "input_profile.toml"))
+        _copy(_profile_path(run_root), assets._published_path(run_root / "input_profile.toml"))
 
 
-def write_report(root: Path, baseline_root: Path, destination: Path, assets_dir: Path, *, partial: bool = False) -> None:
-    if assets_dir.parent != destination.parent:
+def write_report(
+    root: Path, baseline_root: Path, destination: Path, assets_dir: Path | None, *,
+    partial: bool = False, training_device: str = "cuda",
+) -> None:
+    if assets_dir is not None and assets_dir.parent != destination.parent:
         raise ValueError("公開用フォルダーはHTMLと同じフォルダー内に置いてください")
-    if partial and (destination == DEFAULT_HTML or assets_dir == DEFAULT_ASSETS):
-        raise ValueError("途中経過のHTMLと添付ファイルには公開版と別の出力先を指定してください")
+    if (partial or training_device == "cpu") and (destination == DEFAULT_HTML or assets_dir == DEFAULT_ASSETS):
+        raise ValueError("途中経過やCPU版には公開済みのGPU版と別の出力先を指定してください")
     roots = (baseline_root, root)
     records = [
-        _load_record(baseline_root if condition.experiment_round == 10 else root, condition, trial, direction)
+        _load_record(baseline_root if condition.experiment_round == 10 else root, condition, trial, direction, training_device)
         for condition in CONDITIONS for trial in PPO_TRIALS for direction in DIRECTIONS
     ]
     _check_settings(records)
     if not partial:
         for record in records:
-            _check_complete(record.run)
+            _check_complete(record.run, training_device)
 
     assets = ReportAssets(destination, assets_dir, dict.fromkeys(roots, ""))
-    _publish(records, assets)
+    if assets_dir is not None:
+        _publish(records, assets)
     completed = sum(len(record.run.evaluations) == len(CHECKPOINTS) for record in records)
     evaluated = sum(len(record.run.evaluations) for record in records)
     status = paragraph(f"全{len(records)}モデルのうち{completed}モデルの評価が完了。決定論評価は{evaluated}/{len(records) * len(CHECKPOINTS)}走です。")
@@ -439,21 +500,35 @@ def write_report(root: Path, baseline_root: Path, destination: Path, assets_dir:
         "学習中のゴールは、PPOが探索しながら集めた走行での集計です。",
         note=True,
     ))
-    body = _gif_gallery(records, assets) + _evaluation_tables(records) + final + _settings(records, assets) + _logs(records, assets)
-    _write_text(destination, _page("Round 10・11　時間先読みと予測報酬の比較", nav, body, status))
+    body = _gif_gallery(records, assets, include_checkpoint_goals=training_device == "cpu")
+    body += _evaluation_tables(records) + final
+    body += _settings(records, assets, training_device) + _logs(records, assets)
+    title = "Round 10・11　時間先読みと予測報酬の比較"
+    if training_device == "cpu":
+        title += "（MetaDrive標準の到達報酬・CPU）"
+    _write_text(destination, _page(title, nav, body, status))
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
-    parser.add_argument("--baseline-root", type=Path, default=DEFAULT_BASELINE)
-    parser.add_argument("--html", type=Path, default=DEFAULT_HTML)
+    parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda", help="Select the training collection")
+    parser.add_argument("--root", type=Path)
+    parser.add_argument("--baseline-root", type=Path)
+    parser.add_argument("--html", type=Path)
     parser.add_argument("--assets-dir", type=Path, help="Set the folder beside the report for published assets")
     parser.add_argument("--partial", action="store_true", help="Show in-progress evaluations")
     args = parser.parse_args()
-    destination = args.html.resolve()
-    assets = args.assets_dir.resolve() if args.assets_dir is not None else destination.parent / DEFAULT_ASSETS.name
-    write_report(args.root.resolve(), args.baseline_root.resolve(), destination, assets, partial=args.partial)
+    if args.device == "cpu":
+        root, baseline = CPU_LOOKAHEAD_OUTPUT, CPU_STANDARD_OUTPUT
+        html = CPU_PROGRESS_HTML if args.partial else CPU_HTML
+    else:
+        root, baseline, html = DEFAULT_ROOT, DEFAULT_BASELINE, DEFAULT_HTML
+    destination = (args.html or html).resolve()
+    assets = args.assets_dir
+    if assets is None and args.device == "cuda":
+        assets = destination.parent / DEFAULT_ASSETS.name
+    write_report((args.root or root).resolve(), (args.baseline_root or baseline).resolve(), destination,
+                 assets.resolve() if assets is not None else None, partial=args.partial, training_device=args.device)
 
 
 if __name__ == "__main__":

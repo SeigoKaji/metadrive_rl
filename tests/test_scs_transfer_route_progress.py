@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from dataclasses import replace
+import json
 import math
 
 import numpy as np
@@ -142,12 +143,13 @@ def test_target_route_changes_only_the_progress_term(continuous_five_point_profi
 
 
 @pytest.mark.parametrize(
-    "target_lane, out_of_road, old_reward, new_reward, success",
-    [(True, False, 10.0, 0.0, True), (False, False, -200.0, 0.0, False),
-     (True, True, -200.0, -200.0, False), (False, True, -200.0, -200.0, False)],
+    "target_lane, out_of_road, legacy_reward, neutral_reward, metadrive_reward, success",
+    [(True, False, 10.0, 0.0, 10.0, True), (False, False, -200.0, 0.0, 10.0, False),
+     (True, True, -200.0, -200.0, -200.0, False), (False, True, -200.0, -200.0, -200.0, False)],
 )
-def test_arrival_reward_toggle_preserves_terminal_classification(
-    continuous_five_point_profile, monkeypatch, target_lane, out_of_road, old_reward, new_reward, success,
+def test_arrival_reward_modes_preserve_terminal_classification(
+    continuous_five_point_profile, monkeypatch, target_lane, out_of_road, legacy_reward, neutral_reward,
+    metadrive_reward, success,
 ):
     options = {
         "speed_reward_mode": "roach", "road_speed_limit_kmh": 60.0, "start_lane_observation": True,
@@ -157,10 +159,18 @@ def test_arrival_reward_toggle_preserves_terminal_classification(
     revised = environment.env_description("X", (5,), 0, arrival_reward_enabled=False, **options)
     assert revised.pop("arrival_reward_enabled") is False
     assert revised == saved
+    metadrive = environment.env_description("X", (5,), 0, arrival_reward_mode="metadrive", **options)
+    assert metadrive.pop("arrival_reward_mode") == "metadrive"
+    assert metadrive == saved
 
     moving_rewards = []
-    for enabled, expected_reward in ((True, old_reward), (False, new_reward)):
-        with closing(environment.make_env("X", (5,), 0, arrival_reward_enabled=enabled, **options)) as env:
+    reward_modes = (
+        ({}, legacy_reward),
+        ({"arrival_reward_enabled": False}, neutral_reward),
+        ({"arrival_reward_mode": "metadrive"}, metadrive_reward),
+    )
+    for arrival_options, expected_reward in reward_modes:
+        with closing(environment.make_env("X", (5,), 0, **arrival_options, **options)) as env:
             env.reset()
             _, move_reward, terminated, truncated, _ = env.step(np.array([0.0, 0.5], dtype=np.float32))
             assert not terminated and not truncated
@@ -182,4 +192,26 @@ def test_arrival_reward_toggle_preserves_terminal_classification(
                 "progress": 0.0, "speed": 0.0, "prediction": 0.0, "lateral_accel": 0.0,
                 "terminal": expected_reward,
             }
-    assert moving_rewards[0] == moving_rewards[1]
+    assert moving_rewards == [moving_rewards[0]] * len(reward_modes)
+
+
+def test_metadrive_arrival_mode_round_trips_through_training_and_evaluation(continuous_five_point_profile, tmp_path):
+    from experiments.scs_transfer.evaluate import Case
+    from experiments.scs_transfer.train import Condition, _read_speed_compatible_config, _training_env
+
+    mode = {"arrival_reward_mode": "metadrive"}
+    condition = Condition("X-L", "X", (5,), 0, 600_000)
+    description = environment.env_description("X", (5,), 0, **mode)
+    config = tmp_path / "effective_config.json"
+    config.write_text(json.dumps({"environment": description}), encoding="utf-8")
+    assert _read_speed_compatible_config(config, **mode)["environment"] == description
+    with pytest.raises(ValueError, match="Arrival reward mode differs"):
+        _read_speed_compatible_config(config)
+
+    with closing(_training_env(condition, 0, 0, {}, **mode)) as env:
+        assert env.unwrapped.arrival_reward_mode == "metadrive"
+
+    case = Case("X-L", "X", 5, 0, "comparison_x", tmp_path / "final.zip", 0, 0, condition=condition)
+    assert case.metadata(tmp_path)["arrival_reward_mode"] == "metadrive"
+    with closing(case.make_env()) as env:
+        assert env.unwrapped.arrival_reward_mode == "metadrive"

@@ -42,7 +42,7 @@ from .adapter import (
 )
 from .checkpoint import LOOKAHEAD_DEFAULTS, resolve_lookahead_config
 from .geometry import (
-    NORMALIZATION_DISTANCE_M, ROUTE_POINT_FEATURE_DIM, ReferencePath, RoutePointFeatures,
+    NORMALIZATION_DISTANCE_M, ROUTE_POINT_DISTANCES_M, ReferencePath, RoutePointFeatures,
     normalize_preview_value, pp_penalty_result,
 )
 from .prediction import MotionState, PredictionEpisodeMetrics, PredictionResult, prediction_penalty
@@ -706,6 +706,7 @@ class LookaheadEnv(gym.Wrapper):
         max_lateral_accel: float = LOOKAHEAD_DEFAULTS["max_lateral_accel"],
         lateral_accel_weight: float = LOOKAHEAD_DEFAULTS["lateral_accel_weight"],
         route_points_enabled: bool = False,
+        route_point_distances_m: Sequence[float] | None = None,
         applied_action_reader: AppliedActionReader | None = None,
         applied_steering_reader: AppliedSteeringReader | None = None,
         dt_reader: DtReader | None = None,
@@ -732,6 +733,8 @@ class LookaheadEnv(gym.Wrapper):
             "prediction_reward_weight": prediction_reward_weight,
             "prediction_error_scale_m": prediction_error_scale_m,
             "prediction_motion_model": prediction_motion_model,
+            "route_points_enabled": route_points_enabled,
+            **({"route_point_distances_m": route_point_distances_m} if route_point_distances_m is not None else {}),
         })
         assert prediction_config is not None
         self._lookahead_time_s = prediction_config["lookahead_time_s"]
@@ -823,9 +826,10 @@ class LookaheadEnv(gym.Wrapper):
             if self._lateral_effective else read_vehicle_state
         )
         self._run_id = str(run_id)
-        self._route_points_enabled = route_points_enabled
         self._time_preview_dim = PREVIEW_FEATURE_DIM * (len(self._lookahead_times_s) or 1)
-        self._preview_dim = self._time_preview_dim + (ROUTE_POINT_FEATURE_DIM if route_points_enabled else 0)
+        distances = prediction_config.get("route_point_distances_m", ROUTE_POINT_DISTANCES_M)
+        self._route_point_dim = PREVIEW_FEATURE_DIM * len(distances) if route_points_enabled else 0
+        self._preview_dim = self._time_preview_dim + self._route_point_dim
         self._augmented_observation_space = (
             contract.augmented_space(self._preview_dim) if mode != "baseline" else actual_space
         )
@@ -1124,7 +1128,7 @@ class LookaheadEnv(gym.Wrapper):
             return self._contract.validate_raw(raw_observation)
         assert snapshot.preview is not None
         values = tuple(value for preview in snapshot.observation_previews for value in preview.observation_values)
-        if self._route_points_enabled:
+        if self._route_point_dim:
             if snapshot.preview.route_points is None:
                 raise HostContractError("enabled route points require features from the preview provider")
             values += snapshot.preview.route_points.observation
@@ -1305,10 +1309,10 @@ class LookaheadEnv(gym.Wrapper):
         if self._mode != "baseline" and (self._lookahead_times_s or self._observation_normalization_m is not None):
             start = self._contract.shape[0]
             namespace["time_preview_observation"] = observation[start:start + self._time_preview_dim].tolist()
-        if self._route_points_enabled:
+        if self._route_point_dim:
             assert post_snapshot.preview is not None and post_snapshot.preview.route_points is not None
             route_points = post_snapshot.preview.route_points
-            namespace["route_point_observation"] = observation[-ROUTE_POINT_FEATURE_DIM:].tolist()
+            namespace["route_point_observation"] = observation[-self._route_point_dim:].tolist()
             namespace["route_point_clipped"] = route_points.clipped
         namespace.update(
             {

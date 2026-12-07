@@ -412,10 +412,11 @@ class RoutePointFeatures:
     clipped: tuple[bool, ...]
 
 
-INVALID_ROUTE_POINT_FEATURES = RoutePointFeatures(
-    INVALID_POINT_OBSERVATION * len(ROUTE_POINT_DISTANCES_M),
-    (False,) * len(ROUTE_POINT_DISTANCES_M),
-)
+def invalid_route_point_features(count: int) -> RoutePointFeatures:
+    return RoutePointFeatures(INVALID_POINT_OBSERVATION * count, (False,) * count)
+
+
+INVALID_ROUTE_POINT_FEATURES = invalid_route_point_features(len(ROUTE_POINT_DISTANCES_M))
 
 
 def sample_route_points(
@@ -423,15 +424,17 @@ def sample_route_points(
     point: Point2,
     heading_rad: float,
     projection: ProjectionResult | None,
+    *,
+    distances_m: Sequence[float] = ROUTE_POINT_DISTANCES_M,
 ) -> RoutePointFeatures:
     """Encode fixed arc-length targets using the existing finite route projection."""
 
     if projection is None or not projection.valid or projection.s_proj is None:
-        return INVALID_ROUTE_POINT_FEATURES
+        return invalid_route_point_features(len(distances_m))
     cos_heading, sin_heading = math.cos(heading_rad), math.sin(heading_rad)
     observation: list[float] = []
     clipped: list[bool] = []
-    for distance in ROUTE_POINT_DISTANCES_M:
+    for distance in distances_m:
         target_s = projection.s_proj + distance
         if target_s > path.total_length:
             observation.extend(INVALID_POINT_OBSERVATION)

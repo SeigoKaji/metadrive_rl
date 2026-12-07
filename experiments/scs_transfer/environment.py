@@ -16,6 +16,7 @@ import numpy as np
 from configs.experiment_config import load_experiment_config, validate_scenario_seeds
 from lookahead_learning.adapter import HostContractError, wrap_lookahead_env
 from lookahead_learning.checkpoint import route_points_spec
+from lookahead_learning.geometry import ROUTE_POINT_DISTANCES_M
 from project_paths import PROJECT_ROOT
 from start_lane_env import StartLaneMetaDriveEnv, _lane_ordinal, start_lane_observation_values
 
@@ -98,11 +99,13 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
     """Keep host reward accounting with selectable progress and speed terms."""
 
     def __init__(self, config, *, speed_reward_mode: str, road_speed_limit_kmh: float | None,
-                 progress_reward_mode: str, arrival_reward_enabled: bool = True):
+                 progress_reward_mode: str, arrival_reward_enabled: bool = True,
+                 arrival_reward_mode: str | None = None):
         self.speed_reward_mode = speed_reward_mode
         self.road_speed_limit_kmh = road_speed_limit_kmh
         self.progress_reward_mode = progress_reward_mode
         self.arrival_reward_enabled = arrival_reward_enabled
+        self.arrival_reward_mode = arrival_reward_mode
         self.roach_speed_profile: RoachSpeedProfile | None = None
         self.progress_geometry: RouteGeometry | None = None
         self._cached_progress_projection: tuple[tuple[float, float], RouteProjection] | None = None
@@ -222,6 +225,9 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
             elif (not self.arrival_reward_enabled and arrive_destination
                   and not upstream_failure and not info["start_lane_departure"]):
                 base = 0.0
+            elif self.arrival_reward_mode == "metadrive" and info["wrong_lane_arrival"]:
+                # The parent marks a wrong-lane arrival after checking for terminal failures.
+                base = self.config["success_reward"]
             info["scs_transfer_host"] = {"progress": 0.0, "speed": 0.0, "terminal": base}
         else:
             # Controlled ablations disable all host terms other than these two.
@@ -288,8 +294,16 @@ class _StartLaneObservationHost(_MeasuredHost):
 class _ExperimentEnv(gym.Wrapper):
     """Assign maps independently of SB3 RNGs and expose effective reward terms."""
 
-    def __init__(self, env, seeds: tuple[int, ...], rank: int):
+    def __init__(self, env, seeds: tuple[int, ...], rank: int, *, target_speed_observation: bool):
         super().__init__(env)
+        self.target_speed_observation = target_speed_observation
+        if target_speed_observation:
+            space = env.observation_space
+            self.observation_space = gym.spaces.Box(
+                low=np.append(space.low, 0.0).astype(space.dtype),
+                high=np.append(space.high, 1.0).astype(space.dtype),
+                dtype=space.dtype,
+            )
         self.scenario_seeds = seeds[rank % len(seeds):] + seeds[:rank % len(seeds)]
         self.scenario_reset_counts = dict.fromkeys(seeds, 0)
         self.scenario_episode_counts = dict.fromkeys(seeds, 0)
@@ -342,6 +356,8 @@ class _ExperimentEnv(gym.Wrapper):
                 base_selection().profile.lookahead_config["max_lateral_accel"],
             )
         self._add_measurements(info, 0.0)
+        if self.target_speed_observation:
+            observation = self._with_target_speed(observation, info)
         return observation, info
 
     def step(self, action):
@@ -352,9 +368,31 @@ class _ExperimentEnv(gym.Wrapper):
         self.scenario_step_counts[actual] += 1
         self.scenario_episode_counts[actual] += int(terminated or truncated)
         self._add_measurements(info, reward)
+        if self.target_speed_observation:
+            observation = self._with_target_speed(observation, info)
         if self._compact_training_info:
             del info["lookahead_learning"]
         return observation, reward, terminated, truncated, info
+
+    def _with_target_speed(self, observation: np.ndarray, info: dict) -> np.ndarray:
+        profile = self.unwrapped.roach_speed_profile
+        if profile is None:
+            raise HostContractError("target-speed observation requires a reset Roach speed profile")
+        measured = info["scs_transfer"]
+        details = measured["speed_reward_details"]
+        # Dense rewards and the returned observation describe the same current
+        # state. At reset and after a terminal override, evaluate that state here.
+        if details["skip_reason"] in ("reset", "terminal"):
+            state = info["lookahead_learning"]["state_after"]
+            details = profile.evaluate(state["position_xy"], state["speed_m_s"], 0.0)
+        desired = details.get("desired_speed_mps")
+        normalized = 0.0 if desired is None else desired / profile.max_speed_mps
+        target = np.asarray([normalized], dtype=observation.dtype)
+        measured["target_speed_observation"] = float(target[0])
+        if desired is None:
+            # The speed reward also has no target for an ambiguous projection.
+            measured["target_speed_observation_skip_reason"] = details["skip_reason"]
+        return np.concatenate((observation, target))
 
     def _add_measurements(self, info: dict, reward: float):
         lookahead = info["lookahead_learning"]
@@ -415,18 +453,26 @@ def make_env(
     speed_reward_mode: str = "legacy",
     road_speed_limit_kmh: float | None = None,
     start_lane_observation: bool = False,
+    target_speed_observation: bool = False,
     progress_reward_mode: str = "current_lane",
     arrival_reward_enabled: bool = True,
+    arrival_reward_mode: str | None = None,
 ):
     """Return a single Gymnasium environment using only the supplied exact map seeds."""
     if rank < 0:
         raise ValueError("rank must be non-negative")
     if speed_reward_mode not in SPEED_REWARD_MODES:
         raise ValueError(f"unsupported speed reward mode: {speed_reward_mode}")
+    if type(target_speed_observation) is not bool or (target_speed_observation and speed_reward_mode != "roach"):
+        raise ValueError("target_speed_observation must be a boolean and requires the Roach speed reward when enabled")
     if progress_reward_mode not in PROGRESS_REWARD_MODES:
         raise ValueError(f"unsupported progress reward mode: {progress_reward_mode}")
     if not isinstance(arrival_reward_enabled, bool):
         raise ValueError("arrival_reward_enabled must be a boolean")
+    if arrival_reward_mode not in (None, "metadrive"):
+        raise ValueError(f"unsupported arrival reward mode: {arrival_reward_mode}")
+    if arrival_reward_mode == "metadrive" and not arrival_reward_enabled:
+        raise ValueError("MetaDrive arrival rewards require arrival_reward_enabled=True")
     if road_speed_limit_kmh is not None and (not math.isfinite(road_speed_limit_kmh) or road_speed_limit_kmh <= 0):
         raise ValueError(f"road_speed_limit_kmh must be positive and finite: {road_speed_limit_kmh}")
     seeds = tuple(validate_scenario_seeds(list(seeds)))
@@ -438,10 +484,11 @@ def make_env(
         )
     host_type = _StartLaneObservationHost if start_lane_observation else _MeasuredHost
     host = host_type(config, speed_reward_mode=speed_reward_mode, road_speed_limit_kmh=road_speed_limit_kmh,
-                     progress_reward_mode=progress_reward_mode, arrival_reward_enabled=arrival_reward_enabled)
+                     progress_reward_mode=progress_reward_mode, arrival_reward_enabled=arrival_reward_enabled,
+                     arrival_reward_mode=arrival_reward_mode)
     try:
         lookahead = wrap_lookahead_env(host, **base_selection().profile.lookahead_config)
-        return _ExperimentEnv(lookahead, seeds, rank)
+        return _ExperimentEnv(lookahead, seeds, rank, target_speed_observation=target_speed_observation)
     except Exception:
         host.close()
         raise
@@ -473,14 +520,18 @@ def env_description(
     speed_reward_mode: str | None = None,
     road_speed_limit_kmh: float | None = None,
     start_lane_observation: bool = False,
+    target_speed_observation: bool = False,
     progress_reward_mode: str = "current_lane",
     arrival_reward_enabled: bool = True,
+    arrival_reward_mode: str | None = None,
 ) -> dict:
     """Serialize resolved host and wrapper settings without starting the physics engine."""
     env = make_env(map_name, seeds, speed_kmh, vehicle_max_speed_kmh=vehicle_max_speed_kmh,
                    speed_reward_mode="legacy" if speed_reward_mode is None else speed_reward_mode,
                    road_speed_limit_kmh=road_speed_limit_kmh, start_lane_observation=start_lane_observation,
-                   progress_reward_mode=progress_reward_mode, arrival_reward_enabled=arrival_reward_enabled)
+                   target_speed_observation=target_speed_observation,
+                   progress_reward_mode=progress_reward_mode, arrival_reward_enabled=arrival_reward_enabled,
+                   arrival_reward_mode=arrival_reward_mode)
     try:
         config = env.unwrapped.config
         obs = env.observation_space
@@ -495,12 +546,15 @@ def env_description(
             **({"speed_reward_mode": speed_reward_mode} if speed_reward_mode is not None else {}),
             **({"road_speed_limit_kmh": road_speed_limit_kmh} if road_speed_limit_kmh is not None else {}),
             **({"start_lane_observation": True} if start_lane_observation else {}),
+            **({"target_speed_observation": True} if target_speed_observation else {}),
             **({"progress_reward_mode": progress_reward_mode} if progress_reward_mode != "current_lane" else {}),
             **({"arrival_reward_enabled": False} if not arrival_reward_enabled else {}),
+            **({"arrival_reward_mode": arrival_reward_mode} if arrival_reward_mode is not None else {}),
             "control_dt": config["physics_world_step_size"] * config["decision_repeat"],
             "physical_dt": config["physics_world_step_size"],
             "lookahead": lookahead,
-            **({"route_points": route_points_spec()} if lookahead.get("route_points_enabled") else {}),
+            **({"route_points": route_points_spec(lookahead.get("route_point_distances_m", ROUTE_POINT_DISTANCES_M))}
+               if lookahead.get("route_points_enabled") else {}),
             "host": _json_config(config.get_serializable_dict()),
             "observation_space": _box_description(obs),
             "action_space": (_box_description(action) if isinstance(action, gym.spaces.Box)

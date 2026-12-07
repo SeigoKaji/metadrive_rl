@@ -117,29 +117,31 @@ def _initial_policy_digest(path: Path) -> str:
 
 
 def _checkpoint(
-    directory: Path, direction: str, step: int, budget: int, summary: dict, config: dict,
+    directory: Path, direction: str, step: int, summary: dict, config: dict,
 ) -> tuple[Path, Path, dict]:
     checkpoint = directory / "checkpoints" / f"{step:08d}.zip"
     ledger_path = checkpoint.with_suffix(".json")
     ledger = _read_json(ledger_path)
     ppo = config["ppo"]
+    rollout_size = ppo["checkpoint_interval_transitions"]
+    final_step = ppo["planned_rollouts"] * rollout_size
     update = ledger["update"]
     _require_fields(update, {
         "experiment_id": direction, "stage_timesteps": step, "scs_timesteps": 0, "sxs_timesteps": 0,
-        "rollout_updates": step // ROLLOUT_SIZE,
+        "rollout_updates": step // rollout_size,
         "gradient_updates": step // ppo["batch_size"] * ppo["n_epochs"],
     }, ledger_path)
     expected_lr = INITIAL_LEARNING_RATE
     if ppo["learning_rate_schedule"] == "linear_by_rollout":
         schedule = LinearRolloutLearningRate(ppo["learning_rate_final"], ppo["planned_rollouts"])
-        expected_lr = schedule(1.0 - step / STEPS[budget])
+        expected_lr = schedule(1.0 - step / final_step)
     if not math.isclose(update["learning_rate"], expected_lr, rel_tol=1e-12):
         raise ValueError(f"{ledger_path}: learning rate differs from the planned run schedule")
     expected_usage = {(rank, MAP_SEEDS[direction], step // NUM_ENVS) for rank in range(NUM_ENVS)}
     actual_usage = {(row["worker"], row["env_seed"], row["steps"]) for row in ledger["seed_usage"]}
     if len(ledger["seed_usage"]) != NUM_ENVS or actual_usage != expected_usage:
         raise ValueError(f"{ledger_path}: unexpected training road or transition counts")
-    if step == STEPS[budget]:
+    if step == final_step:
         if _sha256(checkpoint) != ledger["model_sha256"] or ledger["model_sha256"] != summary["model_sha256"]:
             raise ValueError(f"{directory}: final checkpoint hash differs from the training summary")
         checkpoint = directory / "final.zip"
@@ -148,9 +150,9 @@ def _checkpoint(
     with ZipFile(checkpoint) as model:
         data = json.loads(model.read("data"))
     _require_fields(data, {
-        "num_timesteps": step, "n_envs": NUM_ENVS, "n_steps": N_STEPS, "n_epochs": ppo["n_epochs"],
+        "num_timesteps": step, "n_envs": NUM_ENVS, "n_steps": ppo["n_steps"], "n_epochs": ppo["n_epochs"],
         "batch_size": ppo["batch_size"], "policy_kwargs": ppo["policy_kwargs"],
-        "lookahead_config": config["environment"]["lookahead"], "route_points_spec": route_points_spec(),
+        "lookahead_config": config["environment"]["lookahead"], "route_points_spec": config["environment"]["route_points"],
     }, checkpoint)
     return checkpoint, ledger_path, ledger
 
@@ -310,7 +312,7 @@ def _run(root: Path, *, partial: bool, media: bool) -> None:
                 final = step == STEPS[budget]
                 if not complete and (final or not (directory / "checkpoints" / f"{step:08d}.json").is_file()):
                     continue
-                checkpoint, ledger_path, ledger = _checkpoint(directory, direction, step, budget, summary, config)
+                checkpoint, ledger_path, ledger = _checkpoint(directory, direction, step, summary, config)
                 case = Case(direction, "X", seed, SPAWN_SPEED_KMH, "comparison_x" if final else "diagnostics",
                             checkpoint, 0, 0, suffix=f"-rest-b{budget}-{step:08d}",
                             expected_sha256=ledger["model_sha256"], condition=condition,

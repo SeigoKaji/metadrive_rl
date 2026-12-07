@@ -10,7 +10,28 @@
 
 ## 第11回　予測ペナルティの重みを比較（第10回の標準条件を含む）
 
-到着報酬を無効にして、右折・左折それぞれの試験A・Dを5条件で実施します。第10回の標準条件4モデルは1秒先1点・重み0.6で学習します。第11回の16モデルは、5秒先1点で重み0.6と0.02、1〜5秒先5点で重み0.6と0.05を比べます。観測に使う時間先読み座標の正規化幅は1秒版で±10 m、第11回で±100 mです。重みの効果は、先読み設定が同じ2条件で比較します。
+右折・左折それぞれの試験A・Dを5条件で実施します。第10回の標準条件4モデルは1秒先1点・重み0.6で学習します。第11回の16モデルは、5秒先1点で重み0.6と0.02、1〜5秒先5点で重み0.6と0.05を比べます。観測に使う時間先読み座標の正規化幅は1秒版で±10 m、第11回で±100 mです。重みの効果は、先読み設定が同じ2条件で比較します。
+
+### 保存したCPU実験の結果
+
+- [Round 11の5条件・通常走行とGIF](../../docs/cpu_metadrive_artifacts/round11_metadrive_report.html)
+- [追実験①　操舵と速度ペダルの切り分け](../../docs/cpu_metadrive_artifacts/round11_followup1_cpu_metadrive/report.md) ／ [追実験②　目標速度を観測に加えた比較](../../docs/cpu_metadrive_artifacts/round11_followup2_cpu_metadrive/report.md)
+- [Round 12②　固定距離の経路点5点と15点の比較](../../docs/cpu_metadrive_artifacts/round12_fixed_points_cpu_metadrive/report.md) ／ [走行GIF 12本](../../docs/cpu_metadrive_artifacts/round12_fixed_points_cpu_metadrive/round12_gifs.html)
+
+公開用のコピーには最終モデル、学習条件、評価済みチェックポイントの記録、評価結果を収録しています。学習途中の重みを再び読み込む評価には、実験を実行したPCの `outputs/` にあるチェックポイントZIPを使います。
+
+### MetaDrive標準の到達報酬でCPU再学習
+
+MetaDrive標準の到達報酬を使用します。衝突や道路逸脱を伴わない到達は車線を問わず+10で、道路逸脱は−200です。評価では到着した車線を記録し、指定外の車線に到着した走行は「誤車線で到着」と集計します。各モデルは初速0 km/h、学習シード0から個別に初期化し、32環境で622,592遷移を学習します。学習中の19時点をモデルごとに決定論的に1走行ずつ評価します。
+
+```bash
+.venv/bin/python -B -m experiments.scs_transfer.run_round11 --device cpu --jobs 4 --resume
+.venv/bin/python -B -m experiments.scs_transfer.round11_report --device cpu
+```
+
+`--jobs` は同時に実行するモデル数です。4モデル同時に起動できない環境では `--jobs 2` を指定します。学習・評価は第10回が `outputs/ppo_round10_cpu_metadrive`、第11回が `outputs/ppo_round11_cpu_metadrive` に保存されます。評価と走行GIFの一覧は `outputs/round11_metadrive_report.html` で開けます。評価途中はレポートコマンドに `--partial` を付けると `outputs/round11_metadrive_progress.html` が生成されます。
+
+### 到達報酬を無効にした保存済みのGPU比較
 
 各モデルは初速0 km/h、学習シード0から個別に初期化し、CUDAで60万ステップを指定して学習します。実際の学習量は622,592遷移です。両方向とも道路の制限速度は60 km/h、車両最高速度は80 km/hです。学習中の各19時点をCPUで決定論的に1走行ずつ評価します。
 

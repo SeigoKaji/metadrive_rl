@@ -21,10 +21,11 @@ from typing import TYPE_CHECKING, Final, Literal, TypeAlias, cast
 
 import numpy as np
 
-from .checkpoint import LOOKAHEAD_DEFAULTS, resolve_lookahead_config, resolve_lookahead_times
+from .checkpoint import LOOKAHEAD_DEFAULTS, resolve_lookahead_config, resolve_lookahead_times, resolve_route_point_distances
 from .geometry import (
-    INVALID_ROUTE_POINT_FEATURES,
     NORMALIZATION_DISTANCE_M,
+    ROUTE_POINT_DISTANCES_M,
+    invalid_route_point_features,
     normalize_preview_value,
     project_to_path,
     sample_route_points,
@@ -1241,6 +1242,7 @@ class MetaDrivePreviewProvider:
         observation_normalization_m: float = NORMALIZATION_DISTANCE_M,
         include_lateral_accel: bool = False,
         route_points_enabled: bool = False,
+        route_point_distances_m: Sequence[float] | None = None,
         radius_reader: Callable[[object], float] | None = None,
     ) -> None:
         value = _finite_number(lookahead_m, name="lookahead_m")
@@ -1261,6 +1263,13 @@ class MetaDrivePreviewProvider:
             raise ValueError("observation_normalization_m must be positive")
         self.include_lateral_accel = include_lateral_accel
         self.route_points_enabled = route_points_enabled
+        if route_point_distances_m is not None and not route_points_enabled:
+            raise ValueError("route_point_distances_m requires enabled route points")
+        self.route_point_distances_m = (
+            ROUTE_POINT_DISTANCES_M if route_point_distances_m is None
+            else tuple(resolve_route_point_distances(route_point_distances_m))
+        )
+        self._invalid_route_points = invalid_route_point_features(len(self.route_point_distances_m))
         self._radius_reader = radius_reader
         self._curvature_profile: RouteCurvatureProfile | None = None
         self._route: RouteBuildResult | None = None
@@ -1320,7 +1329,7 @@ class MetaDrivePreviewProvider:
         }
         preview = {
             **point,
-            **({"route_points": INVALID_ROUTE_POINT_FEATURES} if self.route_points_enabled else {}),
+            **({"route_points": self._invalid_route_points} if self.route_points_enabled else {}),
             "lateral_reference": (
                 LateralReference(False, invalid_reason=reason)
                 if self.include_lateral_accel else None
@@ -1541,7 +1550,9 @@ class MetaDrivePreviewProvider:
             # geometry still describes the path ahead of the ego projection.
             if result.reason == "reverse_motion" and start_lane_valid:
                 projection = project_to_path(route.path, point)
-            preview["route_points"] = sample_route_points(route.path, point, psi, projection)
+            preview["route_points"] = sample_route_points(
+                route.path, point, psi, projection, distances_m=self.route_point_distances_m,
+            )
         return preview
 
     @staticmethod
@@ -1665,6 +1676,7 @@ def wrap_lookahead_env(
     max_lateral_accel: float = LOOKAHEAD_DEFAULTS["max_lateral_accel"],
     lateral_accel_weight: float = LOOKAHEAD_DEFAULTS["lateral_accel_weight"],
     route_points_enabled: bool = False,
+    route_point_distances_m: Sequence[float] | None = None,
 ) -> LookaheadEnv:
     """Wrap a raw host environment using ordinary TOML-resolved parameters.
 
@@ -1692,6 +1704,7 @@ def wrap_lookahead_env(
         "max_lateral_accel": max_lateral_accel,
         "lateral_accel_weight": lateral_accel_weight,
         "route_points_enabled": route_points_enabled,
+        **({"route_point_distances_m": route_point_distances_m} if route_point_distances_m is not None else {}),
     })
     assert config is not None
     from .env import LookaheadEnv
@@ -1710,6 +1723,7 @@ def wrap_lookahead_env(
             config["lateral_accel_reward_enabled"] and config["lateral_accel_weight"] > 0.0
         ),
         route_points_enabled=route_points_enabled,
+        route_point_distances_m=config.get("route_point_distances_m"),
     )
     weight = config["pp_weight"]
     return LookaheadEnv(
@@ -1731,6 +1745,7 @@ def wrap_lookahead_env(
         max_lateral_accel=config["max_lateral_accel"],
         lateral_accel_weight=config["lateral_accel_weight"],
         route_points_enabled=route_points_enabled,
+        route_point_distances_m=config.get("route_point_distances_m"),
     )
 
 def normalize_preview_coordinate(value_m: float) -> float:
