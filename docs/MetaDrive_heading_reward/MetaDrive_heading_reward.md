@@ -72,13 +72,13 @@ $$
 | $w_{\mathrm{heading}}$ | 非負の報酬重み係数 |
 | $\Delta\psi$ | 自車と固定参照経路の方向との最短の符号付き角度差（rad） |
 
-**報酬の重み係数の数値は本資料で指定しない。** 実装先の既存報酬のスケール、計算周期、停止・旋回時の報酬内訳を考慮して、実装先で検討する。式は1ステップ当たりの線形ペナルティであり、追加の正規化・二乗・速度による重み付け・時間刻みの乗算はこの設計では導入しない。
+会社PCで右折・左折ともにゴールに到達した3設定では、重み係数を **0.05 点/rad** とし、向きが30°ずれると1ステップにつき約0.026点を引く。式は1ステップ当たりの線形ペナルティであり、追加の正規化・二乗・速度による重み付け・時間刻みの乗算はこの設計では導入しない。
 
 ![同じ横ずれでも向きが異なる場合の評価](figures/02_same_position_different_heading.png)
 
 図2：いずれも自車中心はレーン中心線上にあるが、Bは向きがずれているため減点される。横ずれが発生する前から向きの誤差を直接評価できる。
 
-| 向きの誤差 | 向き報酬（重み係数は未定） |
+| 向きの誤差 | 向き報酬（一般式） |
 |---:|---:|
 | 0° | 0 |
 | 5° | $-0.0873\,w_{\mathrm{heading}}$ |
@@ -173,4 +173,4 @@ reset時・終端／時間切れステップでは、既存の通常報酬の扱
 - [参照経路の方向：lookahead_learning/geometry.py 276–282行](https://github.com/SeigoKaji/metadrive_rl/blob/experiment/scs-ppo-transfer/lookahead_learning/geometry.py#L276-L282)（`ReferencePath.heading_at`）
 - [角度差：lookahead_learning/geometry.py 811–824行](https://github.com/SeigoKaji/metadrive_rl/blob/experiment/scs-ppo-transfer/lookahead_learning/geometry.py#L811-L824)（`angle_difference`）
 
-本資料は設計仕様であり、実装・学習による効果の検証は未実施。図は計算の考え方を示す模式図であり、実際のマップの縮尺・車線数を再現したものではない。
+図は向き報酬の計算方法を示す模式図である。
