@@ -1,0 +1,78 @@
+{
+  "arm": "fixed15_heading_asymmetric",
+  "condition": "standard_1s",
+  "control_effective_config": "/home/kajiseigo/workspace/metadrive_rl/metadrive_rl-main/docs/cpu_metadrive_artifacts/round12_combined/data/new/standard_1s/D/roach/X-R/effective_config.json",
+  "control_effective_config_sha256": "714740c2d28014da4464112b3d28350e75e5674395a336a4e0c6394e335af8ef",
+  "control_versions": {
+    "gymnasium": "1.3.0",
+    "metadrive": "0.4.3",
+    "numpy": "2.5.2",
+    "panda3d": "1.10.16",
+    "python": "3.12.3",
+    "stable_baselines3": "2.9.0",
+    "torch": "2.13.0"
+  },
+  "direction": "X-R",
+  "effective_config_sha256": "c91696aae3de22ec3024cf0c026c4c696a31d98c0d64bf3f8072d1a920077b2b",
+  "expected_observation_dim": 310,
+  "heading_reward": {
+    "enabled": true,
+    "weight": 0.05
+  },
+  "initialization": {
+    "action_high": [
+      1.0,
+      1.0
+    ],
+    "action_low": [
+      -1.0,
+      -1.0
+    ],
+    "controls": {
+      "archived_combined": {
+        "matches": false,
+        "path": "/home/kajiseigo/workspace/metadrive_rl/metadrive_rl-main/docs/cpu_metadrive_artifacts/round12_combined/data/new/standard_1s/D/roach/X-R/initialization.json",
+        "policy_sha256": "4d60fd511a3065e177d2cfc44637834ee828f26e7d04153540f1f0bad942ecdb"
+      }
+    },
+    "log_std_trainable": true,
+    "optimizer": "Adam",
+    "optimizer_state_entries": 0,
+    "pedal_std": 1.0,
+    "policy_sha256": "a0837bc2826f92b597457bd752d0df46fe1d3d203d06eda557218674fa5ff72c",
+    "rl_seed": 0,
+    "source_model_sha256": null,
+    "steer_std": 1.0,
+    "timesteps": 0
+  },
+  "route_point_distances_m": [
+    5,
+    10,
+    15,
+    20,
+    25,
+    30,
+    35,
+    40,
+    45,
+    50,
+    60,
+    70,
+    80,
+    90,
+    100
+  ],
+  "speed_reward_lambda_over": 1.0,
+  "speed_reward_mode": "roach_asymmetric",
+  "trial": "D",
+  "versions": {
+    "gymnasium": "1.3.0",
+    "metadrive": "0.4.3",
+    "numpy": "2.5.2",
+    "panda3d": "1.10.16",
+    "python": "3.12.3",
+    "stable_baselines3": "2.9.0",
+    "torch": "2.13.0"
+  },
+  "versions_match": true
+}

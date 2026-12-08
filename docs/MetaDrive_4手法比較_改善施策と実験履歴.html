@@ -118,11 +118,10 @@ a { color: var(--accent); text-decoration-color: #90b4bc; text-underline-offset:
 <body>
 <main>
 <h1>MetaDriveの報酬と実験履歴</h1>
-<p id="round12-summary"><strong>固定距離の経路点を15点に増やし、車体の向きのずれを減点しても、通常PPOで指定車線を保ってカーブ出口を通過した走行は0件だった。</strong> 3種類の予測条件を合わせると、最終は0/12件、学習途中は0/216件だった。<a href="#round12-combined">4設定の比較結果</a></p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="4手法＋追加参考2手法の報酬関数">
 <table class="definitions" id="reward-definitions">
 <caption>報酬の比較（4手法と参考2手法）
-<small>報酬は、方策が選んだ操作を採点した値である。<var>r</var><sub>t</sub> はステップ <var>t</var> の報酬を表す。</small>
+<small>報酬は、方策が選んだ操作を採点した値である。<var>r</var><sub>t</sub> はステップ <var>t</var> の報酬を表す。実験の成績は<a href="round12_report.html">Round 12総括</a>にまとめた。</small>
 <small>速度の目標を決める仕組みは、<a href="#target-speed-metadrive">本実験のMetaDrive</a>と<a href="#target-speed-roach">Roachの公開実装</a>に示す。</small>
 <small>参考手法は<a href="#ref-park">⑤ Parkら（信号に応じた速度報酬）</a>と<a href="#ref-coral">⑥ CORAL（曲率に応じた目標速度）</a>である。<a href="Park_CORAL_入力と報酬関数.html">両手法の入力と報酬の図解</a></small></caption>
 <colgroup><col style="width:18%"><col style="width:53%"><col style="width:29%"></colgroup>
@@ -265,13 +264,20 @@ a { color: var(--accent); text-decoration-color: #90b4bc; text-underline-offset:
 <div class="table-scroll" id="measures" tabindex="0" role="region" aria-label="報酬施策の比較表">
 <table id="comparison-rewards">
 <caption>改善施策と実験結果
+<small id="round12-summary"><a href="round12_report.html">Round 12総括（5設定の成績・走行GIF・次の比較）</a>。通常PPOの最終方策で左右とも指定車線を守ってカーブを抜けたのは、固定5点・1秒先予測・向き報酬ありの試験Dだった。</small>
 <small>主成績は、学習したPPO方策だけで操舵とペダルを操作した走行（通常PPO）の結果である。指定車線を守り続け、実際のカーブ出口を通過した走行を数える。ゴール到達とカーブ通過は別に記録する。</small>
 <small>Round 12の各予測条件は、右折と左折それぞれで試験A・Dを学習する。各学習の最終は622,592ステップである。1時点につき1走行を評価するため、予測条件ごとに最終4走行と途中18時点の72走行となる。入口に届かなかった走行と時間切れも分母に含める。</small>
-<small><a href="#round12-combined">15点と向きの減点を組み合わせた比較</a> ／ <a href="#round12">② 固定距離の経路点</a> ／ <a href="#round12-heading">① 車体の向きの減点（式と30°の例）</a></small>
+<small><a href="#round12">② 固定距離の経路点</a> ／ <a href="#round12-heading">① 車体の向きの減点（式と30°の例）</a> ／ <a href="#round12-combined">①②の併用</a> ／ <a href="#round12-speed">③ 速度超過の追加減点</a></small>
 <small>①②の既報は<a href="cpu_metadrive_artifacts/round12_extension/report.md">実験レポート</a>と<a href="cpu_metadrive_artifacts/round12_extension/gifs.html">全評価走行のGIF一覧（1,824件）</a>に収録した。優先度欄の「R10」はRound 10で付けた優先度を表す。</small></caption>
 <colgroup><col style="width:17%"><col style="width:31%"><col style="width:9%"><col style="width:17%"><col style="width:26%"></colgroup>
 <thead><tr><th scope="col">報酬・施策</th><th scope="col">説明</th><th class="priority" scope="col">優先度</th><th scope="col">実施状況</th><th scope="col">結果</th></tr></thead>
 <tbody>
+<tr id="round12-speed"><th scope="row">Round 12③<br>速度超過の追加減点</th>
+<td><p>固定距離15点と向き報酬を使った①②併用を対照に、目標速度を上回る側の減点を2倍にした。10 km/h超過したときは、従来より1ステップあたり0.0167点多く引く。目標速度以下では従来と同じ点数になる。</p></td>
+<td class="priority">実施順3</td>
+<td>3つの予測条件で試験A・Dの左右を学習した。最終12走行と途中216走行を通常PPOで評価した。対照と処置で学習開始時の重みは全12組で異なる。</td>
+<td><p>指定車線を維持した通過は、最終0/12→1/12件、途中0/216→1/216件だった。どちらも試験Dの左折だった。入口10 m手前の超過量の中央値は、最終で13.5→7.6 km/h（各9件）、途中で8.9→9.7 km/h（72→65件）だった。</p>
+<p><a href="round12_report.html#asymmetric-speed">③の結果と解釈</a> ／ <a href="cpu_metadrive_artifacts/round12_asymmetric_speed/gifs.html">比較GIF一覧（456走行）</a></p></td></tr>
 <tr id="round12-combined"><th scope="row">Round 12追試<br>固定距離15点と車体の向きの減点</th>
 <td><p>指定車線に沿った固定距離の経路点を15点とし、車体の向きのずれを減点する。<a href="#round12">②の経路点</a>と<a href="#round12-heading">①の向きの減点</a>を組み合わせ、重みは0.05点/rad/ステップとする。</p>
 <p>予測位置の条件は、1秒先の1点（重み0.60）、5秒先の1点（0.02）、1〜5秒先の5点（0.05）である。各条件で、固定距離5点の向きの減点あり・なし、および固定距離15点の向きの減点なしと比較する。</p></td>
@@ -370,7 +376,7 @@ a { color: var(--accent); text-decoration-color: #90b4bc; text-underline-offset:
 <td>Round 9からRound 10で、停止したまま時間切れになった走行は5/38件から28/38件に増えた。通過は両方0/38件だった。<a href="round10_report.html">Round 10のレポート</a></td></tr>
 <tr id="measure-9"><th scope="row">Roach式の速度報酬</th>
 <td>前方のカーブから目標速度を決める。目標どおりのときは0.1点である。速度差6 km/hごとに0.01点下がる。</td>
-<td class="priority">高</td><td>Round 9で比べ、Round 10で使った。Round 12③の速度超過の減点は見直しを保留した。</td>
+<td class="priority">高</td><td>Round 9で比べ、Round 10で使った。<a href="#round12-speed">Round 12③</a>で、目標速度を上回る側の減点を2倍にして比べた。</td>
 <td>Round 9では、従来式からRoach式に替えると進入が10/38件から20/38件に増えた。通過は両条件とも0件だった。<a href="round9_report.html">Round 9のレポート</a></td></tr>
 <tr id="measure-7"><th scope="row">必要横加速度の超過</th>
 <td>今の速度で前方のカーブを曲がるのに必要な横加速度が0.8 m/s²を超えると減点する。重みは0.1である。</td>

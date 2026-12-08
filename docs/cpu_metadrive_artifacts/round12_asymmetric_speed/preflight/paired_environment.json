@@ -1,0 +1,14 @@
+{
+  "condition": "standard_1s",
+  "trial": "A",
+  "direction": "X-R",
+  "lambda_over": 1.0,
+  "matched_observations_per_arm": 97,
+  "observation_dim": 310,
+  "ordinary_overspeed_samples": 55,
+  "ordinary_underspeed_samples": 39,
+  "max_increment_error_points": 1.429412144204889e-15,
+  "same_reward_as_control_at_zero": true,
+  "arrival_reward": 10.0,
+  "timeout_reward": 0.01834800134953477
+}

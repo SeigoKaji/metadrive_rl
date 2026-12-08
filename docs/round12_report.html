@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Round 12 総括 — MetaDriveの右左折</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: "Noto Sans CJK JP", "Yu Gothic UI", "Hiragino Kaku Gothic ProN", system-ui, sans-serif;
+      color: #1b2c38;
+      background: #f3f6f7;
+      --accent: #075a63;
+      --muted: #425964;
+      --line: #cfdde1;
+      --tint: #e8f3f1;
+    }
+    * { box-sizing: border-box; }
+    body { max-width: 70rem; margin: auto; padding: 0 clamp(1rem, 4vw, 3rem) 3.5rem; line-height: 1.75; }
+    header { padding: clamp(1.5rem, 5vw, 3.25rem) 0 0; }
+    h1, h2, h3 { line-height: 1.4; }
+    h1 { font-size: clamp(1.8rem, 4vw, 2.7rem); margin: 0 0 1rem; }
+    h2 { font-size: clamp(1.35rem, 3vw, 1.75rem); border-bottom: 1px solid var(--line); padding-bottom: .35rem; }
+    h3 { font-size: 1.12rem; margin: 1.2rem 0 .35rem; }
+    p { margin: .5rem 0 .75rem; }
+    a { color: var(--accent); text-underline-offset: .18em; }
+    a:focus-visible, .table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    nav { display: flex; flex-wrap: wrap; gap: .35rem 1.2rem; margin-top: 1.1rem; }
+    section { margin-top: 2rem; scroll-margin-top: 1rem; }
+    .summary {
+      border: 1px solid var(--line);
+      border-left: 4px solid var(--accent);
+      background: var(--tint);
+      border-radius: .35rem;
+      padding: .75rem 1rem;
+    }
+    .summary p:last-child { margin-bottom: .2rem; }
+    .note, .sources { font-size: .94rem; color: var(--muted); }
+    .table-wrap { overflow-x: auto; margin: 1rem 0 .6rem; }
+    table {
+      width: 100%;
+      min-width: 33rem;
+      border-collapse: collapse;
+      background: white;
+      font-variant-numeric: tabular-nums;
+    }
+    caption { text-align: left; font-weight: 700; margin-bottom: .4rem; }
+    th, td { border: 1px solid var(--line); text-align: left; vertical-align: top; padding: .52rem .72rem; }
+    th { background: #e9f0f2; }
+    td small, th small { display: block; color: var(--muted); }
+    .candidate > * { background: var(--tint); }
+    .count { white-space: nowrap; }
+    .next { padding-inline-start: 1.65rem; }
+    .next > li { padding-inline-start: .2rem; margin-bottom: .85rem; }
+    @media (max-width: 38rem) {
+      th, td { padding: .45rem .52rem; }
+      .table-wrap { margin-top: .7rem; }
+    }
+    @media print {
+      :root { background: white; color: black; }
+      body { padding: 0; font-size: 10pt; }
+      header { padding: 0; }
+      nav { display: none; }
+      a { color: inherit; }
+      h2, h3 { break-after: avoid; }
+      .table-wrap { overflow: visible; }
+      table { min-width: 0; }
+      tr { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Round 12 総括 — MetaDriveの右左折</h1>
+  <div class="summary">
+    <p><strong>次の比較の基準は、固定距離5点に①の向き報酬を加えた、1秒先1点・予測位置ペナルティ重み0.60の条件とする。</strong></p>
+    <p>通常PPOの最終評価では、試験Dの右折と左折が指定車線を維持してカーブ出口を通過した。右折はゴールまで到達した。この条件の学習途中では72走行中1件が通過した。別の学習seedでの再現性は未確認である。</p>
+  </div>
+  <nav aria-label="目次">
+    <a href="#results">通常PPOの結果</a>
+    <a href="#changes">各変更の狙いと結果</a>
+    <a href="#diagnosis">ペダル支援で分かったこと</a>
+    <a href="#next">次の実験案</a>
+    <a href="#records">GIF・評価データ</a>
+    <a href="MetaDrive_4手法比較_改善施策と実験履歴.html#comparison-rewards">実験履歴の比較表</a>
+  </nav>
+</header>
+<main>
+  <section id="results">
+    <h2>通常PPOの比較結果</h2>
+    <p>主指標は、出発から指定車線を維持し、対象カーブの入口と出口を順に通って指定経路の出口側の道路へ出た走行の件数である。PPOが操舵とペダルを担当した全走行を分母とし、入口未達と停止時間切れも含めた。</p>
+    <p>各予測条件の最終4走行は、試験A・Dと右折・左折の組み合わせである。途中72走行は、同じ4学習の保存済み方策を18時点で各1回評価した。試験AとDは学習seedが共通で、PPOの設定が異なる。学習は各622,592ステップ、右折と左折の評価コースは各1本である。</p>
+    <p>固定距離の点は、指定経路に沿って車から一定距離先に置く観測点である。表の列は将来の自車位置を予測する時刻を表し、括弧内は予測位置ペナルティの重みである。</p>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="通常PPOで指定車線を維持した通過の比較表">
+      <table>
+        <caption>指定車線を維持した通過件数</caption>
+        <thead>
+          <tr><th scope="col">学習した構成</th><th scope="col">1秒先の1点<small>（0.60）</small></th><th scope="col">5秒先の1点<small>（0.02）</small></th><th scope="col">1〜5秒先の5点<small>（0.05）</small></th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">対照　固定距離5点</th><td class="count">最終 0/4<small>途中 0/72</small></td><td class="count">最終 0/4<small>途中 0/72</small></td><td class="count">最終 0/4<small>途中 0/72</small></td></tr>
+          <tr><th scope="row">②　固定距離15点</th><td class="count">最終 0/4<small>途中 0/72</small></td><td class="count">最終 0/4<small>途中 0/72</small></td><td class="count">最終 0/4<small>途中 0/72</small></td></tr>
+          <tr class="candidate"><th scope="row">①　固定距離5点＋向き報酬</th><td class="count"><strong>最終 2/4</strong><small>途中 1/72</small></td><td class="count">最終 0/4<small>途中 2/72</small></td><td class="count">最終 0/4<small>途中 2/72</small></td></tr>
+          <tr><th scope="row">①＋②　固定距離15点＋向き報酬</th><td class="count">最終 0/4<small>途中 0/72</small></td><td class="count">最終 0/4<small>途中 0/72</small></td><td class="count">最終 0/4<small>途中 0/72</small></td></tr>
+          <tr><th scope="row">①＋②＋③　速度超過の追加減点を併用</th><td class="count"><strong>最終 1/4</strong><small>途中 0/72</small></td><td class="count">最終 0/4<small>途中 0/72</small></td><td class="count">最終 0/4<small>途中 1/72</small></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="sources"><a href="cpu_metadrive_artifacts/round12_combined/data/summary.csv">対照・①・②・①＋②の集計CSV</a> ／ <a href="cpu_metadrive_artifacts/round12_asymmetric_speed/data/summary.csv">①＋②と①＋②＋③の集計CSV</a></p>
+    <p>①の1秒先条件では、最終の試験D右折がゴールに到達し、左折はカーブ出口を過ぎてから道路外に出た。①の途中の通過5件はすべて左折だった。③まで加えた構成も、最終の通過は1秒先条件の試験D左折1件で、この走行はゴールに到達した。</p>
+    <p class="note">予測時刻と予測位置ペナルティの重みが列ごとに異なる。1秒先・重み0.60は再現候補であり、予測時刻だけの効果は今回の比較から切り分けられない。また、①の1秒先条件の最終比較と③の全12組では、対照と処置の初期重みが異なる。<a href="cpu_metadrive_artifacts/round12_extension/report.md">①・②の対照と補完学習の記録</a> ／ <a href="cpu_metadrive_artifacts/round12_asymmetric_speed/data/config_comparison.csv">③の学習設定の照合</a></p>
+  </section>
+
+  <section id="changes">
+    <h2>各変更の狙いと結果</h2>
+    <h3>②　カーブの近くを詳しく観測する</h3>
+    <p>近くの道路形状を詳しく示せば、早めに減速し、旋回に合わせて操舵できると考えた。固定距離5点（5、25、50、75、100 m）を15点にし、5〜50 mを5 m刻み、60〜100 mを10 m刻みで観測した。</p>
+    <p>通常PPOの車線維持通過は3条件とも0件だった。5秒先の途中72走行では、入口30 m手前への到達が21→5件、停止時間切れが41→53件に変わった。点を増やした効果は、この配置と学習予算では通過成績に表れなかった。<a href="cpu_metadrive_artifacts/round12_extension/report.md">②の集計と評価条件</a></p>
+
+    <h3>①　道路に沿った車体の向きを直接採点する</h3>
+    <p>外側への逸脱を減らすため、車体の正面と指定経路の接線がずれるほど減点した。係数は1 rad当たり0.05点/ステップである。固定5点のまま比較すると、実速度が1 km/hを超える区間の向きのずれは、3予測条件×左右×最終・途中の12区分すべてで小さくなった。</p>
+    <p>カーブに入った右折には大きなずれが残った。1〜5秒先条件の右折途中では、カーブ上で測れたずれの中央値が25.8°→32.0°となった。左折では18.2°→7.8°だった。カーブ上の値は進入できた走行の集計である。<a href="cpu_metadrive_artifacts/round12_extension/report.md">①の向きと左右別の結果</a></p>
+
+    <h3>①＋②　詳しい経路点と向き報酬を併用する</h3>
+    <p>近くの形状を詳しく示すことで、向き報酬を活かせるかを確かめた。通常PPOの車線維持通過は、3予測条件を合わせて最終0/12件、途中0/216件だった。固定距離15点を次の実験の標準にする根拠は、今回の結果から得られなかった。<a href="MetaDrive_4手法比較_改善施策と実験履歴.html#round12-combined">①＋②の比較記録</a></p>
+
+    <h3 id="asymmetric-speed">③　目標速度を超えた分の減点を強める</h3>
+    <p>①＋②に、カーブに合わせた目標速度を上回る側だけ追加減点する式を加えた。超過側の減点の傾きは不足側の2倍である。目標を10 km/h上回ると、従来より1ステップ当たり0.0167点多く減点する。</p>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="③を追加した場合の速度超過、到達と停止の比較表">
+      <table>
+        <caption>③の追加による変化（3予測条件の合計、①＋② → ①＋②＋③）</caption>
+        <thead><tr><th scope="col">指標</th><th scope="col">最終</th><th scope="col">途中18時点</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">入口10 m手前での超過量の中央値</th><td>13.5 → 7.6 km/h</td><td>8.9 → 9.7 km/h</td></tr>
+          <tr><th scope="row">入口10 m手前への到達</th><td>9/12 → 9/12</td><td>72/216 → 65/216</td></tr>
+          <tr><th scope="row">停止時間切れ</th><td>6/12 → 5/12</td><td>140/216 → 132/216</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>超過量は計測地点に届いた走行で求めた。両方が届いた組に絞ると、超過量の差の中央値は最終7組で2.83 km/h減り、途中48組で1.76 km/h増えた。5秒先条件では最終・途中とも超過量の中央値が下がった。車線維持通過はいずれも0件だった。<a href="cpu_metadrive_artifacts/round12_asymmetric_speed/report.md">③の速度・到達・停止の内訳</a></p>
+  </section>
+
+  <section id="diagnosis">
+    <h2>ペダル支援で分かったこと</h2>
+    <p>速度と操舵は、どちらも通過成績に関わった。Round 11では、入口30 m手前まで車線を守った右折13件に共通の目標速度ペダルを与えた。PPO操舵で通れたのは2件で、経路追従操舵に替えると13件すべてが通れた。この比較が道路形状と向きに着目した理由である。<a href="cpu_metadrive_artifacts/round11_followup1_cpu_metadrive/report.md">Round 11の操作別記録</a></p>
+    <p>Round 12①の1秒先条件でも、学習途中で入口10 m手前に届いた32件中30件が目標速度を超過した。最終4モデルに入口30 m手前から目標速度ペダルを与えると、操舵はPPOのままで通過が2/4→4/4件に増えた。これは評価時の操作介入で確認した差である。<a href="cpu_metadrive_artifacts/round12_extension/report.md">Round 12の通常走行とペダル支援の記録</a></p>
+  </section>
+
+  <section id="next">
+    <h2>次の実験案</h2>
+    <p>実施済みの③は、別PCで学習した既報の①＋②（固定距離15点＋向き報酬）を対照とした。初期重みが異なることを比較上の制約として記録した。</p>
+    <h3>追実験で検証する固定距離5点の二つの問い</h3>
+    <p>どちらも固定距離5点、1秒先1点、予測位置ペナルティ重み0.60、試験Dにそろえる。ここで「速度」は③の速度超過の追加減点を指す。従来の速度報酬は3構成で使う。</p>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="①の再比較と、固定距離5点で③を加える実験の比較表">
+      <table>
+        <caption>固定距離5点での比較案</caption>
+        <thead><tr><th scope="col">比較</th><th scope="col">学習する構成</th><th scope="col">調べること</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">①の再比較</th><td>両方なし ↔ 向きのみ</td><td>向き報酬の効果と、今回の通過が別の初期重みで再現するか。</td></tr>
+          <tr><th scope="row">③の追加</th><td>向きのみ ↔ 向き＋速度</td><td>向き報酬を使う方策に③を加え、速度や通過が改善するか。既報の③は固定距離15点で試した。固定距離5点での追加を今回の追実験に含めた。</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>固定距離5点では、学習seed 0・1・2を左右それぞれに使い、同じseed・方向の組では3構成の初期重みをそろえる。「向きのみ」を両比較で共用し、計18本をCPUで学習する。さらに別PCの写真にある固定距離15点・1〜5秒先・①あり・③なしを、4環境のGPU設定で左右1本ずつ学習する。追実験は合計20学習である。</p>
+    <h3>自宅PCへの引き継ぎ（2026年12月8日）</h3>
+    <p><strong>このPCで完了した本学習は0/20本、最終評価は0件。</strong> 事前確認では4構成を短く学習し、各2時点を評価した。CPUの3構成では学習開始時の重みと乱数状態が一致した。写真の条件ではGPUで方策を更新できた。</p>
+    <p>本実行を再開した後、利用者の指示で4本すべてを停止した。固定5点の①なし・ありの右折（学習seed 0）は各32,768ステップまで保存した。写真条件の左右は最初の保存時点に達する前に停止した。自宅PCでは20本すべてを初期状態から学習する。</p>
+    <p>実行には <code>experiments.scs_transfer.run_round12_followup20</code>、集計には <code>experiments.scs_transfer.round12_followup_report</code> を使う。各モデルの最終と途中18時点をそれぞれ1走行ずつ評価し、計380走行を記録する。通常のPPOが操舵とペダルを担当する。</p>
+    <ol class="next">
+      <li><strong>①を再比較する場合の評価指標。</strong> 最終方策の左右別通過を主指標とする。ゴール到達、入口10 m手前の速度と計測地点への到達数、停止時間切れを併記する。<a href="https://proceedings.neurips.cc/paper_files/paper/2021/hash/f514cec81cb148559cf475e7426eed5e-Abstract.html">少数試行の強化学習評価（Agarwalほか、NeurIPS 2021）</a></li>
+      <li><strong>手本の操作で方策を初期化する案。</strong> Neon Highの調査を踏まえ、経路追従操舵と目標速度ペダルで、停止状態の出発から左右のカーブを通れるか確かめる。手本の軌跡で操舵とペダルを模倣学習し、同じ学習予算のPPOで事前学習の有無を比べる。原論文は人間の操作を模倣する損失とSACを組み合わせた。本実験案ではシミュレーター内の手本を使って初期化し、PPOで学習・評価する。<a href="https://arxiv.org/abs/2212.11419">Imitation Is Not Enough（Luほか、IROS 2023）</a></li>
+      <li><strong>停止や逸脱が残る場合は、失敗の種類に応じた探索を候補とする。</strong> Opus 5.5 Highが調べたRoachでは、停止による行き詰まりに対しては加速を、経路逸脱に対しては幅広い操舵を試しやすくする。今回の環境に移す場合も、停止と逸脱を別の終了事由として扱う。<a href="https://arxiv.org/pdf/2108.08265#page=4">Roachの探索損失（Zhangほか、ICCV 2021、式4）</a></li>
+    </ol>
+  </section>
+
+  <section id="records">
+    <h2>走行GIFと評価データ</h2>
+    <h3>最初に見る最終走行</h3>
+    <ul>
+      <li><a href="cpu_metadrive_artifacts/round12_extension/media/standard_1s-D-X-R-00622592-treatment-ppo-fea3d47c9ca28656.gif">① 試験D・右折 — 車線維持通過からゴール</a></li>
+      <li><a href="cpu_metadrive_artifacts/round12_extension/media/standard_1s-D-X-L-00622592-treatment-ppo-712d942d4836fe43.gif">① 試験D・左折 — 車線維持通過後に道路外へ逸脱</a></li>
+      <li><a href="cpu_metadrive_artifacts/round12_asymmetric_speed/fixed15_heading_asymmetric/standard_1s/D/evaluation/X-L-X-5-roach/episode_0001.gif">①＋②＋③ 試験D・左折 — 車線維持通過からゴール</a></li>
+    </ul>
+    <h3>全走行の一覧</h3>
+    <ul>
+      <li><a href="cpu_metadrive_artifacts/round12_extension/gifs.html">①・②のGIF一覧（通常PPOとペダル支援）</a></li>
+      <li><a href="cpu_metadrive_artifacts/round12_combined/gifs.html">①＋②の併用追試を含む4設定のGIF一覧</a></li>
+      <li><a href="cpu_metadrive_artifacts/round12_asymmetric_speed/gifs.html">①＋②と①＋②＋③の比較GIF一覧（456走行）</a></li>
+    </ul>
+    <p class="sources"><a href="MetaDrive_4手法比較_改善施策と実験履歴.html#round12-summary">実験履歴と報酬の定義</a> ／ <a href="cpu_metadrive_artifacts/round12_combined/data/episodes.csv">対照・①・②・①＋②の走行別CSV</a> ／ <a href="cpu_metadrive_artifacts/round12_asymmetric_speed/data/episodes.csv">①＋②と①＋②＋③の走行別CSV</a></p>
+  </section>
+</main>
+</body>
+</html>

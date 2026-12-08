@@ -1,0 +1,78 @@
+{
+  "arm": "fixed15_heading_asymmetric",
+  "condition": "multi_1to5s_w005",
+  "control_effective_config": "/home/kajiseigo/workspace/metadrive_rl/metadrive_rl-main/docs/cpu_metadrive_artifacts/round12_combined/data/new/multi_1to5s_w005/A/roach/X-L/effective_config.json",
+  "control_effective_config_sha256": "351f9687ece1e83a6b259863cb9bfd9bdbdc4a25aecd49e10c21541d38f60034",
+  "control_versions": {
+    "gymnasium": "1.3.0",
+    "metadrive": "0.4.3",
+    "numpy": "2.5.2",
+    "panda3d": "1.10.16",
+    "python": "3.12.3",
+    "stable_baselines3": "2.9.0",
+    "torch": "2.13.0"
+  },
+  "direction": "X-L",
+  "effective_config_sha256": "c9ce8748975a8111659d5e6c8bd595d1084b1d07b8c994c0c69c70a30e36dccf",
+  "expected_observation_dim": 322,
+  "heading_reward": {
+    "enabled": true,
+    "weight": 0.05
+  },
+  "initialization": {
+    "action_high": [
+      1.0,
+      1.0
+    ],
+    "action_low": [
+      -1.0,
+      -1.0
+    ],
+    "controls": {
+      "archived_combined": {
+        "matches": false,
+        "path": "/home/kajiseigo/workspace/metadrive_rl/metadrive_rl-main/docs/cpu_metadrive_artifacts/round12_combined/data/new/multi_1to5s_w005/A/roach/X-L/initialization.json",
+        "policy_sha256": "bbcd57ed7a9bd1844acce60e81edd98a6d2a471498086d331cadb86869fad599"
+      }
+    },
+    "log_std_trainable": true,
+    "optimizer": "Adam",
+    "optimizer_state_entries": 0,
+    "pedal_std": 1.0,
+    "policy_sha256": "d2516eac88d68fcd020918c4c6f7ba8039e8e0ed98ffccad2f64351470a65592",
+    "rl_seed": 0,
+    "source_model_sha256": null,
+    "steer_std": 1.0,
+    "timesteps": 0
+  },
+  "route_point_distances_m": [
+    5,
+    10,
+    15,
+    20,
+    25,
+    30,
+    35,
+    40,
+    45,
+    50,
+    60,
+    70,
+    80,
+    90,
+    100
+  ],
+  "speed_reward_lambda_over": 1.0,
+  "speed_reward_mode": "roach_asymmetric",
+  "trial": "A",
+  "versions": {
+    "gymnasium": "1.3.0",
+    "metadrive": "0.4.3",
+    "numpy": "2.5.2",
+    "panda3d": "1.10.16",
+    "python": "3.12.3",
+    "stable_baselines3": "2.9.0",
+    "torch": "2.13.0"
+  },
+  "versions_match": true
+}

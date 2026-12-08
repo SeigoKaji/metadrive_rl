@@ -1,0 +1,6 @@
+{
+  "arm": "fixed15_heading_asymmetric",
+  "smoke": false,
+  "speed_reward_mode": "roach_asymmetric",
+  "speed_reward_lambda_over": 1.0
+}
