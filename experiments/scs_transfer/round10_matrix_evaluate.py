@@ -103,6 +103,11 @@ def _cases(
             _require_fields(saved, {"arrival_reward_enabled": False}, path)
     elif training_device != "cuda":
         raise ValueError("CPU lookahead evaluation requires a Round 10/11 comparison condition")
+    heading = saved.get("heading_reward")
+    heading_options = (
+        {"heading_reward_enabled": heading["enabled"], "heading_weight": heading["weight"]}
+        if heading is not None else {}
+    )
     runtime = env_description(
         "X", (seed,), SPAWN_SPEED_KMH, vehicle_max_speed_kmh=VEHICLE_MAX_SPEED_KMH,
         speed_reward_mode="roach", road_speed_limit_kmh=ROAD_SPEED_LIMIT_KMH,
@@ -110,6 +115,7 @@ def _cases(
         arrival_reward_enabled=saved.get("arrival_reward_enabled", True),
         arrival_reward_mode=saved.get("arrival_reward_mode"),
         target_speed_observation=target_speed_observation,
+        **heading_options,
     )
     runtime["source"]["path"] = saved["source"]["path"]
     if runtime != saved:

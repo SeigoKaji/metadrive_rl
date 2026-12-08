@@ -15,6 +15,13 @@ ACCEL_THRESHOLD_MPS2 = 0.8
 REWARD_TERMS = ("progress", "speed", "lateral_accel", "prediction", "terminal", "total")
 
 
+def recorded_reward_terms(row: dict[str, Any]) -> tuple[str, ...]:
+    """Include the optional heading term in traces that record it."""
+    if "reward_heading" in row:
+        return (*REWARD_TERMS[:-2], "heading", *REWARD_TERMS[-2:])
+    return REWARD_TERMS
+
+
 def _samples(rows: Sequence[dict[str, Any]], key: str) -> list[float]:
     return [number for row in rows if (number := row.get(key)) is not None]
 
@@ -165,7 +172,7 @@ def summarize_episode(
         "prediction_error_samples": len(prediction_errors),
         "total_reward": math.fsum(row["reward_total"] for row in executed),
         **{f"reward_{term}": math.fsum(row[f"reward_{term}"] for row in executed)
-           for term in REWARD_TERMS if term != "total"},
+           for term in recorded_reward_terms(rows[0]) if term != "total"},
         "reward_reconciliation_max_abs_error": max(row["reward_abs_error"] for row in executed),
         "initial_speed_kmh": rows[0]["speed_kmh"],
         "first_step_speed_kmh": rows[1]["speed_kmh"],
@@ -175,6 +182,7 @@ def summarize_episode(
         "first_step_prediction_error_m": rows[1]["prediction_error_m"],
         "first_step_reward_lateral_accel": rows[1]["reward_lateral_accel"],
         "first_step_reward_prediction": rows[1]["reward_prediction"],
+        **({"first_step_reward_heading": rows[1]["reward_heading"]} if "reward_heading" in rows[1] else {}),
         "stops": stops,
     }
 
@@ -219,7 +227,7 @@ def reward_windows(
             "end_speed_kmh": end["speed_kmh"],
             "mean_speed_kmh": fmean(row["speed_kmh"] for row in interval),
         }
-        for term in REWARD_TERMS:
+        for term in recorded_reward_terms(interval[0]):
             values = [row[f"reward_{term}"] for row in interval]
             stats[f"reward_{term}_sum"] = math.fsum(values)
             stats[f"reward_{term}_mean"] = fmean(values)
@@ -250,6 +258,8 @@ def aggregate_episodes(episodes: list[dict[str, Any]]) -> dict[str, Any]:
     )
     cumulative_metrics = ("goal_time_s", "episode_length", "total_reward", "reward_progress",
                           "reward_speed", "reward_lateral_accel", "reward_prediction", "reward_terminal")
+    if any("reward_heading" in row for row in episodes):
+        cumulative_metrics += ("reward_heading",)
     return {
         "evaluation_episodes": len(episodes),
         "termination_reason_counts": dict(Counter(row["termination_reason"] for row in episodes)),

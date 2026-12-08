@@ -80,6 +80,8 @@ def _train_configured_case(
     smoke: bool, resume: bool, prediction_weight: float = 0.6, device: str = "cuda",
     arrival_reward_mode: str | None = None,
     target_speed_observation: bool = False,
+    heading_reward_enabled: bool = False,
+    heading_weight: float = 0.0,
 ) -> None:
     os.environ["SCS_TRANSFER_PROFILE"] = str(root / "input_profile.toml")
     from .environment import env_description
@@ -90,6 +92,8 @@ def _train_configured_case(
         environment_options.update(arrival_reward_enabled=True, arrival_reward_mode=arrival_reward_mode)
     if target_speed_observation:
         environment_options["target_speed_observation"] = True
+    if heading_reward_enabled or heading_weight != 0.0:
+        environment_options.update(heading_reward_enabled=heading_reward_enabled, heading_weight=heading_weight)
     description = env_description("X", (MAP_SEEDS[direction],), 0, **environment_options)
     if description["observation_space"]["shape"] != [observation_dim]:
         raise ValueError(f"{root}: expected {observation_dim} observation values")
@@ -110,6 +114,7 @@ def _train_configured_case(
             or config["environment"].get("arrival_reward_enabled", True) is not environment_options["arrival_reward_enabled"]
             or config["environment"].get("arrival_reward_mode") != arrival_reward_mode
             or config["environment"].get("target_speed_observation", False) is not target_speed_observation
+            or config["environment"].get("heading_reward") != description.get("heading_reward")
             or config["environment"]["observation_space"]["shape"] != [observation_dim]
             or config["environment"]["lookahead"]["prediction_reward_weight"] != prediction_weight
             or initialization["timesteps"] != 0 or initialization["optimizer_state_entries"] != 0

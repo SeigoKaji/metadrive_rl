@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
 import math
+from numbers import Real
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -16,13 +17,15 @@ import numpy as np
 from configs.experiment_config import load_experiment_config, validate_scenario_seeds
 from lookahead_learning.adapter import HostContractError, wrap_lookahead_env
 from lookahead_learning.checkpoint import route_points_spec
-from lookahead_learning.geometry import ROUTE_POINT_DISTANCES_M
+from lookahead_learning.geometry import NonFiniteGeometryError, ROUTE_POINT_DISTANCES_M, angle_difference
 from project_paths import PROJECT_ROOT
 from start_lane_env import StartLaneMetaDriveEnv, _lane_ordinal, start_lane_observation_values
 
 from .roach_speed import RoachSpeedProfile
 
 if TYPE_CHECKING:
+    from lookahead_learning.geometry import ReferencePath
+
     from .geometry import RouteGeometry, RouteProjection
 
 
@@ -93,6 +96,48 @@ def target_route_progress_reward(
     lateral_factor = max(0.0, 1.0 - 2.0 * abs(lateral_offset_m) / lane_width_m)
     forward = max(delta_s_m, 0.0) * lateral_factor
     return lateral_factor, weight * (forward + min(delta_s_m, 0.0))
+
+
+def _heading_reward_details(
+    path: ReferencePath,
+    reference_s_m: float,
+    ego_heading_rad: float,
+    weight: float,
+    skip_reason: str | None,
+) -> dict:
+    details = {
+        "reference_s_m": reference_s_m if math.isfinite(reference_s_m) else None,
+        "heading_ref_rad": None,
+        "ego_heading_rad": ego_heading_rad if math.isfinite(ego_heading_rad) else None,
+        "heading_error_rad": None,
+        "weighted_reward": 0.0,
+        "applied": False,
+        "skip_reason": skip_reason,
+    }
+    if skip_reason is not None:
+        return details
+    if not math.isfinite(ego_heading_rad):
+        details["skip_reason"] = "nonfinite_ego_heading"
+        return details
+    try:
+        heading_ref_rad = path.heading_at(reference_s_m)
+    except NonFiniteGeometryError:
+        details["skip_reason"] = "nonfinite_reference_heading"
+        return details
+    except ValueError:
+        details["skip_reason"] = "invalid_projection"
+        return details
+    heading_error_rad = angle_difference(ego_heading_rad, heading_ref_rad)
+    reward = -weight * abs(heading_error_rad)
+    if not math.isfinite(reward):
+        raise HostContractError(f"heading reward is non-finite with weight {weight} and error {heading_error_rad}")
+    details.update(
+        heading_ref_rad=heading_ref_rad,
+        heading_error_rad=heading_error_rad,
+        weighted_reward=reward,
+        applied=True,
+    )
+    return details
 
 
 class _MeasuredHost(StartLaneMetaDriveEnv):
@@ -294,9 +339,14 @@ class _StartLaneObservationHost(_MeasuredHost):
 class _ExperimentEnv(gym.Wrapper):
     """Assign maps independently of SB3 RNGs and expose effective reward terms."""
 
-    def __init__(self, env, seeds: tuple[int, ...], rank: int, *, target_speed_observation: bool):
+    def __init__(
+        self, env, seeds: tuple[int, ...], rank: int, *, target_speed_observation: bool,
+        heading_reward_enabled: bool, heading_weight: float,
+    ):
         super().__init__(env)
         self.target_speed_observation = target_speed_observation
+        self.heading_reward_enabled = heading_reward_enabled
+        self.heading_weight = heading_weight
         if target_speed_observation:
             space = env.observation_space
             self.observation_space = gym.spaces.Box(
@@ -367,7 +417,7 @@ class _ExperimentEnv(gym.Wrapper):
             raise RuntimeError(f"unexpected map seed during transition: {actual}")
         self.scenario_step_counts[actual] += 1
         self.scenario_episode_counts[actual] += int(terminated or truncated)
-        self._add_measurements(info, reward)
+        reward = self._add_measurements(info, reward, terminated=terminated, truncated=truncated)
         if self.target_speed_observation:
             observation = self._with_target_speed(observation, info)
         if self._compact_training_info:
@@ -394,7 +444,7 @@ class _ExperimentEnv(gym.Wrapper):
             measured["target_speed_observation_skip_reason"] = details["skip_reason"]
         return np.concatenate((observation, target))
 
-    def _add_measurements(self, info: dict, reward: float):
+    def _add_measurements(self, info: dict, reward: float, *, terminated: bool = False, truncated: bool = False) -> float:
         lookahead = info["lookahead_learning"]
         dt = lookahead["dt_seconds"]
         vehicle = self.unwrapped.agent
@@ -418,9 +468,25 @@ class _ExperimentEnv(gym.Wrapper):
             "lateral_accel": lookahead["r_lateral_accel"],
             "prediction": lookahead["r_prediction"],
         }
+        speed_details = info.pop("scs_transfer_speed_reward")
+        heading_details = None
+        if self.heading_reward_enabled:
+            skip_reason = None
+            if before is None:
+                skip_reason = "reset"
+            elif terminated or speed_details["skip_reason"] == "terminal":
+                skip_reason = "terminal"
+            elif truncated:
+                skip_reason = "truncated"
+            # The lane measurement already shares the fixed progress projection.
+            heading_details = _heading_reward_details(
+                self.geometry.path, measurement.route_s_m, state["heading_theta"], self.heading_weight, skip_reason,
+            )
+            terms["heading"] = heading_details["weighted_reward"]
+            reward += terms["heading"]
         total = math.fsum(terms.values())
         if not math.isclose(total, reward, rel_tol=1e-8, abs_tol=1e-8) or lookahead["r_pp"] != 0.0:
-            raise RuntimeError(f"five effective rewards do not reconcile: {terms} vs {reward}")
+            raise RuntimeError(f"effective rewards do not reconcile: {terms} vs {reward}")
         info["scs_transfer"] = {
             "speed_kmh": speed * 3.6,
             "previous_speed_kmh": previous_speed * 3.6,
@@ -438,9 +504,11 @@ class _ExperimentEnv(gym.Wrapper):
             "turn_start_s_m": self.geometry.turn_start_m,
             "turn_end_s_m": self.geometry.turn_end_m,
             "rewards": terms,
-            "speed_reward_details": info.pop("scs_transfer_speed_reward"),
+            "speed_reward_details": speed_details,
             **({"progress_reward_details": progress_details} if progress_details is not None else {}),
+            **({"heading_reward_details": heading_details} if heading_details is not None else {}),
         }
+        return reward
 
 
 def make_env(
@@ -457,6 +525,8 @@ def make_env(
     progress_reward_mode: str = "current_lane",
     arrival_reward_enabled: bool = True,
     arrival_reward_mode: str | None = None,
+    heading_reward_enabled: bool = False,
+    heading_weight: float = 0.0,
 ):
     """Return a single Gymnasium environment using only the supplied exact map seeds."""
     if rank < 0:
@@ -473,6 +543,11 @@ def make_env(
         raise ValueError(f"unsupported arrival reward mode: {arrival_reward_mode}")
     if arrival_reward_mode == "metadrive" and not arrival_reward_enabled:
         raise ValueError("MetaDrive arrival rewards require arrival_reward_enabled=True")
+    if type(heading_reward_enabled) is not bool:
+        raise ValueError("heading_reward_enabled must be a boolean")
+    if (isinstance(heading_weight, bool) or not isinstance(heading_weight, Real)
+            or not math.isfinite(heading_weight) or heading_weight < 0.0):
+        raise ValueError(f"heading_weight must be non-negative and finite: {heading_weight!r}")
     if road_speed_limit_kmh is not None and (not math.isfinite(road_speed_limit_kmh) or road_speed_limit_kmh <= 0):
         raise ValueError(f"road_speed_limit_kmh must be positive and finite: {road_speed_limit_kmh}")
     seeds = tuple(validate_scenario_seeds(list(seeds)))
@@ -488,7 +563,10 @@ def make_env(
                      arrival_reward_mode=arrival_reward_mode)
     try:
         lookahead = wrap_lookahead_env(host, **base_selection().profile.lookahead_config)
-        return _ExperimentEnv(lookahead, seeds, rank, target_speed_observation=target_speed_observation)
+        return _ExperimentEnv(
+            lookahead, seeds, rank, target_speed_observation=target_speed_observation,
+            heading_reward_enabled=heading_reward_enabled, heading_weight=float(heading_weight),
+        )
     except Exception:
         host.close()
         raise
@@ -524,6 +602,8 @@ def env_description(
     progress_reward_mode: str = "current_lane",
     arrival_reward_enabled: bool = True,
     arrival_reward_mode: str | None = None,
+    heading_reward_enabled: bool = False,
+    heading_weight: float = 0.0,
 ) -> dict:
     """Serialize resolved host and wrapper settings without starting the physics engine."""
     env = make_env(map_name, seeds, speed_kmh, vehicle_max_speed_kmh=vehicle_max_speed_kmh,
@@ -531,7 +611,8 @@ def env_description(
                    road_speed_limit_kmh=road_speed_limit_kmh, start_lane_observation=start_lane_observation,
                    target_speed_observation=target_speed_observation,
                    progress_reward_mode=progress_reward_mode, arrival_reward_enabled=arrival_reward_enabled,
-                   arrival_reward_mode=arrival_reward_mode)
+                   arrival_reward_mode=arrival_reward_mode, heading_reward_enabled=heading_reward_enabled,
+                   heading_weight=heading_weight)
     try:
         config = env.unwrapped.config
         obs = env.observation_space
@@ -550,6 +631,7 @@ def env_description(
             **({"progress_reward_mode": progress_reward_mode} if progress_reward_mode != "current_lane" else {}),
             **({"arrival_reward_enabled": False} if not arrival_reward_enabled else {}),
             **({"arrival_reward_mode": arrival_reward_mode} if arrival_reward_mode is not None else {}),
+            **({"heading_reward": {"enabled": True, "weight": env.heading_weight}} if heading_reward_enabled else {}),
             "control_dt": config["physics_world_step_size"] * config["decision_repeat"],
             "physical_dt": config["physics_world_step_size"],
             "lookahead": lookahead,

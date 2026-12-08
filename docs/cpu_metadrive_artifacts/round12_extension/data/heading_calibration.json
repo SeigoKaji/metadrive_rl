@@ -1,0 +1,229 @@
+{
+  "control_dt_s": 0.1,
+  "fixed_route_points_m": [
+    5,
+    25,
+    50,
+    75,
+    100
+  ],
+  "target_speed_observation": false,
+  "checkpoint_steps": [
+    32768,
+    65536,
+    98304,
+    131072,
+    163840,
+    196608,
+    229376,
+    262144,
+    294912,
+    327680,
+    360448,
+    393216,
+    425984,
+    458752,
+    491520,
+    524288,
+    557056,
+    589824,
+    622592
+  ],
+  "controls": {
+    "standard_1s": {
+      "directory": "docs/cpu_metadrive_artifacts/ppo_round10_cpu_metadrive/standard_1s",
+      "horizons_s": [
+        1.0
+      ],
+      "prediction_weight": 0.6,
+      "rollouts": 76,
+      "all_normal_transitions": {
+        "transitions": 25777,
+        "reward_medians_points_per_step": {
+          "progress": 0.0,
+          "speed": 0.023187644890004334,
+          "lateral_accel": 0.0,
+          "prediction": 0.0,
+          "terminal": 0.0,
+          "total": 0.023168463909313652
+        }
+      },
+      "speed_above_1_kmh": {
+        "transitions": 4951,
+        "reward_medians_points_per_step": {
+          "progress": 0.09053762408127243,
+          "speed": 0.03842564258000402,
+          "lateral_accel": 0.0,
+          "prediction": -0.03524930721172566,
+          "terminal": 0.0,
+          "total": 0.07982350002513205
+        }
+      },
+      "speed_above_1_kmh_in_turn": {
+        "transitions": 428,
+        "reward_medians_points_per_step": {
+          "progress": 0.0,
+          "speed": 0.0681573489976664,
+          "lateral_accel": -0.3497830396136343,
+          "prediction": -0.22057493723570698,
+          "terminal": 0.0,
+          "total": -0.14492252368104153
+        }
+      },
+      "speed_below_1_kmh": {
+        "transitions": 20826,
+        "reward_medians_points_per_step": {
+          "progress": -4.31569296566181e-06,
+          "speed": 0.02318037401151418,
+          "lateral_accel": 0.0,
+          "prediction": 0.0,
+          "terminal": 0.0,
+          "total": 0.023068233083225954
+        }
+      }
+    },
+    "single_5s_w002": {
+      "directory": "docs/cpu_metadrive_artifacts/ppo_round11_cpu_metadrive/single_5s_w002",
+      "horizons_s": [
+        5.0
+      ],
+      "prediction_weight": 0.02,
+      "rollouts": 76,
+      "all_normal_transitions": {
+        "transitions": 27096,
+        "reward_medians_points_per_step": {
+          "progress": 0.0,
+          "speed": 0.02412455993358719,
+          "lateral_accel": 0.0,
+          "prediction": 0.0,
+          "terminal": 0.0,
+          "total": 0.024030846718642085
+        }
+      },
+      "speed_above_1_kmh": {
+        "transitions": 4445,
+        "reward_medians_points_per_step": {
+          "progress": 0.05154748164919251,
+          "speed": 0.03732226579357364,
+          "lateral_accel": 0.0,
+          "prediction": -0.01999164360907164,
+          "terminal": 0.0,
+          "total": 0.07001254886465737
+        }
+      },
+      "speed_above_1_kmh_in_turn": {
+        "transitions": 448,
+        "reward_medians_points_per_step": {
+          "progress": 0.0,
+          "speed": 0.07580281002380354,
+          "lateral_accel": 0.0,
+          "prediction": 0.0,
+          "terminal": 0.0,
+          "total": 0.059493043579107396
+        }
+      },
+      "speed_below_1_kmh": {
+        "transitions": 22651,
+        "reward_medians_points_per_step": {
+          "progress": 0.0,
+          "speed": 0.02318878405333834,
+          "lateral_accel": 0.0,
+          "prediction": 0.0,
+          "terminal": 0.0,
+          "total": 0.02320115651893391
+        }
+      }
+    },
+    "multi_1to5s_w005": {
+      "directory": "docs/cpu_metadrive_artifacts/ppo_round11_cpu_metadrive/multi_1to5s_w005",
+      "horizons_s": [
+        1.0,
+        2.0,
+        3.0,
+        4.0,
+        5.0
+      ],
+      "prediction_weight": 0.05,
+      "rollouts": 76,
+      "all_normal_transitions": {
+        "transitions": 21128,
+        "reward_medians_points_per_step": {
+          "progress": 0.0,
+          "speed": 0.024126921430349883,
+          "lateral_accel": 0.0,
+          "prediction": 0.0,
+          "terminal": 0.0,
+          "total": 0.024004626726666034
+        }
+      },
+      "speed_above_1_kmh": {
+        "transitions": 5528,
+        "reward_medians_points_per_step": {
+          "progress": 0.06316690796458196,
+          "speed": 0.04002911045835844,
+          "lateral_accel": 0.0,
+          "prediction": -0.044686830526337304,
+          "terminal": 0.0,
+          "total": 0.05604125763880374
+        }
+      },
+      "speed_above_1_kmh_in_turn": {
+        "transitions": 612,
+        "reward_medians_points_per_step": {
+          "progress": 0.0,
+          "speed": 0.046688781596100376,
+          "lateral_accel": -1.617902657680903,
+          "prediction": -0.06591836705539134,
+          "terminal": 0.0,
+          "total": -1.6054360534865708
+        }
+      },
+      "speed_below_1_kmh": {
+        "transitions": 15600,
+        "reward_medians_points_per_step": {
+          "progress": -1.9073486328125e-06,
+          "speed": 0.023091650447998043,
+          "lateral_accel": 0.0,
+          "prediction": 0.0,
+          "terminal": 0.0,
+          "total": 0.023087783425380523
+        }
+      }
+    }
+  },
+  "heading_weight_points_per_rad_per_step": 0.05,
+  "heading_reward_samples_points_per_step": {
+    "0": -0.0,
+    "10": -0.008726646259971648,
+    "30": -0.02617993877991494,
+    "90": -0.07853981633974483,
+    "180": -0.15707963267948966
+  },
+  "reason_ja": "通常評価の1 km/h超のステップで、30°の減点を予測減点の絶対値の中央値の範囲に収め、全条件で進捗・速度報酬の各中央値より小さくした。30°のずれが1秒続くと0.2618点を減点する。既存の到達報酬は10点。",
+  "example": {
+    "source_trace": "docs/cpu_metadrive_artifacts/ppo_round11_cpu_metadrive/multi_1to5s_w005/D/evaluation/X-L-X-5-roach-00589824/steps.jsonl.gz",
+    "policy_step": 589824,
+    "episode_step": 90,
+    "archived_inputs": {
+      "delta_s_m": 0.869944752602926,
+      "lateral_offset_m": 0.570268724277323,
+      "lane_width_m": 3.5,
+      "actual_speed_mps": 8.925957273403101,
+      "desired_speed_mps": 4.049691346263317,
+      "required_lateral_accel_mps2": 3.886473816908182,
+      "mean_valid_prediction_error_m": 33.32242873035014
+    },
+    "archived_reward_terms_points": {
+      "progress": 0.5864577330265707,
+      "speed": 0.07074240443716129,
+      "lateral_accel": -0.14884875972593378,
+      "prediction": -0.16661214365175075,
+      "terminal": 0.0
+    },
+    "archived_reward_total_points": 0.3417392340860474,
+    "hypothetical_heading_error_deg": 30,
+    "hypothetical_heading_error_rad": 0.5235987755982988,
+    "hypothetical_heading_reward_points": -0.02617993877991494,
+    "hypothetical_total_points_with_heading": 0.31555929530613247
+  }
+}

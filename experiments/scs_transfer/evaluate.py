@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from .telemetry import REWARD_TERMS, STOP_SPEED_KMH, aggregate_episodes, reward_windows, summarize_episode
+from .telemetry import STOP_SPEED_KMH, aggregate_episodes, recorded_reward_terms, reward_windows, summarize_episode
 from .train import CONDITIONS, DEFAULT_OUTPUT, Condition
 from .environment import BASE_PROFILE, SPEED_REWARD_REFERENCE_KMH, base_selection, make_env
 from evaluate import _sha256_file
@@ -91,6 +91,7 @@ class Case:
 
     def make_env(self):
         saved = self.training_environment
+        heading_reward = saved.get("heading_reward", {})
         return make_env(
             self.map_name, (self.map_seed,), self.speed_kmh,
             vehicle_max_speed_kmh=saved["host"]["vehicle_config"]["max_speed_km_h"],
@@ -101,6 +102,8 @@ class Case:
             progress_reward_mode=saved.get("progress_reward_mode", "current_lane"),
             arrival_reward_enabled=saved.get("arrival_reward_enabled", True),
             arrival_reward_mode=saved.get("arrival_reward_mode"),
+            heading_reward_enabled=heading_reward.get("enabled", False),
+            heading_weight=heading_reward.get("weight", 0.0),
         )
 
     def metadata(self, root: Path) -> dict[str, Any]:
@@ -125,6 +128,8 @@ class Case:
                else {}),
             **({"arrival_reward_mode": self.training_environment["arrival_reward_mode"]}
                if "arrival_reward_mode" in self.training_environment else {}),
+            **({"heading_reward": self.training_environment["heading_reward"]}
+               if "heading_reward" in self.training_environment else {}),
             **({"target_lane_number": self.target_lane_number, "profile_sha256": self.profile_sha256,
                 "x_timesteps": self.x_timesteps}
                if self.target_lane_number is not None else {}),
@@ -232,6 +237,8 @@ def _record(
     on_route_road = measured["on_route_road"]
     region = "turn" if turn else phase if phase != "turn" and on_route_road else "outside"
     terms = measured["rewards"]
+    if case.training_environment.get("heading_reward", {}).get("enabled", False) != ("heading" in terms):
+        raise RuntimeError(f"{case.id}, step {step}: active heading reward differs from training")
     error = math.fsum(terms.values()) - (0.0 if reward is None else reward)
     if abs(error) > 1e-8:
         raise RuntimeError(f"{case.id}, step {step}: environment reward mismatch {error}")
@@ -303,6 +310,8 @@ def _record(
         record["target_speed_observation_skip_reason"] = measured.get("target_speed_observation_skip_reason")
     if case.training_environment.get("progress_reward_mode") == "target_route":
         record["progress_reward_details"] = measured["progress_reward_details"]
+    if "heading" in terms:
+        record["heading_reward_details"] = measured["heading_reward_details"]
     if "road_speed_limit_kmh" in case.training_environment:
         record["road_speed_limit_kmh"] = float(reward_lane.speed_limit)
         record["vehicle_max_speed_kmh"] = float(vehicle.config["max_speed_km_h"])
@@ -429,13 +438,17 @@ def _plot_timeseries(rows, episode, destination: Path, title: str, horizon: floa
     if len(rows[0].get("prediction_horizons", ())) > 1:
         error_series.append(("prediction_error_mean_m", "Prediction error (valid-point mean)"))
         reward_labels["prediction"] = "prediction (valid-point mean)"
+    dense_rewards = [
+        (f"reward_{term}", reward_labels.get(term, term))
+        for term in recorded_reward_terms(rows[0]) if term not in {"terminal", "total"}
+    ]
     series = (
         (("speed_kmh", "Speed"),),
         (("steering", "Steering"), ("accelerator", "Accelerator"), ("brake", "Brake")),
         (("required_lateral_accel_mps2", "Reference demand"),
          ("measured_lateral_accel_mps2", "Measured signed lateral")),
         error_series,
-        tuple((f"reward_{term}", reward_labels.get(term, term)) for term in REWARD_TERMS if term not in {"terminal", "total"}),
+        dense_rewards,
         (("reward_terminal", "terminal"), ("reward_total", "total")),
     )
     labels = ("Speed [km/h]", "Control [−1…1]", "Lateral accel. [m/s²]", "Error / offset [m]",
@@ -532,6 +545,7 @@ def _evaluate(case: Case, root: Path, *, record_media: bool) -> dict[str, Any]:
                 and existing.get("progress_reward_mode", "current_lane") == progress_reward_mode
                 and existing.get("arrival_reward_enabled", True) is arrival_reward_enabled
                 and existing.get("arrival_reward_mode") == arrival_reward_mode
+                and existing.get("heading_reward") == metadata.get("heading_reward")
                 and all(existing.get(k) == v for k, v in metadata.items())
                 and (root / existing["step_trace"]).is_file()):
             if not record_media or all(existing[k] and (root / existing[k]).is_file()
@@ -687,11 +701,20 @@ def _matched_stop_rewards(root: Path, results: list[dict[str, Any]]) -> list[dic
                                        ("end", moving[-1] if moving else None)):
                         for key in ("x_m", "y_m", "time_s", "speed_kmh"):
                             comparison[f"moving_{label}_{key}"] = row[key] if row is not None else None
-                    for term in REWARD_TERMS:
-                        stopped_mean = window[f"reward_{term}_mean"]
-                        moving_sum = math.fsum(row[f"reward_{term}"] for row in moving) if moving else None
+                    reward_sample = stop_end if "reward_heading" in stop_end else traces[target["case_id"]][0]
+                    for term in recorded_reward_terms(reward_sample):
+                        if term == "heading":
+                            # Archived runs with heading disabled contribute zero for this term.
+                            stopped_sum = window.get("reward_heading_sum", 0.0)
+                            stopped_mean = window.get("reward_heading_mean", 0.0)
+                            values = [row.get("reward_heading", 0.0) for row in moving]
+                        else:
+                            stopped_sum = window[f"reward_{term}_sum"]
+                            stopped_mean = window[f"reward_{term}_mean"]
+                            values = [row[f"reward_{term}"] for row in moving]
+                        moving_sum = math.fsum(values) if values else None
                         moving_mean = moving_sum / len(moving) if moving_sum is not None else None
-                        comparison[f"stopped_{term}_sum"] = window[f"reward_{term}_sum"]
+                        comparison[f"stopped_{term}_sum"] = stopped_sum
                         comparison[f"stopped_{term}_mean"] = stopped_mean
                         comparison[f"moving_{term}_sum"] = moving_sum
                         comparison[f"moving_{term}_mean"] = moving_mean

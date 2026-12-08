@@ -1,0 +1,30 @@
+{
+  "checkpoint": 512,
+  "condition": "standard_1s",
+  "trial": "A",
+  "direction": "X-R",
+  "ordinary_smoke_reached_30m": false,
+  "diagnostic_approach_action": [
+    0.0,
+    1.0
+  ],
+  "diagnostic_prefix_sha256": "e21fae56c8be355795d6bc285e2d1c21350850acb41b141dfde3b98b6126d061",
+  "branch_step": 34,
+  "branch_distance_m": 29.318077087402344,
+  "speed_pedal_steps": 7,
+  "maximum_paired_prefix_differences": {
+    "x_m": 0.0,
+    "y_m": 0.0,
+    "heading_rad": 0.0,
+    "speed_kmh": 0.0,
+    "route_s_m": 0.0,
+    "lateral_offset_m": 0.0,
+    "reward_progress": 0.0,
+    "reward_speed": 0.0,
+    "reward_lateral_accel": 0.0,
+    "reward_prediction": 0.0,
+    "reward_terminal": 0.0,
+    "reward_total": 0.0
+  },
+  "intervention_heading_reward_points": -0.016101771556241484
+}

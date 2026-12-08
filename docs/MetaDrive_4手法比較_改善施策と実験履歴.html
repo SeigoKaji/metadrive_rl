@@ -170,6 +170,7 @@ a { color: var(--accent); text-decoration-color: #90b4bc; text-underline-offset:
 <p>D<sub>t</sub> は、直近の加速度と曲率が続くと仮定した予測位置から指定経路上の目標点までの距離［m］。5点版は有効な点の平均距離を使い、全点が無効なら減点しない。重み w<sub>E</sub> は標準1秒で0.6、5秒単点で0.6と0.02、1〜5秒の5点で0.6と0.05を比較した。操作後の速度が0.1 m/s以下、後退中、または必要な走行履歴・経路がないときは罰を0とする。</p>
 <p>目標速度 v<span class="ss"><span>∗</span><span>t</span></span> の式と計算例は、上の<a href="#target-speed-metadrive">目標速度の枠</a>（前方100 mを1 m刻み、横加速度0.8 m/s²、想定減速度2.0 m/s²、上限60 km/h）。<a href="Roach_speed_reward_spec/Roach_speed_reward_spec.md">目標速度の式と計算例</a></p>
 <p><a href="../lookahead_learning/lateral_acceleration.py">横加速度の実装</a> · <a href="../lookahead_learning/prediction.py">位置予測の実装</a> · <a href="../experiments/scs_transfer/roach_speed.py">目標速度の実装</a></p></details>
+<p class="note">Round 12①では、この式に向きの罰 H<sub>t</sub>（0.05点/rad/ステップ）を加えた。式・重み・30°の計算例は<a href="#round12-heading">改善施策表の①の行</a>に記載。</p>
 </td>
 <td>
 <p>修正前のRound 10では到着時に指定車線＋10点・別車線−200点だったが、公開済みGPU比較（R10再学習・R11）では車線を問わず0点で終了し、到着車線のみ評価用に記録する（なおローカルCPU版のRound 11再学習・Round 12ではMetaDrive標準の到達＋10点を使用）。</p>
@@ -258,23 +259,58 @@ a { color: var(--accent); text-decoration-color: #90b4bc; text-underline-offset:
 </div>
 <div class="table-scroll" id="measures" tabindex="0" role="region" aria-label="報酬施策の比較表">
 <table id="comparison-rewards">
-<caption>報酬の説明・優先度・実施結果（Round 12まで）<small>Round 12の優先度欄は合意した実施順を示します。既存項目の「R10」は、Round 10で付けた優先度です。</small></caption>
+<caption>報酬の説明・優先度・実施結果（Round 12まで）<small>Round 12の優先度欄は合意した実施順を示します。既存項目の「R10」は、Round 10で付けた優先度です。</small>
+<small><b>Round 12拡張</b>（②に1秒単点・5秒単点の2条件を追加し、①向き報酬を3条件で学習・評価）：<a href="cpu_metadrive_artifacts/round12_extension/report.md">実験レポート</a> ／ <a href="cpu_metadrive_artifacts/round12_extension/gifs.html">全評価走行のGIF一覧（①②の1,824行）</a> ／ <a href="#round12">②の行</a> ／ <a href="#round12-heading">①の行（式・重み・30°の計算例）</a></small></caption>
 <colgroup><col style="width:17%"><col style="width:31%"><col style="width:9%"><col style="width:17%"><col style="width:26%"></colgroup>
 <thead><tr><th scope="col">報酬・施策</th><th scope="col">説明</th><th class="priority" scope="col">優先度</th><th scope="col">実施状況</th><th scope="col">結果</th></tr></thead>
 <tbody>
 <tr id="round12"><th scope="row" id="round12-results"><span id="round12-title">Round 12②</span><br>固定距離の経路点を5点から15点へ</th>
 <td>時間先読みは1〜5秒の5点、予測位置ペナルティの重みは0.05で共通。報酬・学習予算・評価条件をそろえ、観測に入れる固定距離の経路点だけを変更した。
+<p>Round 12拡張では、同じ比較を標準1秒単点（予測重み0.60）と5秒単点（0.02）でも行った。各条件の中で、5点と15点の報酬・重みは同じ。</p>
 <details><summary>固定距離点の配置</summary>5点は5・25・50・75・100 m先。15点は5〜50 mを5 m刻み、60〜100 mを10 m刻み。</details></td>
 <td class="priority">実施順1</td>
 <td>CPU版の試験A・Dで右折と左折を学習・評価済み。
-<details><summary>追加予定の2条件</summary>1秒単点（予測重み0.60）と5秒単点（0.02案）は比較前。既存のCPU対照を再利用できれば、新規学習は計8本。</details></td>
-<td><strong>この条件では15点で通過は増えなかった。</strong><br>指定車線を維持した出口通過（5点→15点）
+<details><summary>追加した2条件（実施済み）</summary>1秒単点（予測重み0.60）と5秒単点（0.02）。計画時は「既存のCPU対照を再利用できれば、新規学習は計8本」としていた。実際には、15点の新規学習8本（各622,592ステップ）に加え、対照7本を同条件で補完学習した。公開済みの保存物に、支援の再生に必要な途中モデルのzipが含まれていなかったためである（元PCの全ファイルの保存状況は未確認）。補完モデルは元の学習と初期重みが異なり、途中時点だけに使った。最終の比較には元の公開モデルを使った。</details></td>
+<td><strong>Round 12拡張の1秒単点・5秒単点でも、15点で通過はほとんど増えなかった。</strong>通常PPOは全条件で0件。支援付きの最終は、1秒単点のA左だけが0/4→1/4で、ほかは0→0。
+<ul><li>標準1秒（0.60）　通常PPO　最終0/4→0/4、途中0/72→0/72。入口30 m手前から共通の目標速度ペダル　最終0/4→1/4（試験A左折）、途中11/72（右10・左1）→8/72（右0・左8）。</li><li>5秒単点（0.02）　通常PPO　最終0/4→0/4、途中0/72→0/72。入口30 m手前から　最終0/4→0/4、途中5/72（左5）→0/72。</li></ul>
+<details><summary>拡張2条件の分母と過程</summary>最終は各条件4学習（試験A・D×右左）の622,592ステップ、途中は同じ学習の18時点。A・D・左右はseed共通で、設定が異なる。入口未達・停止時間切れも分母に含む。15点では30 m地点に届く走行が減り（途中：1秒27→15、5秒単点21→5）、支援が働いた走行も26→15、21→5に減った。1秒右折の15点は、途中36走行すべてで30 m未達だった。新規2条件で失った途中の支援付き通過（1秒10件、5秒単点5件）は、すべて15点側で支援が実際に働かなかった走行だった。主指標の差や減速の原因は、中央値だけでは断定できない。各条件の学習は2本×2方向で、各時点1走行。</details>
+<strong>1〜5秒5点（既報）：この条件では15点で通過は増えなかった。</strong><br>指定車線を維持した出口通過（5点→15点）
 <ul><li>通常PPO　最終0/4→0/4、途中0/72→0/72。</li><li>入口30 m手前から共通の目標速度ペダル　最終0/4→0/4、途中9/72（右2・左7）→0/72。</li><li>出発時から共通の目標速度ペダル　最終のみ1/4（試験D左折）→0/4。</li></ul>
 <details><summary>分母と通常PPOの内訳</summary>最終は4学習の622,592ステップ、途中は同じ学習の18時点。入口未達・停止時間切れも分母に含む。各条件の学習シードは1つ。最終・途中を合わせた通常PPOでは、右折の初回外側逸脱は35/38→26/38、停止時間切れは14/38→24/38、左折の入口前の初回外側逸脱は19/38→30/38だった。</details>
-<a href="cpu_metadrive_artifacts/round12_fixed_points_cpu_metadrive/report.md">実験レポート</a> ／ <a href="cpu_metadrive_artifacts/round12_fixed_points_cpu_metadrive/round12_gifs.html">走行GIF（12本）</a></td></tr>
+<a href="cpu_metadrive_artifacts/round12_fixed_points_cpu_metadrive/report.md">実験レポート</a> ／ <a href="cpu_metadrive_artifacts/round12_fixed_points_cpu_metadrive/round12_gifs.html">走行GIF（12本）</a>
+<p>拡張（3条件）：<a href="cpu_metadrive_artifacts/round12_extension/report.md">実験レポート</a> ／ <a href="cpu_metadrive_artifacts/round12_extension/gifs.html#phase=fixed15">全評価走行のGIF一覧（②の912行を含む）</a></p></td></tr>
 <tr id="round12-heading"><th scope="row">Round 12①<br>指定車線に対する車体の向き</th>
-<td>向きの報酬は実装後に、採用した式と係数をここに記載する。<a href="MetaDrive_heading_reward/implementation_prompt.txt">実装指示書</a> ／ <a href="MetaDrive_heading_reward/MetaDrive_heading_reward.md">図付きの設計仕様</a></td>
-<td class="priority">実施順2</td><td id="round12-home">未実装</td><td>未評価</td></tr>
+<td>指定経路の接線と車体の向きのずれを、毎ステップ減点する。固定距離点は従来の5点のままで、観測・ほかの報酬・学習予算・評価条件は対照と同じ。採用した式と係数は次のとおり。<a href="MetaDrive_heading_reward/implementation_prompt.txt">実装指示書</a> ／ <a href="MetaDrive_heading_reward/MetaDrive_heading_reward.md">図付きの設計仕様</a>
+<div class="equation"><math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true"><mrow><msub><mi>r</mi><mi>t</mi></msub><mo>=</mo><msub><mi>P</mi><mi>t</mi></msub><mo>+</mo><msub><mi>V</mi><mi>t</mi></msub><mo>−</mo><msub><mi>L</mi><mi>t</mi></msub><mo>−</mo><msub><mi>E</mi><mi>t</mi></msub><mo>−</mo><msub><mi>H</mi><mi>t</mi></msub></mrow></math></div>
+<div class="equation"><span class="eq-line"><math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true"><mrow><msub><mi>H</mi><mi>t</mi></msub><mo>=</mo><msub><mi>w</mi><mi>H</mi></msub><mrow><mo>|</mo><mrow><mi>Δ</mi><msub><mi>ψ</mi><mi>t</mi></msub></mrow><mo>|</mo></mrow></mrow></math></span><span class="eq-line"><math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true"><mrow><mrow><mi>Δ</mi><msub><mi>ψ</mi><mi>t</mi></msub></mrow><mo>=</mo><msub><mi>wrap</mi><mrow><mo>[</mo><mo>−</mo><mi>π</mi><mo>,</mo><mi>π</mi><mo>)</mo></mrow></msub><mrow><mo>(</mo><msub><mi>ψ</mi><mi>t</mi></msub><mo>−</mo><msup><mi>ψ</mi><mtext>ref</mtext></msup><mrow><mo>(</mo><msub><mi>s</mi><mi>t</mi></msub><mo>)</mo></mrow><mo>)</mo></mrow></mrow></math></span></div>
+<p>通常ステップの報酬 r<sub>t</sub> は、進捗点 P<sub>t</sub> と速度点 V<sub>t</sub> を足し、横加速度の罰 L<sub>t</sub>、予測位置の罰 E<sub>t</sub>、今回加えた向きの罰 H<sub>t</sub> を引いたもの（いずれも点）。ψ<sub>t</sub> は行動後の車体Yaw［rad］（操舵角や速度ベクトルの向きではない）。s<sub>t</sub> は行動後の自車中心を、開始時に固定した指定経路へ射影した位置［m］。ψ<sup>ref</sup>(s<sub>t</sub>) はその位置での経路接線の向き［rad］。差 Δψ<sub>t</sub> は [−π, π) に折り返す。<span class="nw">w<sub>H</sub> ＝ 0.05点/rad/ステップ</span>で、3条件共通。線形の減点で、速度による重みや Δt の乗算はなく、停止中も減点する。</p>
+<p>3条件の重み：予測位置の重み w<sub>E</sub> は標準1秒0.60・5秒単点0.02・1〜5秒5点0.05。向きの重み w<sub>H</sub> は3条件とも0.05。進捗（1 mで最大1点）・速度（最大0.1点）・横加速度（重み0.1）は共通。</p>
+<details><summary>各項の式・記号・単位と、リセット・終端・時間切れの扱い（実装で確認）</summary>
+<div class="equation"><math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true"><mrow><msub><mi>P</mi><mi>t</mi></msub><mo>=</mo><msub><mi>c</mi><mi>t</mi></msub><mrow><mi>max</mi><mo>(</mo><mrow><mi>Δ</mi><msub><mi>s</mi><mi>t</mi></msub></mrow><mo>,</mo><mn>0</mn><mo>)</mo></mrow><mo>+</mo><mrow><mi>min</mi><mo>(</mo><mrow><mi>Δ</mi><msub><mi>s</mi><mi>t</mi></msub></mrow><mo>,</mo><mn>0</mn><mo>)</mo></mrow><mo>,</mo><mspace width="1em"/><msub><mi>c</mi><mi>t</mi></msub><mo>=</mo><mrow><mi>max</mi><mo>(</mo><mn>0</mn><mo>,</mo><mrow><mn>1</mn><mo>−</mo><mfrac><mrow><mn>2</mn><mrow><mo>|</mo><msub><mi>e</mi><mi>t</mi></msub><mo>|</mo></mrow></mrow><msub><mi>w</mi><mi>t</mi></msub></mfrac></mrow><mo>)</mo></mrow></mrow></math></div>
+<div class="equation"><math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true"><mrow><msub><mi>V</mi><mi>t</mi></msub><mo>=</mo><mn>0.1</mn><mrow><mo>(</mo><mrow><mn>1</mn><mo>−</mo><mfrac><mrow><mo>|</mo><mrow><msub><mi>v</mi><mi>t</mi></msub><mo>−</mo><msubsup><mi>v</mi><mi>t</mi><mo>∗</mo></msubsup></mrow><mo>|</mo></mrow><msub><mi>v</mi><mi>max</mi></msub></mfrac></mrow><mo>)</mo></mrow></mrow></math></div>
+<div class="equation"><math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true"><mrow><msub><mi>L</mi><mi>t</mi></msub><mo>=</mo><mn>0.1</mn><mrow><mi>Δ</mi><mi>t</mi></mrow><msup><mrow><mo>[</mo><mrow><mi>max</mi><mo>(</mo><mn>0</mn><mo>,</mo><mrow><mfrac><msub><mi>a</mi><mi>t</mi></msub><mn>0.8</mn></mfrac><mo>−</mo><mn>1</mn></mrow><mo>)</mo></mrow><mo>]</mo></mrow><mn>2</mn></msup><mo>,</mo><mspace width="1em"/><msub><mi>a</mi><mi>t</mi></msub><mo>=</mo><msubsup><mi>v</mi><mi>t</mi><mn>2</mn></msubsup><msub><mi>K</mi><mi>t</mi></msub></mrow></math></div>
+<div class="equation"><math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true"><mrow><msub><mi>E</mi><mi>t</mi></msub><mo>=</mo><msub><mi>w</mi><mi>E</mi></msub><mrow><mi>Δ</mi><mi>t</mi></mrow><mfrac><mn>1</mn><mrow><mo>|</mo><msub><mi>𝒦</mi><mi>t</mi></msub><mo>|</mo></mrow></mfrac><munder><mo>∑</mo><mrow><mi>k</mi><mo>∈</mo><msub><mi>𝒦</mi><mi>t</mi></msub></mrow></munder><mfrac><msub><mi>D</mi><mrow><mi>t</mi><mo>,</mo><mi>k</mi></mrow></msub><mrow><mn>1</mn><mtext> m</mtext></mrow></mfrac></mrow></math></div>
+<dl>
+<dt>進捗 P<sub>t</sub>［点］</dt><dd>Δs<sub>t</sub> は開始時に固定した指定経路に沿って1ステップで進んだ距離［m］（前進で正、後退で負）。e<sub>t</sub> は経路中心からの横ずれ［m］、w<sub>t</sub> は車線幅［m］。係数 c<sub>t</sub> は前進分だけに掛け、後退分は距離そのまま減点する。</dd>
+<dt>速度 V<sub>t</sub>［点］（Roach式）</dt><dd>v<sub>t</sub> は実速度、v<span class="ss"><span>∗</span><span>t</span></span> は<a href="#target-speed-metadrive">目標速度</a>（前方100 mを1 m刻み、横加速度0.8 m/s²、想定減速度2.0 m/s²）。v<sub>max</sub> ＝ 16.67 m/s（60 km/h）は目標の上限と報酬の基準で、車両の物理上限80 km/hとは別の値。速度超過と速度不足を同じ絶対値で減点し、60 km/hを超えて走るとその分も下がる。クリップはなく、差が60 km/hを超えると負になる。射影が曖昧なステップでは0。</dd>
+<dt>横加速度 L<sub>t</sub>［点］</dt><dd>Δt ＝ 0.1 s。a<sub>t</sub> は必要横加速度［m/s²］で、v<sub>t</sub> はm/s。K<sub>t</sub> は操作前の速度で1秒進む先読み区間にある指定経路の曲率の最大絶対値［1/m］。0.8 m/s²以下なら0。</dd>
+<dt>予測位置 E<sub>t</sub>［点］</dt><dd>D<sub>t,k</sub> は予測先 k（1秒・5秒・1〜5秒の各点）の予測位置から指定経路上の目標点までの距離［m］。𝒦<sub>t</sub> は有効な予測点の集合で、空なら0。操作後の速度が0.1 m/s以下、後退中、履歴・経路がないときも0。</dd>
+<dt>リセット・終端・時間切れ</dt><dd>リセットは行動報酬なし（行動報酬の欄は未測定）。向き診断には <code>skip_reason=reset</code>、<code>weighted_reward=0</code> を記録する。通常ステップでは T<sub>t</sub> ＝ 0。終端ステップ（道路逸脱・衝突・到達・指定外車線での到達・出発車線の逸脱など）は <span class="nw">r<sub>t</sub> ＝ T<sub>t</sub></span> で、P<sub>t</sub>・V<sub>t</sub>・L<sub>t</sub>・E<sub>t</sub>・H<sub>t</sub> はすべて0（T<sub>t</sub>：道路逸脱−200、車両・物体衝突−5、到達＋10、その他は既存の終了事由別の値）。終端と重ならない単独の500ステップ（50秒）時間切れは <span class="nw">r<sub>t</sub> ＝ P<sub>t</sub> ＋ V<sub>t</sub></span> で、L<sub>t</sub>・E<sub>t</sub>・H<sub>t</sub>・T<sub>t</sub> は0。L<sub>t</sub>・E<sub>t</sub> を terminated・truncated の両方で0にする処理は、<a href="../lookahead_learning/env.py">先読みラッパー env.py</a>（1009–1012、1047–1050、1618–1623行）で確認した。各項の合計が実報酬と一致することを毎ステップ検査している。</dd>
+</dl>
+<p><a href="../experiments/scs_transfer/environment.py">報酬内訳と向き項の実装 environment.py</a> · <a href="../experiments/scs_transfer/roach_speed.py">目標速度の実装</a></p></details>
+<p class="example calc"><b>30°の計算例（ほかの項を含む合計）</b>　<b>実測</b>は保存済みの1ステップで、1〜5秒5点（w<sub>E</sub> ＝ 0.05）・試験D・左折・589,824ステップの対照の評価記録の90ステップ目。値は Δs 0.870 m、横ずれ 0.570 m、車線幅 3.5 m、実速度 8.926 m/s、目標 4.050 m/s、必要横加速度 3.886 m/s²、有効予測点の平均誤差 33.32 m。<b>仮定</b>は、このステップの向き誤差を30°（0.5236 rad）とした点（記録は向き項のない対照の走行）。</p>
+<ul class="example calc">
+<li>P ＝ <span class="nw">max(0, 1 − 2 × 0.570 / 3.5) × 0.870</span> <span class="nw">≈ ＋0.5865</span></li>
+<li>V ＝ <span class="nw">0.1 × (1 − |8.926 − 4.050| / 16.67)</span> <span class="nw">≈ ＋0.0707</span></li>
+<li>L ＝ <span class="nw">0.1 × 0.1 × (3.886 / 0.8 − 1)²</span> <span class="nw">≈ 0.1488</span>（減点）、E ＝ <span class="nw">0.05 × 0.1 × 33.32</span> <span class="nw">≈ 0.1666</span>（減点）、T ＝ 0</li>
+<li>向きなしの合計 <span class="nw">≈ ＋0.3417点</span>（丸め前の各項から計算した0.34173923を小数4桁に丸めた値。記録された合計と一致）。30°のずれを仮定して向き項 −0.02617994点を加えると、合計 <span class="nw">≈ ＋0.3156点</span>（丸め前 0.315559295）</li>
+<li>H ＝ <span class="nw">0.05 × 0.5236</span> <span class="nw">≈ 0.0262</span>（減点）→ 向きありの合計 <span class="nw">≈ <b>＋0.3156点</b></span>。30°のずれが1秒（10ステップ）続くと、向きだけで0.262点の減点（到達報酬は＋10点）。</li>
+</ul>
+<p class="note">重みの根拠（学習前に決定）：対照の通常評価で実速度1 km/h超のステップの中央値を見て、30°の減点0.0262が予測罰の絶対値（0.020〜0.045）の範囲に入り、全条件で進捗（0.052〜0.091）・速度（0.037〜0.040）の中央値より小さくなるように選んだ。事前検証では、停止中に30°ずれた状態で向き項が−0.02618点になった。</p></td>
+<td class="priority">実施順2</td><td id="round12-home">実装済み。CPU版で3条件×試験A・D×右左の12本を新規学習（各622,592ステップ）し、評価済み。</td><td><strong>向き報酬で、30 m支援付きの通過は3条件とも増えた。通常PPOだけの通過は、1秒の最終2/4以外はほぼ0。</strong><br>指定車線を維持した出口通過（対照→向き報酬、最終/4・途中/72。入口未達・時間切れも分母）
+<ul><li>標準1秒（0.60）　通常PPO　最終0/4→2/4（試験Dの右折・左折）、途中0/72→1/72。入口30 m手前から共通の目標速度ペダル　最終0/4→4/4、途中11/72（右10・左1）→21/72（右9・左12）。</li><li>5秒単点（0.02）　通常PPO　最終0/4→0/4、途中0/72→2/72。入口30 m手前から　最終0/4→3/4、途中5/72→8/72。</li><li>1〜5秒5点（0.05）　通常PPO　最終0/4→0/4、途中0/72→2/72。入口30 m手前から　最終0/4→2/4、途中9/72→11/72。</li></ul>
+<details><summary>向き誤差と過程（実測）</summary>実速度1 km/h超の通常ステップでの向き誤差（走行ごとの中央値の、走行間の中央値）は、方向×時点の12区分すべてで処置の方が小さかった（例：1秒右折の途中 6.5°→2.7°）。物理カーブ上を動いている区間では、左折は途中の3条件とも小さかった（35.3°→16.8°、15.6°→11.9°、18.2°→7.8°）。最終は2条件で対照が欠測している。右折は処置でも約23〜35°（実測の上端34.5°）が残り、1〜5秒右折は途中25.8°→32.0°と大きかった。いずれも標本の異なる中央値の観察で、原因は断定しない。通常PPOでは10 m手前の速度超過が残った（1秒の途中：右18/19件、左12/13件）。向き項は減速を直接採点しない。通常PPOの右折は途中の3条件で通過0。最終では1秒Dの右・左が通過した（右は到達、左は通過後に道路逸脱）。30 m到達は途中で27→35、21→41、32→37件に増えた。対照の最終モデルと1〜5秒の対照は、処置と初期重みSHAが異なる。各条件の学習は2本×2方向で、各時点1走行。</details>
+<a href="cpu_metadrive_artifacts/round12_extension/report.md">実験レポート</a> ／ <a href="cpu_metadrive_artifacts/round12_extension/gifs.html#phase=heading">全評価走行のGIF一覧（①の912行を含む）</a></td></tr>
 <tr id="measure-6"><th scope="row">指定経路に沿った進捗</th><td>指定経路を1 m進むと最大1点。中心から離れるほど加点を減らし、後退分はそのまま減点する。</td><td class="priority">高</td><td>R10で学習</td><td><a href="round10_report.html">停止時間切れが5/38→28/38件へ増加（R9→R10）。通過は両方0/38件。</a></td></tr>
 <tr id="measure-9"><th scope="row">Roach式の速度報酬</th><td>前方のカーブから目標速度を決め、目標どおりで0.1点。速度差6 km/hごとに0.01点下がる。</td><td class="priority">高</td><td>R9で比較・R10で使用。Round 12③の速度超過罰の見直しは保留。</td><td><a href="round9_report.html">進入が10/38→20/38件へ増加（R9従来式比）。通過は両方0件。</a></td></tr>
 <tr id="measure-7"><th scope="row">必要横加速度の超過</th><td>今の速度で前方のカーブを曲がるのに必要な横加速度が0.8 m/s²を超えると減点する。重みは0.1。</td><td class="priority">高</td><td>R9で有無を比較・R10で使用</td><td><a href="round9_no_lateral.html">外すと左折の車線維持進入は6/19→5/19件。通過は両条件とも0件。</a></td></tr>

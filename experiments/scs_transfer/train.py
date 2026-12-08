@@ -6,7 +6,7 @@ import argparse
 import csv
 import fcntl
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from functools import partial
 import hashlib
 import json
@@ -32,7 +32,7 @@ from train import _runtime_versions, _sha256_file, _write_json
 
 from . import round6_settings, round8_settings
 from .environment import (
-    BASE_PROFILE, MAX_SPEED_KMH, SPEED_REWARD_REFERENCE_KMH, base_selection, env_description, make_env,
+    BASE_PROFILE, MAX_SPEED_KMH, REWARD_KEYS, SPEED_REWARD_REFERENCE_KMH, base_selection, env_description, make_env,
 )
 
 
@@ -76,6 +76,7 @@ EPISODE_FIELDS = (
     "episode_reward", "goal_reached", "turn_stopped", "lane_maintained",
     "lane_step_rate", "termination_reason",
 )
+HEADING_EPISODE_REWARD_FIELDS = tuple(f"reward_{term}" for term in (*REWARD_KEYS, "heading"))
 SEED_FIELDS = ("worker", "env_seed", "steps", "episodes_started", "episodes_completed")
 
 
@@ -90,6 +91,8 @@ def _read_speed_compatible_config(
     progress_reward_mode: str = "current_lane",
     arrival_reward_enabled: bool | None = True,
     arrival_reward_mode: str | None = None,
+    heading_reward_enabled: bool = False,
+    heading_weight: float = 0.0,
 ) -> dict:
     if not path.is_file():
         raise ValueError(f"Cannot verify speed settings without {path}. Use a new --output-root.")
@@ -121,6 +124,9 @@ def _read_speed_compatible_config(
             or (arrival_reward_enabled is not None
                 and environment.get("arrival_reward_enabled", True) is not arrival_reward_enabled)):
         raise ValueError(f"Arrival reward mode differs in {path}. Use a new --output-root.")
+    expected_heading = {"enabled": True, "weight": heading_weight} if heading_reward_enabled else None
+    if environment.get("heading_reward") != expected_heading:
+        raise ValueError(f"Heading reward differs in {path}. Use a new --output-root.")
     return config
 
 
@@ -170,6 +176,8 @@ def _training_env(
     progress_reward_mode: str = "current_lane",
     arrival_reward_enabled: bool = True,
     arrival_reward_mode: str | None = None,
+    heading_reward_enabled: bool = False,
+    heading_weight: float = 0.0,
 ) -> Monitor:
     env = make_env(
         condition.map_name, condition.map_seeds, condition.speed_kmh,
@@ -179,6 +187,8 @@ def _training_env(
         progress_reward_mode=progress_reward_mode,
         arrival_reward_enabled=arrival_reward_enabled,
         arrival_reward_mode=arrival_reward_mode,
+        heading_reward_enabled=heading_reward_enabled,
+        heading_weight=heading_weight,
     )
     env.action_space.seed(seed + rank)
     env.observation_space.seed(seed + rank)
@@ -194,15 +204,20 @@ class EpisodeCounter:
     lane_steps: int = 0
     stop_seconds: float = 0.0
     turn_stopped: bool = False
+    rewards: dict[str, float] = field(default_factory=dict)
 
 
 class TransitionLedger(BaseCallback):
     """Record actual seeds on transitions before SB3 applies timeout bootstrapping."""
 
-    def __init__(self, condition: Condition, n_envs: int, control_dt: float, usage: list[dict]):
+    def __init__(
+        self, condition: Condition, n_envs: int, control_dt: float, usage: list[dict],
+        *, heading_reward_enabled: bool = False,
+    ):
         super().__init__()
         self.condition = condition
         self.control_dt = control_dt
+        self.heading_reward_enabled = heading_reward_enabled
         self.stop_region = "intersection_footprint" if condition.map_name == "SXS" else "turn_footprint"
         self.episodes = [EpisodeCounter() for _ in range(n_envs)]
         self.finished: list[dict] = []
@@ -224,9 +239,15 @@ class TransitionLedger(BaseCallback):
             if seed not in self.condition.map_seeds:
                 raise RuntimeError(f"{self.condition.id} worker {rank}: unexpected map seed {seed}")
             sample = info["scs_transfer"]
-            if not math.isclose(math.fsum(sample["rewards"].values()), float(reward), rel_tol=1e-6, abs_tol=1e-6):
+            terms = sample["rewards"]
+            if self.heading_reward_enabled != ("heading" in terms):
+                raise RuntimeError(f"{self.condition.id} worker {rank}: unexpected heading reward setting")
+            if not math.isclose(math.fsum(terms.values()), float(reward), rel_tol=1e-6, abs_tol=1e-6):
                 raise RuntimeError(f"{self.condition.id} worker {rank}: reward ledger differs from VecEnv reward")
             episode = self.episodes[rank]
+            if self.heading_reward_enabled:
+                for term, value in terms.items():
+                    episode.rewards[term] = episode.rewards.get(term, 0.0) + value
             counter = self.usage[(rank, seed)]
             if not episode.steps:
                 counter["episodes_started"] += 1
@@ -243,18 +264,22 @@ class TransitionLedger(BaseCallback):
             counter["episodes_completed"] += 1
             truncated = bool(info.get("TimeLimit.truncated", False))
             reason = _termination_reason(terminated=not truncated, truncated=truncated, flags=info)
+            episode_reward = info["episode"]["r"]
+            if episode.rewards and not math.isclose(math.fsum(episode.rewards.values()), episode_reward, abs_tol=1e-6):
+                raise RuntimeError(f"{self.condition.id} worker {rank}: reward terms differ from the episode return")
             self.finished.append({
                 "experiment_id": self.condition.id,
                 "stage_timesteps": int(self.num_timesteps),
                 "worker": rank,
                 "env_seed": seed,
                 "episode_length": episode.steps,
-                "episode_reward": info["episode"]["r"],
+                "episode_reward": episode_reward,
                 "goal_reached": reason == "success",
                 "turn_stopped": episode.turn_stopped,
                 "lane_maintained": episode.lane_steps == episode.steps,
                 "lane_step_rate": episode.lane_steps / episode.steps,
                 "termination_reason": reason,
+                **{f"reward_{term}": value for term, value in episode.rewards.items()},
             })
             self.episodes[rank] = EpisodeCounter()
         return True
@@ -302,6 +327,8 @@ class TrainingRun:
         progress_reward_mode: str = "current_lane",
         arrival_reward_enabled: bool = True,
         arrival_reward_mode: str | None = None,
+        heading_reward_enabled: bool = False,
+        heading_weight: float = 0.0,
         expected_prediction_reward_weight: float = 0.6,
     ):
         self.condition = condition
@@ -322,6 +349,8 @@ class TrainingRun:
         self.progress_reward_mode = progress_reward_mode
         self.arrival_reward_enabled = arrival_reward_enabled
         self.arrival_reward_mode = arrival_reward_mode
+        self.heading_reward_enabled = heading_reward_enabled
+        self.heading_weight = heading_weight
         profile = base_selection().profile
         self.training = profile.training_config
         self.eval_config = profile.evaluation_defaults
@@ -419,7 +448,10 @@ class TrainingRun:
     def _refresh_csv(self) -> None:
         fields = UPDATE_FIELDS if self.trial is None else (*UPDATE_FIELDS, *ROUND6_UPDATE_FIELDS)
         _write_csv(self.run_dir / "ppo_updates.csv", fields, [entry["update"] for entry in self.history])
-        _write_csv(self.run_dir / "training_episodes.csv", EPISODE_FIELDS, [
+        episode_fields = EPISODE_FIELDS
+        if self.heading_reward_enabled:
+            episode_fields += HEADING_EPISODE_REWARD_FIELDS
+        _write_csv(self.run_dir / "training_episodes.csv", episode_fields, [
             row for entry in self.history for row in entry["episodes"]
         ])
         _write_csv(self.run_dir / "seed_usage.csv", SEED_FIELDS, self.history[-1]["seed_usage"] if self.history else [])
@@ -501,7 +533,9 @@ class TrainingRun:
                                       target_speed_observation=self.target_speed_observation,
                                       progress_reward_mode=self.progress_reward_mode,
                                       arrival_reward_enabled=self.arrival_reward_enabled,
-                                      arrival_reward_mode=self.arrival_reward_mode)
+                                      arrival_reward_mode=self.arrival_reward_mode,
+                                      heading_reward_enabled=self.heading_reward_enabled,
+                                      heading_weight=self.heading_weight)
         self.source_model_sha256 = _sha256_file(source)
         self.scs_source_steps = int(details["actual_stage_timesteps"])
         if (
@@ -613,7 +647,9 @@ class TrainingRun:
                                                        target_speed_observation=self.target_speed_observation,
                                                        progress_reward_mode=self.progress_reward_mode,
                                                        arrival_reward_enabled=self.arrival_reward_enabled,
-                                                       arrival_reward_mode=self.arrival_reward_mode)
+                                                       arrival_reward_mode=self.arrival_reward_mode,
+                                                       heading_reward_enabled=self.heading_reward_enabled,
+                                                       heading_weight=self.heading_weight)
             else:
                 for path in self.root.glob("*/effective_config.json"):
                     _read_speed_compatible_config(path, self.vehicle_max_speed_kmh, self.speed_reward_mode,
@@ -622,7 +658,9 @@ class TrainingRun:
                                                   target_speed_observation=self.target_speed_observation,
                                                   progress_reward_mode=self.progress_reward_mode,
                                                   arrival_reward_enabled=self.arrival_reward_enabled,
-                                                  arrival_reward_mode=self.arrival_reward_mode)
+                                                  arrival_reward_mode=self.arrival_reward_mode,
+                                                  heading_reward_enabled=self.heading_reward_enabled,
+                                                  heading_weight=self.heading_weight)
             if not self.resume and any(path.name != ".training.lock" for path in self.run_dir.iterdir()):
                 raise FileExistsError(f"Use --resume for previously started runs: {self.run_dir}")
             if config is not None:
@@ -667,6 +705,8 @@ class TrainingRun:
             progress_reward_mode=self.progress_reward_mode,
             arrival_reward_enabled=self.arrival_reward_enabled,
             arrival_reward_mode=self.arrival_reward_mode,
+            heading_reward_enabled=self.heading_reward_enabled,
+            heading_weight=self.heading_weight,
         )
         set_random_seed(self.seed)
         usage = self.history[-1]["seed_usage"] if self.history else []
@@ -682,6 +722,8 @@ class TrainingRun:
                 progress_reward_mode=self.progress_reward_mode,
                 arrival_reward_enabled=self.arrival_reward_enabled,
                 arrival_reward_mode=self.arrival_reward_mode,
+                heading_reward_enabled=self.heading_reward_enabled,
+                heading_weight=self.heading_weight,
             ))
         # Use anonymous pipes on Linux, where the workspace sandbox blocks
         # forkserver's local socket. Each child initializes its own physics engine.
@@ -707,7 +749,10 @@ class TrainingRun:
             else:
                 _write_json(self.config_path, config)
             actual = int(model.num_timesteps)
-            self.ledger = TransitionLedger(self.condition, self.n_envs, float(metadata["control_dt"]), usage)
+            self.ledger = TransitionLedger(
+                self.condition, self.n_envs, float(metadata["control_dt"]), usage,
+                heading_reward_enabled=self.heading_reward_enabled,
+            )
             self._refresh_csv()
             # The trial schedule ends on a complete rollout even when the
             # requested number of transitions is not a multiple of its size.
@@ -748,12 +793,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--resume", action="store_true", help="Continue from the last fully updated checkpoint")
     parser.add_argument("--smoke", action="store_true",
                         help="Run one 512-step rollout, or two 8-step rollouts with --trial")
+    parser.add_argument("--heading-reward-enabled", action="store_true", help="Use the fixed-route heading reward")
+    parser.add_argument("--heading-weight", type=float, default=0.0, help="Heading reward weight in points per radian")
     args = parser.parse_args(argv)
     if args.hidden_width is not None and args.hidden_width <= 0:
         parser.error("--hidden-width must be positive")
-    if (args.smoke or args.trial is not None or args.hidden_width is not None
-            ) and args.output_root.resolve() == DEFAULT_OUTPUT.resolve():
-        parser.error("--smoke, --trial, and --hidden-width require a separate --output-root")
+    custom_run = args.smoke or args.trial is not None or args.hidden_width is not None or args.heading_reward_enabled
+    if custom_run and args.output_root.resolve() == DEFAULT_OUTPUT.resolve():
+        parser.error("--smoke, --trial, --hidden-width and --heading-reward-enabled require a separate --output-root")
     supported_ids = list(CONDITIONS) if args.trial is None else [name for name in CONDITIONS if name.startswith("A-")]
     round8_ids = [name for name in args.id if name in ROUND8_CONDITIONS]
     if round8_ids and (args.trial not in {"A", "D"} or args.hidden_width not in {64, 256}):
@@ -766,7 +813,8 @@ def main(argv: list[str] | None = None) -> int:
     for condition_id in dict.fromkeys(requested_ids):
         try:
             TrainingRun(conditions[condition_id], args.output_root, args.resume, args.smoke,
-                        args.trial, args.hidden_width).run()
+                        args.trial, args.hidden_width, heading_reward_enabled=args.heading_reward_enabled,
+                        heading_weight=args.heading_weight).run()
         except KeyboardInterrupt:
             print(f"{condition_id} interrupted; the last saved update can be resumed", file=sys.stderr)
             return 130

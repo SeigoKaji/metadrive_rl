@@ -140,7 +140,43 @@ def load_saved_evaluation(source: EpisodeSource):
     return result, rows, provenance
 
 
-def _replay(source, result, reference, provenance, branch_step, *, from_reset=False):
+class _RecordedPrefixPolicy:
+    """Feed the ordinary rollout's original PPO actions up to the intervention."""
+
+    def __init__(self, model, prefix):
+        import numpy as np
+
+        self.model = model
+        self.action_space = model.action_space
+        self.actions = []
+        for step, row in enumerate(prefix, start=1):
+            value = row["requested_action"]
+            action = np.asarray(value, dtype=self.action_space.dtype)
+            if (row["step"] != step or not self.action_space.contains(action)
+                    or action.tolist() != value):
+                raise ValueError(f"Step {step}: invalid or inexact archived PPO action")
+            self.actions.append(action)
+        self.position = 0
+        self.recomputed_difference_count = 0
+        self.max_recomputed_error = np.zeros(len(self.action_space.low))
+
+    def predict(self, observation, deterministic):
+        import numpy as np
+
+        action, state = self.model.predict(observation, deterministic=deterministic)
+        if self.position == len(self.actions):
+            return action, state
+        recorded = self.actions[self.position]
+        if action.shape != recorded.shape or not np.isfinite(action).all():
+            raise ValueError("The checkpoint did not produce a finite two-element PPO action")
+        difference = np.abs(action.astype("float64") - recorded.astype("float64"))
+        self.max_recomputed_error = np.maximum(self.max_recomputed_error, difference)
+        self.recomputed_difference_count += int(np.any(difference != 0))
+        self.position += 1
+        return recorded.copy(), state
+
+
+def _replay(source, result, reference, provenance, branch_step, *, from_reset=False, gif=None, recorded_prefix=False):
     import numpy as np
     import torch
     from stable_baselines3.common.utils import check_for_correct_spaces
@@ -165,10 +201,13 @@ def _replay(source, result, reference, provenance, branch_step, *, from_reset=Fa
         if (not np.array_equal(model.action_space.low, [-1, -1])
                 or not np.array_equal(model.action_space.high, [1, 1]) or model.get_vec_normalize_env() is not None):
             raise ValueError(f"{checkpoint}: expected a direct two-action continuous PPO policy")
-        with closing(case.make_env()) as env:
+        prefix_model = _RecordedPrefixPolicy(model, reference[1:branch_step + 1]) if recorded_prefix else model
+        with closing(case.make_env()) as env, TemporaryDirectory(prefix="round12-replay-frames-") as scratch:
             check_for_correct_spaces(env, model.observation_space, model.action_space)
-            policy = _BranchPolicy(model, env, branch_step, "policy", "speed", None)
-            rows, episode, timing, reset, _ = _rollout(policy, env, case, None)
+            policy = _BranchPolicy(prefix_model, env, branch_step, "policy", "speed", None)
+            rows, episode, timing, reset, frames = _rollout(
+                policy, env, case, Path(scratch) if gif is not None else None,
+            )
             rows = _json_value(rows)
             if (timing.action_duration_seconds != result["control_dt_s"] or reset != result["initial_observation"]
                     or policy.state is None or policy.state["episode_step"] != branch_step
@@ -177,10 +216,28 @@ def _replay(source, result, reference, provenance, branch_step, *, from_reset=Fa
             if env.unwrapped.agent.enable_reverse or env.unwrapped.roach_speed_profile is None:
                 raise ValueError(f"{checkpoint}: expected the Roach speed profile and reverse disabled")
             prefix = _validate_saved_rows(reference[:branch_step + 1], rows[:branch_step + 1], str(checkpoint))
+            for saved, live in zip(reference[:branch_step + 1], rows[:branch_step + 1], strict=True):
+                if "reward_heading" in saved and saved["reward_heading"] != live.get("reward_heading"):
+                    raise RuntimeError(f"{checkpoint}, step {saved['step']}: heading reward differs in PPO prefix")
             checks = _record_controllers(rows, policy, env.unwrapped.roach_speed_profile)
+            checks["prefix_control_source"] = "checkpoint_inference"
+            if recorded_prefix:
+                if prefix_model.position != branch_step:
+                    raise RuntimeError(f"{checkpoint}: recorded PPO prefix ended at the wrong step")
+                checks.update(
+                    prefix_control_source="archived_ordinary_requested_action",
+                    prefix_control_reason="reproduce_the_archived_rollout_across_cpu_rounding",
+                    prefix_action_trace_sha256=provenance["trace_sha256"],
+                    prefix_actions_applied=prefix_model.position,
+                    prefix_recomputed_action_difference_steps=prefix_model.recomputed_difference_count,
+                    prefix_max_recomputed_action_differences=prefix_model.max_recomputed_error.tolist(),
+                    branch_state=policy.state,
+                )
             if (checks["recorded_applied_steps"] != episode["episode_length"] - branch_step
                     or any(row["requested_action"][0] != row["policy_steering"] for row in rows[branch_step + 1:])):
                 raise RuntimeError(f"{checkpoint}: replay changed the steering source or missed pedal commands")
+            if frames is not None:
+                checks["gif_verification"] = frames.save(gif, timing.action_duration_seconds)
     finally:
         environment.BASE_PROFILE = saved_profile
         environment.base_selection.cache_clear()

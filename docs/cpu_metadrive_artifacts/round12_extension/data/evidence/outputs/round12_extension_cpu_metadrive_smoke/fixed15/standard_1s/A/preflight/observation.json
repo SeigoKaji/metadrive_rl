@@ -1,0 +1,50 @@
+{
+  "trial": "A",
+  "direction": "X-R",
+  "condition": "standard_1s",
+  "reset_seed": 0,
+  "map_seed": 0,
+  "control_profile_sha256": "da4692d6148dbf4441ba724e585f13b39eca8ba45690f12e6b45ab2702c390c7",
+  "candidate_profile_sha256": "ace185a92a16ae454d40c38f4e6e6af501ebd92b3159c0aa8f8ec1e75f9f2f44",
+  "paired_observations": 52,
+  "paired_approach_steps": 50,
+  "control_dimension": 280,
+  "candidate_dimension": 310,
+  "unchanged_prefix_dimension": 265,
+  "control_distances_m": [
+    5.0,
+    25.0,
+    50.0,
+    75.0,
+    100.0
+  ],
+  "candidate_distances_m": [
+    5,
+    10,
+    15,
+    20,
+    25,
+    30,
+    35,
+    40,
+    45,
+    50,
+    60,
+    70,
+    80,
+    90,
+    100
+  ],
+  "common_distances_m": [
+    5,
+    25,
+    50,
+    100
+  ],
+  "actual_speed_observation_index": 3,
+  "target_speed_input": false,
+  "steps_with_prediction_penalty": 50,
+  "prediction_horizon_s": 1.0,
+  "prediction_weight": 0.6,
+  "metadrive_arrival_reward": 10.0
+}
