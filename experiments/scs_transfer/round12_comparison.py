@@ -82,6 +82,8 @@ class Source:
     step: int
     route_points: int
     origin: str
+    speed_reward_mode: str = "roach"
+    speed_reward_lambda_over: float | None = None
 
     @property
     def run(self) -> Path:
@@ -152,7 +154,8 @@ def _new_source(runs: Path, arm: str, condition: str, trial: str, direction: str
 
 
 @lru_cache(maxsize=None)
-def _audit_run(source_root: Path, condition_name: str, trial: str, direction: str, points: int) -> str:
+def _audit_run(source_root: Path, condition_name: str, trial: str, direction: str, points: int,
+               speed_reward_mode: str = "roach", speed_reward_lambda_over: float | None = None) -> str:
     run = source_root / "roach" / direction
     summary_path = run / "training_summary.json"
     _require_fields(read_json(summary_path), {
@@ -167,8 +170,10 @@ def _audit_run(source_root: Path, condition_name: str, trial: str, direction: st
     path = run / "effective_config.json"
     config = read_json(path)
     env, ppo = config["environment"], config["ppo"]
-    _require_fields(env, {"arrival_reward_mode": "metadrive", "speed_reward_mode": "roach",
+    _require_fields(env, {"arrival_reward_mode": "metadrive", "speed_reward_mode": speed_reward_mode,
                           "spawn_speed_kmh": 0, "scenario_seeds": [MAP_SEEDS[direction]]}, path)
+    if speed_reward_lambda_over is not None:
+        _require_fields(env, {"speed_reward_lambda_over": speed_reward_lambda_over}, path)
     if env.get("target_speed_observation", False) or env.get("arrival_reward_enabled", True) is not True:
         raise ValueError(f"{path}: expected actual-speed input and MetaDrive arrival reward")
     _require_fields(env["host"], {"success_reward": 10.0, "out_of_road_penalty": 200.0}, path)
@@ -188,7 +193,8 @@ def _audit_run(source_root: Path, condition_name: str, trial: str, direction: st
 
 
 def _load_ordinary(source: Source) -> tuple[dict, list[dict]]:
-    profile_hash = _audit_run(source.trial_root, source.condition, source.trial, source.direction, source.route_points)
+    profile_hash = _audit_run(source.trial_root, source.condition, source.trial, source.direction, source.route_points,
+                              source.speed_reward_mode, source.speed_reward_lambda_over)
     result = read_json(source.result)
     condition = SELECTED[source.condition]
     ledger_path = source.run / "checkpoints" / f"{source.step:08d}.json"
@@ -209,6 +215,9 @@ def _load_ordinary(source: Source) -> tuple[dict, list[dict]]:
         "arrival_reward_mode": "metadrive", "evaluation_initial_speed_kmh": 0,
         "checkpoint": source.checkpoint.relative_to(source.trial_root).as_posix(),
     }, source.result)
+    if source.speed_reward_lambda_over is not None:
+        _require_fields(result, {"speed_reward_mode": source.speed_reward_mode,
+                                 "speed_reward_lambda_over": source.speed_reward_lambda_over}, source.result)
     if source.checkpoint.is_file() and model_hash != _sha256(source.checkpoint):
         raise ValueError(f"{source.checkpoint}: model does not match the evaluation ledger")
     rows = _trace(source.trial_root, result)

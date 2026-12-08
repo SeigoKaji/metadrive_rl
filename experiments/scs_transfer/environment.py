@@ -34,7 +34,9 @@ BASE_PROFILE = (PROJECT_ROOT / Path(os.environ.get(
 ))).resolve()
 MAX_SPEED_KMH = 80.0
 SPEED_REWARD_REFERENCE_KMH = 60.0
-SPEED_REWARD_MODES = ("legacy", "roach")
+ASYMMETRIC_SPEED_REWARD_MODE = "roach_asymmetric"
+ROACH_SPEED_REWARD_MODES = ("roach", ASYMMETRIC_SPEED_REWARD_MODE)
+SPEED_REWARD_MODES = ("legacy", *ROACH_SPEED_REWARD_MODES)
 PROGRESS_REWARD_MODES = ("current_lane", "target_route")
 REWARD_KEYS = ("progress", "speed", "lateral_accel", "prediction", "terminal")
 X_RIGHT_TURN_SEEDS = frozenset({0, 2, 7})
@@ -143,10 +145,12 @@ def _heading_reward_details(
 class _MeasuredHost(StartLaneMetaDriveEnv):
     """Keep host reward accounting with selectable progress and speed terms."""
 
-    def __init__(self, config, *, speed_reward_mode: str, road_speed_limit_kmh: float | None,
+    def __init__(self, config, *, speed_reward_mode: str, speed_reward_lambda_over: float,
+                 road_speed_limit_kmh: float | None,
                  progress_reward_mode: str, arrival_reward_enabled: bool = True,
                  arrival_reward_mode: str | None = None):
         self.speed_reward_mode = speed_reward_mode
+        self.speed_reward_lambda_over = speed_reward_lambda_over
         self.road_speed_limit_kmh = road_speed_limit_kmh
         self.progress_reward_mode = progress_reward_mode
         self.arrival_reward_enabled = arrival_reward_enabled
@@ -219,6 +223,9 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
             "sample_count": None,
             "skip_reason": None,
         }
+        if self.speed_reward_mode == ASYMMETRIC_SPEED_REWARD_MODE:
+            speed_details.update(speed_reward_mode=self.speed_reward_mode,
+                                 speed_reward_lambda_over=self.speed_reward_lambda_over)
         info["scs_transfer_speed_reward"] = speed_details
         progress_details = None
         if self.progress_reward_mode == "target_route":
@@ -292,10 +299,12 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
                     lateral_offset_m=current.lateral_offset_m, lane_width_m=current.lane_width_m,
                     lateral_factor=factor, weighted_reward=progress,
                 )
-            if self.speed_reward_mode == "roach":
+            if self.speed_reward_mode in ROACH_SPEED_REWARD_MODES:
                 if self.roach_speed_profile is None or not math.isfinite(speed_mps):
                     raise HostContractError("Roach speed reward requires a reset route and finite ego speed")
-                speed_details.update(self.roach_speed_profile.evaluate(vehicle.position, speed_mps, weight))
+                speed_details.update(self.roach_speed_profile.evaluate(
+                    vehicle.position, speed_mps, weight, lambda_over=self.speed_reward_lambda_over,
+                ))
             else:
                 speed_details["normalized_reward"] = speed_reward(speed, SPEED_REWARD_REFERENCE_KMH, 1.0, road_sign)
                 speed_details["weighted_reward"] = capped_speed_reward
@@ -399,7 +408,7 @@ class _ExperimentEnv(gym.Wrapper):
         self.geometry = RouteGeometry.from_env(self, reference_path=self.env.reference_path)
         if self.unwrapped.progress_reward_mode == "target_route":
             self.unwrapped.progress_geometry = self.geometry
-        if self.unwrapped.speed_reward_mode == "roach":
+        if self.unwrapped.speed_reward_mode in ROACH_SPEED_REWARD_MODES:
             self.unwrapped.roach_speed_profile = RoachSpeedProfile(
                 self.geometry.path,
                 SPEED_REWARD_REFERENCE_KMH / 3.6,
@@ -519,6 +528,7 @@ def make_env(
     *,
     vehicle_max_speed_kmh: float = MAX_SPEED_KMH,
     speed_reward_mode: str = "legacy",
+    speed_reward_lambda_over: float = 0.0,
     road_speed_limit_kmh: float | None = None,
     start_lane_observation: bool = False,
     target_speed_observation: bool = False,
@@ -533,7 +543,13 @@ def make_env(
         raise ValueError("rank must be non-negative")
     if speed_reward_mode not in SPEED_REWARD_MODES:
         raise ValueError(f"unsupported speed reward mode: {speed_reward_mode}")
-    if type(target_speed_observation) is not bool or (target_speed_observation and speed_reward_mode != "roach"):
+    if (isinstance(speed_reward_lambda_over, bool) or not isinstance(speed_reward_lambda_over, Real)
+            or not math.isfinite(speed_reward_lambda_over) or speed_reward_lambda_over < 0.0):
+        raise ValueError(f"speed_reward_lambda_over must be non-negative and finite: {speed_reward_lambda_over!r}")
+    if speed_reward_lambda_over != 0.0 and speed_reward_mode != ASYMMETRIC_SPEED_REWARD_MODE:
+        raise ValueError(f"Nonzero speed_reward_lambda_over requires {ASYMMETRIC_SPEED_REWARD_MODE}")
+    if (type(target_speed_observation) is not bool
+            or (target_speed_observation and speed_reward_mode not in ROACH_SPEED_REWARD_MODES)):
         raise ValueError("target_speed_observation must be a boolean and requires the Roach speed reward when enabled")
     if progress_reward_mode not in PROGRESS_REWARD_MODES:
         raise ValueError(f"unsupported progress reward mode: {progress_reward_mode}")
@@ -558,7 +574,8 @@ def make_env(
             "Use road seed 0, 2, 5, or 7 for a turn experiment."
         )
     host_type = _StartLaneObservationHost if start_lane_observation else _MeasuredHost
-    host = host_type(config, speed_reward_mode=speed_reward_mode, road_speed_limit_kmh=road_speed_limit_kmh,
+    host = host_type(config, speed_reward_mode=speed_reward_mode,
+                     speed_reward_lambda_over=float(speed_reward_lambda_over), road_speed_limit_kmh=road_speed_limit_kmh,
                      progress_reward_mode=progress_reward_mode, arrival_reward_enabled=arrival_reward_enabled,
                      arrival_reward_mode=arrival_reward_mode)
     try:
@@ -596,6 +613,7 @@ def env_description(
     *,
     vehicle_max_speed_kmh: float = MAX_SPEED_KMH,
     speed_reward_mode: str | None = None,
+    speed_reward_lambda_over: float = 0.0,
     road_speed_limit_kmh: float | None = None,
     start_lane_observation: bool = False,
     target_speed_observation: bool = False,
@@ -608,6 +626,7 @@ def env_description(
     """Serialize resolved host and wrapper settings without starting the physics engine."""
     env = make_env(map_name, seeds, speed_kmh, vehicle_max_speed_kmh=vehicle_max_speed_kmh,
                    speed_reward_mode="legacy" if speed_reward_mode is None else speed_reward_mode,
+                   speed_reward_lambda_over=speed_reward_lambda_over,
                    road_speed_limit_kmh=road_speed_limit_kmh, start_lane_observation=start_lane_observation,
                    target_speed_observation=target_speed_observation,
                    progress_reward_mode=progress_reward_mode, arrival_reward_enabled=arrival_reward_enabled,
@@ -625,6 +644,8 @@ def env_description(
             "spawn_speed_kmh": speed_kmh,
             "speed_reward_reference_kmh": SPEED_REWARD_REFERENCE_KMH,
             **({"speed_reward_mode": speed_reward_mode} if speed_reward_mode is not None else {}),
+            **({"speed_reward_lambda_over": float(speed_reward_lambda_over)}
+               if speed_reward_mode == ASYMMETRIC_SPEED_REWARD_MODE else {}),
             **({"road_speed_limit_kmh": road_speed_limit_kmh} if road_speed_limit_kmh is not None else {}),
             **({"start_lane_observation": True} if start_lane_observation else {}),
             **({"target_speed_observation": True} if target_speed_observation else {}),

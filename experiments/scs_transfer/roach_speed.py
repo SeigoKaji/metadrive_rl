@@ -16,13 +16,19 @@ SPEED_LOOKAHEAD_DISTANCE_M = 100
 _SAMPLE_DISTANCES_M = np.arange(SPEED_LOOKAHEAD_DISTANCE_M + 1, dtype=float)
 
 
-def roach_speed_quality(actual_speed_mps: float, desired_speed_mps: float, max_speed_mps: float) -> float:
-    """Evaluate the unweighted, unclipped Roach speed reward."""
-    return 1.0 - abs(actual_speed_mps - desired_speed_mps) / max_speed_mps
+def roach_speed_quality(
+    actual_speed_mps: float, desired_speed_mps: float, max_speed_mps: float, *, lambda_over: float = 0.0,
+) -> float:
+    """Evaluate the unweighted speed reward with an optional excess-speed penalty."""
+    error_mps = actual_speed_mps - desired_speed_mps
+    penalty_mps = abs(error_mps) + lambda_over * max(error_mps, 0.0)
+    return 1.0 - penalty_mps / max_speed_mps
 
 
 class RoachSpeedProfile:
     def __init__(self, path: ReferencePath, max_speed_mps: float, max_lateral_accel_mps2: float):
+        if not math.isfinite(max_speed_mps) or max_speed_mps <= 0.0:
+            raise ValueError(f"max_speed_mps must be positive and finite: {max_speed_mps}")
         self.path = path
         self.max_speed_mps = max_speed_mps
         self._max_speed_squared = max_speed_mps**2
@@ -65,7 +71,9 @@ class RoachSpeedProfile:
             len(offsets),
         )
 
-    def evaluate(self, position: Sequence[float], speed_mps: float, weight: float) -> dict:
+    def evaluate(
+        self, position: Sequence[float], speed_mps: float, weight: float, *, lambda_over: float = 0.0,
+    ) -> dict:
         projection = project_to_path(self.path, position)
         if not projection.valid:
             if projection.reason == "ambiguous_projection":
@@ -74,7 +82,7 @@ class RoachSpeedProfile:
             raise HostContractError(f"invalid Roach speed reward projection: {projection.reason}")
         assert projection.s_proj is not None
         desired, distance, curvature, count = self.target_at(projection.s_proj)
-        quality = roach_speed_quality(speed_mps, desired, self.max_speed_mps)
+        quality = roach_speed_quality(speed_mps, desired, self.max_speed_mps, lambda_over=lambda_over)
         return {
             "desired_speed_mps": desired,
             "normalized_reward": quality,

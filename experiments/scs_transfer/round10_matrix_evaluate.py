@@ -64,6 +64,7 @@ def _cases(
     root: Path, model: str, trial: str, budget: int, lookahead_variant: str | None = None, *,
     comparison_condition: str | None = None, training_device: str = "cuda",
     target_speed_observation: bool = False,
+    speed_reward_mode: str = "roach", speed_reward_lambda_over: float = 0.0,
     route_point_distances_m: tuple[float, ...] | None = None, smoke: bool = False,
 ) -> list[MatrixCase]:
     directory = root / "roach" / model
@@ -110,7 +111,8 @@ def _cases(
     )
     runtime = env_description(
         "X", (seed,), SPAWN_SPEED_KMH, vehicle_max_speed_kmh=VEHICLE_MAX_SPEED_KMH,
-        speed_reward_mode="roach", road_speed_limit_kmh=ROAD_SPEED_LIMIT_KMH,
+        speed_reward_mode=speed_reward_mode, speed_reward_lambda_over=speed_reward_lambda_over,
+        road_speed_limit_kmh=ROAD_SPEED_LIMIT_KMH,
         start_lane_observation=True, progress_reward_mode=PROGRESS_REWARD_MODE,
         arrival_reward_enabled=saved.get("arrival_reward_enabled", True),
         arrival_reward_mode=saved.get("arrival_reward_mode"),

@@ -32,7 +32,8 @@ from train import _runtime_versions, _sha256_file, _write_json
 
 from . import round6_settings, round8_settings
 from .environment import (
-    BASE_PROFILE, MAX_SPEED_KMH, REWARD_KEYS, SPEED_REWARD_REFERENCE_KMH, base_selection, env_description, make_env,
+    ASYMMETRIC_SPEED_REWARD_MODE, BASE_PROFILE, MAX_SPEED_KMH, REWARD_KEYS, SPEED_REWARD_MODES,
+    SPEED_REWARD_REFERENCE_KMH, base_selection, env_description, make_env,
 )
 
 
@@ -87,6 +88,7 @@ def _read_json(path: Path) -> dict:
 def _read_speed_compatible_config(
     path: Path, vehicle_max_speed_kmh: float = MAX_SPEED_KMH, speed_reward_mode: str | None = None,
     road_speed_limit_kmh: float | None = None, *, start_lane_observation: bool = False,
+    speed_reward_lambda_over: float = 0.0,
     target_speed_observation: bool = False,
     progress_reward_mode: str = "current_lane",
     arrival_reward_enabled: bool | None = True,
@@ -112,6 +114,9 @@ def _read_speed_compatible_config(
     if saved_mode != expected_mode:
         raise ValueError(f"Speed reward mode in {path} is {saved_mode}, expected {expected_mode}. "
                          "Use a new --output-root.")
+    expected_lambda = speed_reward_lambda_over if expected_mode == ASYMMETRIC_SPEED_REWARD_MODE else None
+    if environment.get("speed_reward_lambda_over") != expected_lambda:
+        raise ValueError(f"Speed reward lambda differs in {path}. Use a new --output-root.")
     if environment.get("road_speed_limit_kmh") != road_speed_limit_kmh:
         raise ValueError(f"Road speed limit differs in {path}. Use a new --output-root.")
     if environment.get("start_lane_observation", False) is not start_lane_observation:
@@ -171,6 +176,7 @@ def _run_lock(run_dir: Path):
 def _training_env(
     condition: Condition, seed: int, rank: int, scenario_steps: dict[int, int],
     *, vehicle_max_speed_kmh: float = MAX_SPEED_KMH, speed_reward_mode: str = "legacy",
+    speed_reward_lambda_over: float = 0.0,
     road_speed_limit_kmh: float | None = None, start_lane_observation: bool = False,
     target_speed_observation: bool = False,
     progress_reward_mode: str = "current_lane",
@@ -182,6 +188,7 @@ def _training_env(
     env = make_env(
         condition.map_name, condition.map_seeds, condition.speed_kmh,
         rank=rank, vehicle_max_speed_kmh=vehicle_max_speed_kmh, speed_reward_mode=speed_reward_mode,
+        speed_reward_lambda_over=speed_reward_lambda_over,
         road_speed_limit_kmh=road_speed_limit_kmh, start_lane_observation=start_lane_observation,
         target_speed_observation=target_speed_observation,
         progress_reward_mode=progress_reward_mode,
@@ -322,6 +329,7 @@ class TrainingRun:
         self, condition: Condition, root: Path, resume: bool, smoke: bool,
         trial: str | None = None, hidden_width: int | None = None,
         *, vehicle_max_speed_kmh: float = MAX_SPEED_KMH, speed_reward_mode: str | None = None,
+        speed_reward_lambda_over: float = 0.0,
         road_speed_limit_kmh: float | None = None, start_lane_observation: bool = False,
         target_speed_observation: bool = False,
         progress_reward_mode: str = "current_lane",
@@ -343,6 +351,7 @@ class TrainingRun:
         self.trial = trial
         self.vehicle_max_speed_kmh = vehicle_max_speed_kmh
         self.speed_reward_mode = speed_reward_mode
+        self.speed_reward_lambda_over = speed_reward_lambda_over
         self.road_speed_limit_kmh = road_speed_limit_kmh
         self.start_lane_observation = start_lane_observation
         self.target_speed_observation = target_speed_observation
@@ -529,6 +538,7 @@ class TrainingRun:
         details = _read_json(source_run / "training_summary.json")
         _read_speed_compatible_config(source_run / "effective_config.json", self.vehicle_max_speed_kmh,
                                       self.speed_reward_mode, self.road_speed_limit_kmh,
+                                      speed_reward_lambda_over=self.speed_reward_lambda_over,
                                       start_lane_observation=self.start_lane_observation,
                                       target_speed_observation=self.target_speed_observation,
                                       progress_reward_mode=self.progress_reward_mode,
@@ -643,6 +653,7 @@ class TrainingRun:
             if self.config_path.exists() or self.final_model.exists():
                 config = _read_speed_compatible_config(self.config_path, self.vehicle_max_speed_kmh,
                                                        self.speed_reward_mode, self.road_speed_limit_kmh,
+                                                       speed_reward_lambda_over=self.speed_reward_lambda_over,
                                                        start_lane_observation=self.start_lane_observation,
                                                        target_speed_observation=self.target_speed_observation,
                                                        progress_reward_mode=self.progress_reward_mode,
@@ -654,6 +665,7 @@ class TrainingRun:
                 for path in self.root.glob("*/effective_config.json"):
                     _read_speed_compatible_config(path, self.vehicle_max_speed_kmh, self.speed_reward_mode,
                                                   self.road_speed_limit_kmh,
+                                                  speed_reward_lambda_over=self.speed_reward_lambda_over,
                                                   start_lane_observation=self.start_lane_observation,
                                                   target_speed_observation=self.target_speed_observation,
                                                   progress_reward_mode=self.progress_reward_mode,
@@ -700,6 +712,7 @@ class TrainingRun:
         metadata = env_description(
             self.condition.map_name, self.condition.map_seeds, self.condition.speed_kmh,
             vehicle_max_speed_kmh=self.vehicle_max_speed_kmh, speed_reward_mode=self.speed_reward_mode,
+            speed_reward_lambda_over=self.speed_reward_lambda_over,
             road_speed_limit_kmh=self.road_speed_limit_kmh, start_lane_observation=self.start_lane_observation,
             target_speed_observation=self.target_speed_observation,
             progress_reward_mode=self.progress_reward_mode,
@@ -717,6 +730,7 @@ class TrainingRun:
                 _training_env, self.condition, self.seed, rank, scenario_steps,
                 vehicle_max_speed_kmh=self.vehicle_max_speed_kmh,
                 speed_reward_mode="legacy" if self.speed_reward_mode is None else self.speed_reward_mode,
+                speed_reward_lambda_over=self.speed_reward_lambda_over,
                 road_speed_limit_kmh=self.road_speed_limit_kmh, start_lane_observation=self.start_lane_observation,
                 target_speed_observation=self.target_speed_observation,
                 progress_reward_mode=self.progress_reward_mode,
@@ -795,12 +809,16 @@ def main(argv: list[str] | None = None) -> int:
                         help="Run one 512-step rollout, or two 8-step rollouts with --trial")
     parser.add_argument("--heading-reward-enabled", action="store_true", help="Use the fixed-route heading reward")
     parser.add_argument("--heading-weight", type=float, default=0.0, help="Heading reward weight in points per radian")
+    parser.add_argument("--speed-reward-mode", choices=SPEED_REWARD_MODES, help="Select the speed reward formula")
+    parser.add_argument("--speed-reward-lambda-over", type=float, default=0.0,
+                        help="Extra penalty multiplier for excess speed in roach_asymmetric mode")
     args = parser.parse_args(argv)
     if args.hidden_width is not None and args.hidden_width <= 0:
         parser.error("--hidden-width must be positive")
-    custom_run = args.smoke or args.trial is not None or args.hidden_width is not None or args.heading_reward_enabled
+    custom_run = (args.smoke or args.trial is not None or args.hidden_width is not None or args.heading_reward_enabled
+                  or args.speed_reward_mode is not None or args.speed_reward_lambda_over != 0.0)
     if custom_run and args.output_root.resolve() == DEFAULT_OUTPUT.resolve():
-        parser.error("--smoke, --trial, --hidden-width and --heading-reward-enabled require a separate --output-root")
+        parser.error("Custom training settings require a separate --output-root")
     supported_ids = list(CONDITIONS) if args.trial is None else [name for name in CONDITIONS if name.startswith("A-")]
     round8_ids = [name for name in args.id if name in ROUND8_CONDITIONS]
     if round8_ids and (args.trial not in {"A", "D"} or args.hidden_width not in {64, 256}):
@@ -814,7 +832,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             TrainingRun(conditions[condition_id], args.output_root, args.resume, args.smoke,
                         args.trial, args.hidden_width, heading_reward_enabled=args.heading_reward_enabled,
-                        heading_weight=args.heading_weight).run()
+                        heading_weight=args.heading_weight, speed_reward_mode=args.speed_reward_mode,
+                        speed_reward_lambda_over=args.speed_reward_lambda_over).run()
         except KeyboardInterrupt:
             print(f"{condition_id} interrupted; the last saved update can be resumed", file=sys.stderr)
             return 130

@@ -1,6 +1,7 @@
 """Calculation examples and Round 9 environment regression checks."""
 
 from contextlib import closing
+import json
 import math
 
 from metadrive.component.lane.circular_lane import CircularLane
@@ -9,7 +10,9 @@ import numpy as np
 import pytest
 
 from experiments.scs_transfer import environment
+from experiments.scs_transfer.evaluate import Case
 from experiments.scs_transfer.roach_speed import RoachSpeedProfile, roach_speed_quality
+from experiments.scs_transfer.train import ROUND8_CONDITIONS, _read_speed_compatible_config
 from lookahead_learning.geometry import GeometryError, build_reference_route
 from project_paths import PROJECT_ROOT
 
@@ -81,6 +84,43 @@ def test_example_two_target_speed_before_a_radius_20_m_curve(distance, expected)
                                                   (20, 0.907), (30, 0.740), (60, 0.240), (80, -0.093)])
 def test_unweighted_roach_reward_examples(speed_kmh, expected):
     assert round(roach_speed_quality(speed_kmh / 3.6, 14.4 / 3.6, MAX_SPEED_MPS), 3) == expected
+
+
+@pytest.mark.parametrize("speed_kmh, expected", [(10, 5 / 6), (20, 1), (30, 2 / 3), (60, -1 / 3)])
+def test_asymmetric_reward_examples(speed_kmh, expected):
+    for unit_scale in (1, 3.6):
+        speeds = speed_kmh / unit_scale, 20 / unit_scale, 60 / unit_scale
+        symmetric = roach_speed_quality(*speeds, lambda_over=0)
+        assert symmetric == 1 - abs(speeds[0] - speeds[1]) / speeds[2]
+        asymmetric = roach_speed_quality(*speeds, lambda_over=1)
+        assert asymmetric == pytest.approx(expected)
+        if speed_kmh <= 20:
+            assert asymmetric == symmetric
+        else:
+            assert asymmetric < symmetric
+
+
+def test_asymmetric_reward_with_zero_target():
+    assert roach_speed_quality(0, 0, MAX_SPEED_MPS, lambda_over=1) == 1.0
+    assert roach_speed_quality(MAX_SPEED_MPS, 0, MAX_SPEED_MPS, lambda_over=1) == -1.0
+
+
+@pytest.mark.parametrize("reference", [0.0, -1.0, math.inf, math.nan])
+def test_invalid_roach_speed_reference_is_rejected(reference):
+    path = _path(StraightLane((0, 0), (20, 0)))
+    with pytest.raises(ValueError, match="max_speed_mps"):
+        RoachSpeedProfile(path, reference, MAX_LATERAL_ACCEL_MPS2)
+
+
+@pytest.mark.parametrize("value", [-0.1, math.inf, -math.inf, math.nan, True, "1.0"])
+def test_invalid_extra_overspeed_penalty_is_rejected(value):
+    with pytest.raises(ValueError, match="speed_reward_lambda_over"):
+        environment.make_env("X", (0,), 0, speed_reward_mode="roach_asymmetric", speed_reward_lambda_over=value)
+
+
+def test_original_speed_reward_requires_zero_extra_overspeed_penalty():
+    with pytest.raises(ValueError, match="requires roach_asymmetric"):
+        environment.make_env("X", (0,), 0, speed_reward_mode="roach", speed_reward_lambda_over=1.0)
 
 
 def test_short_route_uses_its_fractional_final_point_without_extrapolation():
@@ -200,3 +240,59 @@ def test_round9_modes_change_only_the_speed_term_for_the_same_actions(five_point
             assert roach[1][term] == legacy[1][term]
         assert roach[2] - legacy[2] == pytest.approx(roach[1]["speed"] - legacy[1]["speed"])
         assert roach[3:] == legacy[3:]
+
+
+def test_saved_asymmetric_reward_changes_only_the_speed_term(five_point_profile, tmp_path):
+    common = {"heading_reward_enabled": True, "heading_weight": 0.05, "progress_reward_mode": "target_route",
+              "start_lane_observation": True, "arrival_reward_mode": "metadrive"}
+    action = np.zeros(2, dtype=np.float32)
+    config = tmp_path / "effective_config.json"
+    control = environment.env_description("X", (0,), 0, **common, speed_reward_mode="roach")
+    traces = []
+    for value in (None, 0.0, 1.0):
+        mode = "roach" if value is None else "roach_asymmetric"
+        options = {**common, "speed_reward_mode": mode, "speed_reward_lambda_over": value or 0.0}
+        description = environment.env_description("X", (0,), 0, **options)
+        expected = {} if value is None else {"speed_reward_lambda_over": value}
+        assert description == {**control, "speed_reward_mode": mode, **expected}
+        config.write_text(json.dumps({"environment": description}), encoding="utf-8")
+        case = Case("X-R", "X", 0, 0, "diagnostics", tmp_path / "final.zip", 0, 0,
+                    condition=ROUND8_CONDITIONS["X-R"])
+        assert _read_speed_compatible_config(config, **options)["environment"] == description
+        if value is not None:
+            with pytest.raises(ValueError, match="Speed reward lambda differs"):
+                _read_speed_compatible_config(config, **{**options, "speed_reward_lambda_over": value + 1})
+        metadata = case.metadata(tmp_path)
+        assert metadata["speed_reward_mode"] == mode
+        assert metadata.get("speed_reward_lambda_over") == value
+        with closing(case.make_env()) as env:
+            obs, info = env.reset(seed=0)
+            trace = [(obs, 0.0, False, False, info)]
+            trace.append(env.step(action))
+            env.unwrapped.agent.set_velocity((1, 0), 70 / 3.6, in_local_frame=True)
+            trace.append(env.step(action))
+            env.unwrapped.agent.set_position(env.geometry.path.position_at(env.geometry.path.total_length - 0.75))
+            trace.append(env.step(action))
+        traces.append(trace)
+
+    for index, (old, symmetric, asymmetric) in enumerate(zip(*traces, strict=True)):
+        assert asymmetric[2:4] == symmetric[2:4] == old[2:4]
+        np.testing.assert_array_equal(asymmetric[0], old[0])
+        np.testing.assert_array_equal(symmetric[0], old[0])
+        old_terms = old[4]["scs_transfer"]["rewards"]
+        assert symmetric[1] == old[1]
+        assert symmetric[4]["scs_transfer"]["rewards"] == old_terms
+        new = asymmetric[4]["scs_transfer"]
+        details = new["speed_reward_details"]
+        assert details["speed_reward_mode"] == "roach_asymmetric"
+        assert details["speed_reward_lambda_over"] == 1.0
+        assert new["rewards"]["speed"] == details["weighted_reward"]
+        for name in old_terms.keys() - {"speed"}:
+            assert new["rewards"][name] == old_terms[name]
+        if index == 2:
+            overspeed_mps = details["actual_speed_mps"] - details["desired_speed_mps"]
+            assert overspeed_mps > 0
+            assert asymmetric[1] - old[1] == pytest.approx(-0.1 * overspeed_mps / MAX_SPEED_MPS)
+        else:
+            assert asymmetric[1] == old[1]
+    assert traces[-1][-1][1:4] == (10.0, True, False)

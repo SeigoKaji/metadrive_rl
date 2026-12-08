@@ -21,7 +21,7 @@ import numpy as np
 
 from .telemetry import STOP_SPEED_KMH, aggregate_episodes, recorded_reward_terms, reward_windows, summarize_episode
 from .train import CONDITIONS, DEFAULT_OUTPUT, Condition
-from .environment import BASE_PROFILE, SPEED_REWARD_REFERENCE_KMH, base_selection, make_env
+from .environment import ASYMMETRIC_SPEED_REWARD_MODE, BASE_PROFILE, SPEED_REWARD_REFERENCE_KMH, base_selection, make_env
 from evaluate import _sha256_file
 from evaluation_results import _json_value, _termination_reason, _write_json, _write_jsonl_record
 from evaluation_visualization import (
@@ -87,6 +87,9 @@ class Case:
         vehicle_limit = saved["host"]["vehicle_config"]["max_speed_km_h"]
         if saved.get("speed_reward_reference_kmh", vehicle_limit) != SPEED_REWARD_REFERENCE_KMH:
             raise ValueError(f"{path}: incompatible speed reward reference")
+        if (saved.get("speed_reward_mode") == ASYMMETRIC_SPEED_REWARD_MODE
+                and "speed_reward_lambda_over" not in saved):
+            raise ValueError(f"{path}: asymmetric speed reward requires a saved speed_reward_lambda_over")
         return saved
 
     def make_env(self):
@@ -96,6 +99,7 @@ class Case:
             self.map_name, (self.map_seed,), self.speed_kmh,
             vehicle_max_speed_kmh=saved["host"]["vehicle_config"]["max_speed_km_h"],
             speed_reward_mode=saved.get("speed_reward_mode", "legacy"),
+            speed_reward_lambda_over=saved.get("speed_reward_lambda_over", 0.0),
             road_speed_limit_kmh=saved.get("road_speed_limit_kmh"),
             start_lane_observation=saved.get("start_lane_observation", False),
             target_speed_observation=saved.get("target_speed_observation", False),
@@ -118,6 +122,8 @@ class Case:
                if "speed_reward_reference_kmh" in self.training_environment else {}),
             **({"speed_reward_mode": self.training_environment["speed_reward_mode"]}
                if "speed_reward_mode" in self.training_environment else {}),
+            **({"speed_reward_lambda_over": self.training_environment["speed_reward_lambda_over"]}
+               if "speed_reward_lambda_over" in self.training_environment else {}),
             **({"road_speed_limit_kmh": self.training_environment["road_speed_limit_kmh"]}
                if "road_speed_limit_kmh" in self.training_environment else {}),
             **({"start_lane_observation": True} if self.training_environment.get("start_lane_observation") else {}),
@@ -546,6 +552,7 @@ def _evaluate(case: Case, root: Path, *, record_media: bool) -> dict[str, Any]:
                 and existing.get("arrival_reward_enabled", True) is arrival_reward_enabled
                 and existing.get("arrival_reward_mode") == arrival_reward_mode
                 and existing.get("heading_reward") == metadata.get("heading_reward")
+                and existing.get("speed_reward_lambda_over") == metadata.get("speed_reward_lambda_over")
                 and all(existing.get(k) == v for k, v in metadata.items())
                 and (root / existing["step_trace"]).is_file()):
             if not record_media or all(existing[k] and (root / existing[k]).is_file()

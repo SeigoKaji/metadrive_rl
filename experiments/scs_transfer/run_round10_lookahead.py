@@ -82,12 +82,14 @@ def _train_configured_case(
     target_speed_observation: bool = False,
     heading_reward_enabled: bool = False,
     heading_weight: float = 0.0,
+    speed_reward_mode: str = "roach", speed_reward_lambda_over: float = 0.0,
 ) -> None:
     os.environ["SCS_TRANSFER_PROFILE"] = str(root / "input_profile.toml")
     from .environment import env_description
     from .train import ROUND6_SMOKE_ROLLOUT_STEPS
 
-    environment_options = dict(ENVIRONMENT_OPTIONS)
+    environment_options = {**ENVIRONMENT_OPTIONS, "speed_reward_mode": speed_reward_mode,
+                           "speed_reward_lambda_over": speed_reward_lambda_over}
     if arrival_reward_mode is not None:
         environment_options.update(arrival_reward_enabled=True, arrival_reward_mode=arrival_reward_mode)
     if target_speed_observation:
@@ -115,6 +117,8 @@ def _train_configured_case(
             or config["environment"].get("arrival_reward_mode") != arrival_reward_mode
             or config["environment"].get("target_speed_observation", False) is not target_speed_observation
             or config["environment"].get("heading_reward") != description.get("heading_reward")
+            or config["environment"].get("speed_reward_mode") != speed_reward_mode
+            or config["environment"].get("speed_reward_lambda_over") != description.get("speed_reward_lambda_over")
             or config["environment"]["observation_space"]["shape"] != [observation_dim]
             or config["environment"]["lookahead"]["prediction_reward_weight"] != prediction_weight
             or initialization["timesteps"] != 0 or initialization["optimizer_state_entries"] != 0
