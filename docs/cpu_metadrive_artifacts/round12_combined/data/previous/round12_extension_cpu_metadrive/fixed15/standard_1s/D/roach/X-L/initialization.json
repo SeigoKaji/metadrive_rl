@@ -1,0 +1,19 @@
+{
+  "action_high": [
+    1.0,
+    1.0
+  ],
+  "action_low": [
+    -1.0,
+    -1.0
+  ],
+  "log_std_trainable": true,
+  "optimizer": "Adam",
+  "optimizer_state_entries": 0,
+  "pedal_std": 1.0,
+  "policy_sha256": "4d60fd511a3065e177d2cfc44637834ee828f26e7d04153540f1f0bad942ecdb",
+  "rl_seed": 0,
+  "source_model_sha256": null,
+  "steer_std": 1.0,
+  "timesteps": 0
+}

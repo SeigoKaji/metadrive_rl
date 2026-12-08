@@ -1,0 +1,272 @@
+{
+  "actual_stage_timesteps": 622592,
+  "checkpoints": [
+    32768,
+    65536,
+    98304,
+    131072,
+    163840,
+    196608,
+    229376,
+    262144,
+    294912,
+    327680,
+    360448,
+    393216,
+    425984,
+    458752,
+    491520,
+    524288,
+    557056,
+    589824,
+    622592
+  ],
+  "cumulative_timesteps": 622592,
+  "elapsed_seconds": 1233.3761990870116,
+  "gradient_updates": 12160,
+  "id": "X-R",
+  "map_name": "X",
+  "map_seeds": [
+    0
+  ],
+  "model": "/home/seigo/workspace/metadrive_rl/metadrive-rl/outputs/round12_combined_cpu_metadrive/fixed15_heading/multi_1to5s_w005/D/roach/X-R/final.zip",
+  "model_sha256": "329ae1f7d627c10e7ce7800136d90052a9f5395a4434b5e3120994703c40043e",
+  "optimizer_epochs": 95,
+  "pretrained": false,
+  "requested_total_timesteps": 600000,
+  "rollout_updates": 19,
+  "scs_timesteps": 0,
+  "seed_usage": [
+    {
+      "env_seed": 0,
+      "episodes_completed": 39,
+      "episodes_started": 40,
+      "steps": 19456,
+      "worker": 0
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 39,
+      "episodes_started": 40,
+      "steps": 19456,
+      "worker": 1
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 39,
+      "episodes_started": 40,
+      "steps": 19456,
+      "worker": 2
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 39,
+      "episodes_started": 40,
+      "steps": 19456,
+      "worker": 3
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 38,
+      "episodes_started": 39,
+      "steps": 19456,
+      "worker": 4
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 40,
+      "episodes_started": 41,
+      "steps": 19456,
+      "worker": 5
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 39,
+      "episodes_started": 40,
+      "steps": 19456,
+      "worker": 6
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 38,
+      "episodes_started": 39,
+      "steps": 19456,
+      "worker": 7
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 38,
+      "episodes_started": 39,
+      "steps": 19456,
+      "worker": 8
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 38,
+      "episodes_started": 39,
+      "steps": 19456,
+      "worker": 9
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 39,
+      "episodes_started": 40,
+      "steps": 19456,
+      "worker": 10
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 39,
+      "episodes_started": 40,
+      "steps": 19456,
+      "worker": 11
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 39,
+      "episodes_started": 40,
+      "steps": 19456,
+      "worker": 12
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 39,
+      "episodes_started": 40,
+      "steps": 19456,
+      "worker": 13
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 40,
+      "episodes_started": 41,
+      "steps": 19456,
+      "worker": 14
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 39,
+      "episodes_started": 40,
+      "steps": 19456,
+      "worker": 15
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 39,
+      "episodes_started": 40,
+      "steps": 19456,
+      "worker": 16
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 39,
+      "episodes_started": 40,
+      "steps": 19456,
+      "worker": 17
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 38,
+      "episodes_started": 39,
+      "steps": 19456,
+      "worker": 18
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 39,
+      "episodes_started": 40,
+      "steps": 19456,
+      "worker": 19
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 39,
+      "episodes_started": 40,
+      "steps": 19456,
+      "worker": 20
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 38,
+      "episodes_started": 39,
+      "steps": 19456,
+      "worker": 21
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 39,
+      "episodes_started": 40,
+      "steps": 19456,
+      "worker": 22
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 38,
+      "episodes_started": 39,
+      "steps": 19456,
+      "worker": 23
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 38,
+      "episodes_started": 39,
+      "steps": 19456,
+      "worker": 24
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 38,
+      "episodes_started": 39,
+      "steps": 19456,
+      "worker": 25
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 40,
+      "episodes_started": 41,
+      "steps": 19456,
+      "worker": 26
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 39,
+      "episodes_started": 40,
+      "steps": 19456,
+      "worker": 27
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 40,
+      "episodes_started": 41,
+      "steps": 19456,
+      "worker": 28
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 40,
+      "episodes_started": 41,
+      "steps": 19456,
+      "worker": 29
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 39,
+      "episodes_started": 40,
+      "steps": 19456,
+      "worker": 30
+    },
+    {
+      "env_seed": 0,
+      "episodes_completed": 40,
+      "episodes_started": 41,
+      "steps": 19456,
+      "worker": 31
+    }
+  ],
+  "smoke": false,
+  "source_model_sha256": null,
+  "speed_kmh": 0,
+  "status": "success",
+  "sxs_timesteps": 0,
+  "trial": "D",
+  "x_timesteps": 622592
+}

@@ -9,21 +9,22 @@ from hashlib import sha256
 import json
 import math
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
 from . import environment
 from .evaluate import EVALUATION_SEED, Case, _rollout
 from .round11_followup2_audit import equal, read
-from .round12_extension import HEADING, HEADING_OPTIONS, HEADING_REWARD, HEADING_WEIGHT, SMOKE_OUTPUT
-from .round12_extension import _compare_initialization, control_trial_root
+from .round12_extension import COMBINED, COMBINED_SMOKE_OUTPUT, HEADING, HEADING_OPTIONS, HEADING_REWARD
+from .round12_extension import HEADING_WEIGHT, SMOKE_OUTPUT, _compare_initialization, _distances, _observation_dim, _profile
 from .round12_extension_preflight import CONDITION, DIRECTION, MAP_SEED, TRIAL
 from .round12_preflight import OPTIONS, ROLLOUT_STEPS, SPEED_INDEX, use_profile
 from .run_round9 import SPAWN_SPEED_KMH, TARGET_LANES
 from .telemetry import STOP_SPEED_KMH
 
 
-def _trace(profile: Path, *, heading: bool) -> list:
+def _trace(profile: Path, *, heading: bool, observation_dim: int) -> list:
     options = {**OPTIONS, **(HEADING_OPTIONS if heading else {})}
     zero = np.zeros(2, dtype=np.float32)
     throttle = np.array([0.0, 1.0], dtype=np.float32)
@@ -39,7 +40,7 @@ def _trace(profile: Path, *, heading: bool) -> list:
             heading_term = terms.pop("heading", None)
             equal(host.agent.max_speed_km_h, 80.0, "vehicle limit")
             equal(env.observation_space.contains(obs), True, "observation space")
-            equal(len(obs), 280, "five-point observation size")
+            equal(len(obs), observation_dim, "observation size")
             native_speed = np.float32(np.clip((host.agent.speed_km_h + 1) / (host.agent.max_speed_km_h + 1), 0, 1))
             equal(obs[SPEED_INDEX], native_speed, "native actual-speed input")
             equal("target_speed_observation" in measured, False, "current target speed input")
@@ -111,14 +112,19 @@ def _trace(profile: Path, *, heading: bool) -> list:
     return rows
 
 
-def environment_probe() -> dict:
-    profile = control_trial_root(CONDITION, TRIAL) / "input_profile.toml"
-    with use_profile(profile):
-        baseline = environment.env_description("X", (MAP_SEED,), SPAWN_SPEED_KMH, **OPTIONS)
-        treatment = environment.env_description("X", (MAP_SEED,), SPAWN_SPEED_KMH, **OPTIONS, **HEADING_OPTIONS)
-    equal(treatment, {**baseline, "heading_reward": HEADING_REWARD}, "effective environment")
-    control_rows = _trace(profile, heading=False)
-    heading_rows = _trace(profile, heading=True)
+def environment_probe(*, arm: str = HEADING) -> dict:
+    observation_dim = _observation_dim(arm, CONDITION)
+    distances = list(_distances(arm))
+    with TemporaryDirectory(prefix="round12-heading-preflight-") as scratch:
+        profile = Path(scratch) / "input_profile.toml"
+        profile.write_bytes(_profile(arm, CONDITION, TRIAL))
+        with use_profile(profile):
+            baseline = environment.env_description("X", (MAP_SEED,), SPAWN_SPEED_KMH, **OPTIONS)
+            treatment = environment.env_description("X", (MAP_SEED,), SPAWN_SPEED_KMH, **OPTIONS, **HEADING_OPTIONS)
+        equal(treatment, {**baseline, "heading_reward": HEADING_REWARD}, "effective environment")
+        equal(treatment["route_points"]["distances_m"], distances, "active fixed-distance points")
+        control_rows = _trace(profile, heading=False, observation_dim=observation_dim)
+        heading_rows = _trace(profile, heading=True, observation_dim=observation_dim)
     for base, test in zip(control_rows, heading_rows, strict=True):
         np.testing.assert_array_equal(base["obs"], test["obs"], err_msg=test["phase"])
         equal(test["common"], base["common"], test["phase"])
@@ -141,9 +147,10 @@ def environment_probe() -> dict:
     equal((timeout["term"], timeout["details"]["skip_reason"]), (0.0, "truncated"), "timeout shaping")
     equal((timeout["common"]["terminated"], timeout["common"]["truncated"]), (False, True), "timeout flags")
     return {
-        "condition": CONDITION, "trial": TRIAL, "direction": DIRECTION, "map_seed": MAP_SEED,
+        "arm": arm, "condition": CONDITION, "trial": TRIAL, "direction": DIRECTION, "map_seed": MAP_SEED,
         "heading_reward": HEADING_REWARD, "control_dt_s": baseline["control_dt"],
         "identical_observations": len(heading_rows), "observation_dim": len(heading_rows[0]["obs"]),
+        "route_point_distances_m": distances,
         "actual_speed_input_index": SPEED_INDEX, "target_speed_input": False,
         "paired_approach_steps": ROLLOUT_STEPS,
         "applied_heading_steps": sum(row["details"]["applied"] for row in heading_rows),
@@ -154,23 +161,31 @@ def environment_probe() -> dict:
     }
 
 
-def smoke_outputs(trial_root: Path) -> dict:
-    summary = read(trial_root / "roach" / DIRECTION / "training_summary.json")
+def smoke_outputs(trial_root: Path, *, arm: str = HEADING) -> dict:
+    run = trial_root / "roach" / DIRECTION
+    summary = read(run / "training_summary.json")
     equal((summary["status"], summary["smoke"], summary["checkpoints"]), ("success", True, [256, 512]), trial_root)
-    init = _compare_initialization(trial_root, CONDITION, TRIAL, DIRECTION)
+    config = read(run / "effective_config.json")["environment"]
+    equal((config["arrival_reward_mode"], config["host"]["success_reward"]), ("metadrive", 10.0), trial_root)
+    init = _compare_initialization(trial_root, CONDITION, TRIAL, DIRECTION, arm=arm)
     evaluation = trial_root / "evaluation"
     evaluated = []
     for folder, step in ((f"{DIRECTION}-X-{MAP_SEED}-roach-00000256", 256), (f"{DIRECTION}-X-{MAP_SEED}-roach", 512)):
         result = read(evaluation / folder / "result.json")
         equal(result["heading_reward"], HEADING_REWARD, folder)
         equal(result["x_timesteps"], step, folder)
+        observation_dim = _observation_dim(arm, CONDITION)
+        equal(len(result["initial_observation"]), observation_dim, folder)
+        equal(result["route_point_distances_m"], list(_distances(arm)), folder)
         with gzip.open(trial_root / result["step_trace"], "rt", encoding="utf-8") as stream:
             rows = [json.loads(line) for line in stream]
         amounts = [row["reward_heading"] for row in rows[1:]]
         equal(any(amount < 0.0 for amount in amounts), True, folder)
         np.testing.assert_allclose(result["episodes"][0]["reward_heading"], math.fsum(amounts), rtol=0, atol=1e-8)
-        evaluated.append({"checkpoint": step, "episode_steps": len(rows) - 1, "heading_reward_points": math.fsum(amounts)})
-    return {"initialization": init, "ordinary_evaluations": evaluated}
+        evaluated.append({"checkpoint": step, "model_sha256": result["model_sha256"],
+                          "observation_dim": observation_dim, "episode_steps": len(rows) - 1,
+                          "heading_reward_points": math.fsum(amounts)})
+    return {"arm": arm, "initialization": init, "ordinary_evaluations": evaluated}
 
 
 def pedal_probe(trial_root: Path) -> dict:
@@ -213,17 +228,21 @@ def pedal_probe(trial_root: Path) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--arm", choices=(HEADING, COMBINED), default=HEADING)
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--check-smoke-evaluation", action="store_true")
     checks.add_argument("--check-pedal", action="store_true")
     args = parser.parse_args()
-    trial = SMOKE_OUTPUT / HEADING / CONDITION / TRIAL
+    root = COMBINED_SMOKE_OUTPUT if args.arm == COMBINED else SMOKE_OUTPUT
+    trial = root / args.arm / CONDITION / TRIAL
     if args.check_smoke_evaluation:
-        data, name = smoke_outputs(trial), "smoke_evaluation.json"
+        data, name = smoke_outputs(trial, arm=args.arm), "smoke_evaluation.json"
     elif args.check_pedal:
+        if args.arm == COMBINED:
+            parser.error("The combined arm uses the ordinary PPO evaluation.")
         data, name = pedal_probe(trial), "pedal_probe.json"
     else:
-        data, name = environment_probe(), "observation_reward.json"
+        data, name = environment_probe(arm=args.arm), "observation_reward.json"
     output = trial / "preflight" / name
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

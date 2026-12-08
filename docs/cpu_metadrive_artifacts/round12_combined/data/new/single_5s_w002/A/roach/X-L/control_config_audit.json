@@ -1,0 +1,57 @@
+{
+  "arm": "fixed15_heading",
+  "condition": "single_5s_w002",
+  "trial": "A",
+  "direction": "X-L",
+  "control_effective_config": "/home/seigo/workspace/metadrive_rl/metadrive-rl/docs/cpu_metadrive_artifacts/ppo_round11_cpu_metadrive/single_5s_w002/A/roach/X-L/effective_config.json",
+  "control_effective_config_sha256": "fa241dc764043f9472c5be96c7dee18f910db31e103ba5a2322b45f7bcea1e8a",
+  "effective_config_sha256": "4fcf481f3d1ae381452a5aa5c165fafb90c66d993a6c7476a368a91aad4880fc",
+  "expected_observation_dim": 310,
+  "route_point_distances_m": [
+    5,
+    10,
+    15,
+    20,
+    25,
+    30,
+    35,
+    40,
+    45,
+    50,
+    60,
+    70,
+    80,
+    90,
+    100
+  ],
+  "heading_reward": {
+    "enabled": true,
+    "weight": 0.05
+  },
+  "initialization": {
+    "policy_sha256": "4d60fd511a3065e177d2cfc44637834ee828f26e7d04153540f1f0bad942ecdb",
+    "action_high": [
+      1.0,
+      1.0
+    ],
+    "action_low": [
+      -1.0,
+      -1.0
+    ],
+    "log_std_trainable": true,
+    "optimizer": "Adam",
+    "optimizer_state_entries": 0,
+    "pedal_std": 1.0,
+    "rl_seed": 0,
+    "source_model_sha256": null,
+    "steer_std": 1.0,
+    "timesteps": 0,
+    "controls": {
+      "same_computer_fixed15": {
+        "path": "/home/seigo/workspace/metadrive_rl/metadrive-rl/outputs/round12_extension_cpu_metadrive/fixed15/single_5s_w002/A/roach/X-L/initialization.json",
+        "policy_sha256": "4d60fd511a3065e177d2cfc44637834ee828f26e7d04153540f1f0bad942ecdb",
+        "matches": true
+      }
+    }
+  }
+}

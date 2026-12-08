@@ -25,13 +25,18 @@ from .run_round12_fixed_points import DEFAULT_OUTPUT as ORIGINAL_ROUND12, FIXED_
 
 DEFAULT_OUTPUT = OUTPUT_DIR / "round12_extension_cpu_metadrive"
 SMOKE_OUTPUT = OUTPUT_DIR / "round12_extension_cpu_metadrive_smoke"
+COMBINED_OUTPUT = OUTPUT_DIR / "round12_combined_cpu_metadrive"
+COMBINED_SMOKE_OUTPUT = OUTPUT_DIR / "round12_combined_cpu_metadrive_smoke"
 CPU_ARCHIVE = PROJECT_ROOT / "docs/cpu_metadrive_artifacts"
 FIXED15_CONDITIONS = ("standard_1s", "single_5s_w002")
 HEADING_CONDITIONS = (*FIXED15_CONDITIONS, "multi_1to5s_w005")
 FIXED15 = "fixed15"
 CONTROL = "control"
 HEADING = "heading"
-ARMS = (FIXED15, CONTROL, HEADING)
+COMBINED = "fixed15_heading"
+ARMS = (FIXED15, CONTROL, HEADING, COMBINED)
+FIXED15_ARMS = (FIXED15, COMBINED)
+HEADING_ARMS = (HEADING, COMBINED)
 HEADING_OPTIONS = {"heading_reward_enabled": True, "heading_weight": HEADING_WEIGHT}
 HEADING_REWARD = {"enabled": True, "weight": HEADING_WEIGHT}
 # Other controls either have their checkpoint or do not reach the intervention threshold.
@@ -51,7 +56,7 @@ def _profile(arm: str, condition: str, trial: str) -> bytes:
     content = source.read_bytes()
     if content != cpu_profile(CONDITIONS[condition], "cpu"):
         raise ValueError(f"{source}: archived control profile differs from the CPU experiment profile")
-    if arm != FIXED15:
+    if arm not in FIXED15_ARMS:
         return content
 
     expected = tomllib.loads(content.decode("utf-8"))
@@ -65,7 +70,7 @@ def _profile(arm: str, condition: str, trial: str) -> bytes:
 
 
 def _distances(arm: str) -> tuple[float, ...]:
-    return FIXED_POINT_DISTANCES_M if arm == FIXED15 else ROUTE_POINT_DISTANCES_M
+    return FIXED_POINT_DISTANCES_M if arm in FIXED15_ARMS else ROUTE_POINT_DISTANCES_M
 
 
 def _observation_dim(arm: str, condition: str) -> int:
@@ -73,14 +78,21 @@ def _observation_dim(arm: str, condition: str) -> int:
     return CONDITIONS[condition].observation_dim + PREVIEW_FEATURE_DIM * added_points
 
 
-def _compare_initialization(root: Path, condition: str, trial: str, model: str) -> dict:
+def _compare_initialization(root: Path, condition: str, trial: str, model: str, *, arm: str = HEADING) -> dict:
     from .round11_followup2_audit import equal, read
 
     relative = Path("roach") / model / "initialization.json"
     actual = read(root / relative)
     digest = actual.pop("policy_sha256")
-    sources = {"archived": control_trial_root(condition, trial) / relative}
-    if (condition, trial, model) in CONTROL_REPLICA_CASES:
+    if arm == COMBINED:
+        if condition in FIXED15_CONDITIONS:
+            sources = {"same_computer_fixed15": DEFAULT_OUTPUT / FIXED15 / condition / trial / relative}
+        else:
+            sources = {"archived_fixed15": CPU_ARCHIVE / ORIGINAL_ROUND12.name / condition / trial / relative}
+        sources = {key: path for key, path in sources.items() if path.is_file()}
+    else:
+        sources = {"archived": control_trial_root(condition, trial) / relative}
+    if arm == HEADING and (condition, trial, model) in CONTROL_REPLICA_CASES:
         control_path = Path(CONTROL) / condition / trial / relative
         companion = root.parents[2] / control_path
         sources["same_computer_replica"] = companion if companion.is_file() else DEFAULT_OUTPUT / control_path
@@ -105,9 +117,9 @@ def _audit_training(root: Path, arm: str, condition: str, trial: str, model: str
     expected["profile"] = str(profile)
     environment = expected["environment"]
     environment["source"].update(path=str(profile), sha256=digest(profile))
-    if arm == HEADING:
+    if arm in HEADING_ARMS:
         environment["heading_reward"] = HEADING_REWARD
-    if arm == FIXED15:
+    if arm in FIXED15_ARMS:
         distances = list(FIXED_POINT_DISTANCES_M)
         environment["lookahead"]["route_point_distances_m"] = distances
         environment["route_points"]["distances_m"] = distances
@@ -137,9 +149,9 @@ def _audit_training(root: Path, arm: str, condition: str, trial: str, model: str
         "expected_observation_dim": _observation_dim(arm, condition),
         "route_point_distances_m": list(_distances(arm)),
     }
-    if arm == HEADING:
+    if arm in HEADING_ARMS:
         audit["heading_reward"] = HEADING_REWARD
-        audit["initialization"] = _compare_initialization(root, condition, trial, model)
+        audit["initialization"] = _compare_initialization(root, condition, trial, model, arm=arm)
     destination = root / relative.parent / "control_config_audit.json"
     pending = destination.with_suffix(".json.tmp")
     pending.write_text(json.dumps(audit, indent=2) + "\n", encoding="utf-8")
@@ -169,7 +181,7 @@ def _evaluate_finished(root: Path, arm: str, condition: str, trial: str, model: 
             case = replace(case, experiment_round=12)
             record_media = case.stage == "comparison_x"
             result = _evaluate(case, root, record_media=record_media)
-            if result.get("heading_reward") != (HEADING_REWARD if arm == HEADING else None):
+            if result.get("heading_reward") != (HEADING_REWARD if arm in HEADING_ARMS else None):
                 raise ValueError(f"{case.id}: unexpected heading reward settings in evaluation")
             _require_fields(result, {
                 "status": "success", "deterministic": True, "evaluation_seed": EVALUATION_SEED,
@@ -213,13 +225,17 @@ def main() -> None:
     parser.add_argument("--resume", action="store_true", help="Resume training and reuse verified evaluations")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    arm_conditions = HEADING_CONDITIONS if args.arm == HEADING else FIXED15_CONDITIONS
+    arm_conditions = HEADING_CONDITIONS if args.arm in HEADING_ARMS else FIXED15_CONDITIONS
     if args.condition and args.condition not in arm_conditions:
         parser.error("This arm uses the existing 1–5 s, weight 0.05 results.")
-    root = (args.output_root or (SMOKE_OUTPUT if args.smoke else DEFAULT_OUTPUT)).resolve()
-    if _overlaps(root, (*PROTECTED, CPU_ARCHIVE, ORIGINAL_ROUND12)) or _overlaps_archive(root):
+    main_root, smoke_root = (COMBINED_OUTPUT, COMBINED_SMOKE_OUTPUT) if args.arm == COMBINED else (
+        DEFAULT_OUTPUT, SMOKE_OUTPUT,
+    )
+    other_roots = (DEFAULT_OUTPUT, SMOKE_OUTPUT) if args.arm == COMBINED else (COMBINED_OUTPUT, COMBINED_SMOKE_OUTPUT)
+    root = (args.output_root or (smoke_root if args.smoke else main_root)).resolve()
+    if _overlaps(root, (*PROTECTED, CPU_ARCHIVE, ORIGINAL_ROUND12, *other_roots)) or _overlaps_archive(root):
         parser.error("Select an output root separate from the existing comparisons.")
-    incompatible_root = DEFAULT_OUTPUT if args.smoke else SMOKE_OUTPUT
+    incompatible_root = main_root if args.smoke else smoke_root
     if _overlaps(root, (incompatible_root,)):
         parser.error("Select separate smoke and production output roots.")
 
@@ -236,7 +252,7 @@ def main() -> None:
                 root, args.model, args.trial, _observation_dim(args.arm, args.condition),
                 smoke=args.smoke, resume=args.resume, prediction_weight=CONDITIONS[args.condition].prediction_weight,
                 device="cpu", arrival_reward_mode="metadrive",
-                **(HEADING_OPTIONS if args.arm == HEADING else {}),
+                **(HEADING_OPTIONS if args.arm in HEADING_ARMS else {}),
             )
         else:
             _evaluate_finished(root, args.arm, args.condition, args.trial, args.model, smoke=args.smoke)

@@ -1,0 +1,45 @@
+{
+  "arm": "fixed15_heading",
+  "initialization": {
+    "policy_sha256": "4d60fd511a3065e177d2cfc44637834ee828f26e7d04153540f1f0bad942ecdb",
+    "action_high": [
+      1.0,
+      1.0
+    ],
+    "action_low": [
+      -1.0,
+      -1.0
+    ],
+    "log_std_trainable": true,
+    "optimizer": "Adam",
+    "optimizer_state_entries": 0,
+    "pedal_std": 1.0,
+    "rl_seed": 0,
+    "source_model_sha256": null,
+    "steer_std": 1.0,
+    "timesteps": 0,
+    "controls": {
+      "same_computer_fixed15": {
+        "path": "/home/seigo/workspace/metadrive_rl/metadrive-rl/outputs/round12_extension_cpu_metadrive/fixed15/standard_1s/A/roach/X-R/initialization.json",
+        "policy_sha256": "4d60fd511a3065e177d2cfc44637834ee828f26e7d04153540f1f0bad942ecdb",
+        "matches": true
+      }
+    }
+  },
+  "ordinary_evaluations": [
+    {
+      "checkpoint": 256,
+      "model_sha256": "32e2ae4c078436abd617633212fb9463c2184d6cd0873aa946239fadf291aa4a",
+      "observation_dim": 310,
+      "episode_steps": 150,
+      "heading_reward_points": -0.0892710838733437
+    },
+    {
+      "checkpoint": 512,
+      "model_sha256": "37cea1d63a5837b63f2297e1a257ddfe6858decf28a8a559965ff09453c08674",
+      "observation_dim": 310,
+      "episode_steps": 90,
+      "heading_reward_points": -0.608157502449191
+    }
+  ]
+}
