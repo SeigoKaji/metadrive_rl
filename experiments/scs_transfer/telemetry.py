@@ -13,13 +13,13 @@ STOP_SPEED_KMH = 1.0
 STOP_SECONDS = 2.0
 ACCEL_THRESHOLD_MPS2 = 0.8
 REWARD_TERMS = ("progress", "speed", "lateral_accel", "prediction", "terminal", "total")
+OPTIONAL_REWARD_TERMS = ("heading", "start_lane_center")
 
 
 def recorded_reward_terms(row: dict[str, Any]) -> tuple[str, ...]:
-    """Include the optional heading term in traces that record it."""
-    if "reward_heading" in row:
-        return (*REWARD_TERMS[:-2], "heading", *REWARD_TERMS[-2:])
-    return REWARD_TERMS
+    """Include optional terms only in traces that record them."""
+    optional = tuple(term for term in OPTIONAL_REWARD_TERMS if f"reward_{term}" in row)
+    return (*REWARD_TERMS[:-2], *optional, *REWARD_TERMS[-2:])
 
 
 def _samples(rows: Sequence[dict[str, Any]], key: str) -> list[float]:
@@ -182,7 +182,8 @@ def summarize_episode(
         "first_step_prediction_error_m": rows[1]["prediction_error_m"],
         "first_step_reward_lateral_accel": rows[1]["reward_lateral_accel"],
         "first_step_reward_prediction": rows[1]["reward_prediction"],
-        **({"first_step_reward_heading": rows[1]["reward_heading"]} if "reward_heading" in rows[1] else {}),
+        **{f"first_step_reward_{term}": rows[1][f"reward_{term}"]
+           for term in OPTIONAL_REWARD_TERMS if f"reward_{term}" in rows[1]},
         "stops": stops,
     }
 
@@ -258,8 +259,8 @@ def aggregate_episodes(episodes: list[dict[str, Any]]) -> dict[str, Any]:
     )
     cumulative_metrics = ("goal_time_s", "episode_length", "total_reward", "reward_progress",
                           "reward_speed", "reward_lateral_accel", "reward_prediction", "reward_terminal")
-    if any("reward_heading" in row for row in episodes):
-        cumulative_metrics += ("reward_heading",)
+    cumulative_metrics += tuple(f"reward_{term}" for term in OPTIONAL_REWARD_TERMS
+                                if any(f"reward_{term}" in row for row in episodes))
     return {
         "evaluation_episodes": len(episodes),
         "termination_reason_counts": dict(Counter(row["termination_reason"] for row in episodes)),

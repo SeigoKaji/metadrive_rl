@@ -54,6 +54,7 @@ def _environment_config(
     speed_kmh: float,
     *,
     vehicle_max_speed_kmh: float = MAX_SPEED_KMH,
+    start_lane_center_coef: float = 0.0,
 ):
     if map_name not in {"SCS", "SXS", "X"}:
         raise ValueError(f"unsupported experimental map: {map_name}")
@@ -70,8 +71,8 @@ def _environment_config(
         map=map_name,
         start_seed=min(seeds),
         num_scenarios=max(seeds) - min(seeds) + 1,
-        # Preserve return-mode termination and disable its dense lane-shaping terms.
-        start_lane_center_coef=0.0,
+        # Preserve return-mode termination and allow only its center penalty.
+        start_lane_center_coef=start_lane_center_coef,
         start_lane_wrong_coef=0.0,
         low_speed_penalty_rate=0.0,
         timeout_penalty=0.0,
@@ -210,6 +211,8 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
         capped_speed_reward = speed_reward(speed, SPEED_REWARD_REFERENCE_KMH, weight, road_sign)
         progress = info["step_reward"] - original_speed_reward
         info["step_reward"] = progress + capped_speed_reward
+        lane_center_enabled = self.config["start_lane_center_coef"] != 0.0
+        lane_center_reward = 0.0
         vx, vy = vehicle.velocity
         speed_mps = math.hypot(vx, vy)
         speed_details = {
@@ -245,6 +248,8 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
             if progress_details is not None:
                 progress_details["skip_reason"] = "reset"
             info["scs_transfer_host"] = dict.fromkeys(("progress", "speed", "terminal"), 0.0)
+            if lane_center_enabled:
+                info["scs_transfer_host"]["start_lane_center"] = lane_center_reward
             return base, info
 
         # Explicit branch checks also identify replacements numerically equal to dense reward.
@@ -280,11 +285,17 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
             elif self.arrival_reward_mode == "metadrive" and info["wrong_lane_arrival"]:
                 # The parent marks a wrong-lane arrival after checking for terminal failures.
                 base = self.config["success_reward"]
+            elif (lane_center_enabled and arrive_destination and not upstream_failure
+                  and not (info["start_lane_departure"] or info["wrong_lane_arrival"])):
+                # StartLane retains its center cost on arrival. Restore the
+                # unshaped MetaDrive success reward for these experiments.
+                base = self.config["success_reward"]
             info["scs_transfer_host"] = {"progress": 0.0, "speed": 0.0, "terminal": base}
         else:
-            # Controlled ablations disable all host terms other than these two.
-            # Check the parent response to catch extra shaping or an upstream change.
-            original_dense = progress + original_speed_reward
+            # StartLane exposes the cost it already applied using the reset-lane geometry.
+            if lane_center_enabled:
+                lane_center_reward = -info.get("target_lane_cost", 0.0)
+            original_dense = progress + original_speed_reward + lane_center_reward
             if not math.isclose(base, original_dense, abs_tol=1e-10):
                 raise RuntimeError(f"unexpected host shaping: {base} vs {original_dense}")
             if progress_details is not None:
@@ -308,12 +319,14 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
             else:
                 speed_details["normalized_reward"] = speed_reward(speed, SPEED_REWARD_REFERENCE_KMH, 1.0, road_sign)
                 speed_details["weighted_reward"] = capped_speed_reward
-            base = info["step_reward"] = progress + speed_details["weighted_reward"]
+            base = info["step_reward"] = progress + speed_details["weighted_reward"] + lane_center_reward
             info["scs_transfer_host"] = {
                 "progress": progress,
                 "speed": speed_details["weighted_reward"],
                 "terminal": 0.0,
             }
+        if lane_center_enabled:
+            info["scs_transfer_host"]["start_lane_center"] = lane_center_reward
         return base, info
 
 
@@ -537,6 +550,7 @@ def make_env(
     arrival_reward_mode: str | None = None,
     heading_reward_enabled: bool = False,
     heading_weight: float = 0.0,
+    start_lane_center_coef: float = 0.0,
 ):
     """Return a single Gymnasium environment using only the supplied exact map seeds."""
     if rank < 0:
@@ -564,10 +578,16 @@ def make_env(
     if (isinstance(heading_weight, bool) or not isinstance(heading_weight, Real)
             or not math.isfinite(heading_weight) or heading_weight < 0.0):
         raise ValueError(f"heading_weight must be non-negative and finite: {heading_weight!r}")
+    if (isinstance(start_lane_center_coef, bool) or not isinstance(start_lane_center_coef, Real)
+            or not math.isfinite(start_lane_center_coef) or start_lane_center_coef < 0.0):
+        raise ValueError(f"start_lane_center_coef must be non-negative and finite: {start_lane_center_coef!r}")
     if road_speed_limit_kmh is not None and (not math.isfinite(road_speed_limit_kmh) or road_speed_limit_kmh <= 0):
         raise ValueError(f"road_speed_limit_kmh must be positive and finite: {road_speed_limit_kmh}")
     seeds = tuple(validate_scenario_seeds(list(seeds)))
-    config = _environment_config(map_name, seeds, speed_kmh, vehicle_max_speed_kmh=vehicle_max_speed_kmh)
+    config = _environment_config(
+        map_name, seeds, speed_kmh, vehicle_max_speed_kmh=vehicle_max_speed_kmh,
+        start_lane_center_coef=float(start_lane_center_coef),
+    )
     if map_name == "X" and seeds[0] not in X_TURN_SEEDS:
         raise ValueError(
             f"X seed {seeds[0]} selects a straight route, which is available in the preview. "
@@ -622,6 +642,7 @@ def env_description(
     arrival_reward_mode: str | None = None,
     heading_reward_enabled: bool = False,
     heading_weight: float = 0.0,
+    start_lane_center_coef: float = 0.0,
 ) -> dict:
     """Serialize resolved host and wrapper settings without starting the physics engine."""
     env = make_env(map_name, seeds, speed_kmh, vehicle_max_speed_kmh=vehicle_max_speed_kmh,
@@ -631,7 +652,7 @@ def env_description(
                    target_speed_observation=target_speed_observation,
                    progress_reward_mode=progress_reward_mode, arrival_reward_enabled=arrival_reward_enabled,
                    arrival_reward_mode=arrival_reward_mode, heading_reward_enabled=heading_reward_enabled,
-                   heading_weight=heading_weight)
+                   heading_weight=heading_weight, start_lane_center_coef=start_lane_center_coef)
     try:
         config = env.unwrapped.config
         obs = env.observation_space

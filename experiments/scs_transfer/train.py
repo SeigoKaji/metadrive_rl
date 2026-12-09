@@ -77,7 +77,7 @@ EPISODE_FIELDS = (
     "episode_reward", "goal_reached", "turn_stopped", "lane_maintained",
     "lane_step_rate", "termination_reason",
 )
-HEADING_EPISODE_REWARD_FIELDS = tuple(f"reward_{term}" for term in (*REWARD_KEYS, "heading"))
+EPISODE_REWARD_FIELDS = tuple(f"reward_{term}" for term in REWARD_KEYS)
 SEED_FIELDS = ("worker", "env_seed", "steps", "episodes_started", "episodes_completed")
 
 
@@ -95,6 +95,7 @@ def _read_speed_compatible_config(
     arrival_reward_mode: str | None = None,
     heading_reward_enabled: bool = False,
     heading_weight: float = 0.0,
+    start_lane_center_coef: float = 0.0,
 ) -> dict:
     if not path.is_file():
         raise ValueError(f"Cannot verify speed settings without {path}. Use a new --output-root.")
@@ -132,6 +133,8 @@ def _read_speed_compatible_config(
     expected_heading = {"enabled": True, "weight": heading_weight} if heading_reward_enabled else None
     if environment.get("heading_reward") != expected_heading:
         raise ValueError(f"Heading reward differs in {path}. Use a new --output-root.")
+    if environment["host"].get("start_lane_center_coef", 0.0) != start_lane_center_coef:
+        raise ValueError(f"Start-lane center reward differs in {path}. Use a new --output-root.")
     return config
 
 
@@ -184,6 +187,7 @@ def _training_env(
     arrival_reward_mode: str | None = None,
     heading_reward_enabled: bool = False,
     heading_weight: float = 0.0,
+    start_lane_center_coef: float = 0.0,
 ) -> Monitor:
     env = make_env(
         condition.map_name, condition.map_seeds, condition.speed_kmh,
@@ -196,6 +200,7 @@ def _training_env(
         arrival_reward_mode=arrival_reward_mode,
         heading_reward_enabled=heading_reward_enabled,
         heading_weight=heading_weight,
+        start_lane_center_coef=start_lane_center_coef,
     )
     env.action_space.seed(seed + rank)
     env.observation_space.seed(seed + rank)
@@ -219,12 +224,13 @@ class TransitionLedger(BaseCallback):
 
     def __init__(
         self, condition: Condition, n_envs: int, control_dt: float, usage: list[dict],
-        *, heading_reward_enabled: bool = False,
+        *, heading_reward_enabled: bool = False, start_lane_center_enabled: bool = False,
     ):
         super().__init__()
         self.condition = condition
         self.control_dt = control_dt
         self.heading_reward_enabled = heading_reward_enabled
+        self.start_lane_center_enabled = start_lane_center_enabled
         self.stop_region = "intersection_footprint" if condition.map_name == "SXS" else "turn_footprint"
         self.episodes = [EpisodeCounter() for _ in range(n_envs)]
         self.finished: list[dict] = []
@@ -249,10 +255,12 @@ class TransitionLedger(BaseCallback):
             terms = sample["rewards"]
             if self.heading_reward_enabled != ("heading" in terms):
                 raise RuntimeError(f"{self.condition.id} worker {rank}: unexpected heading reward setting")
+            if self.start_lane_center_enabled != ("start_lane_center" in terms):
+                raise RuntimeError(f"{self.condition.id} worker {rank}: unexpected start-lane center reward setting")
             if not math.isclose(math.fsum(terms.values()), float(reward), rel_tol=1e-6, abs_tol=1e-6):
                 raise RuntimeError(f"{self.condition.id} worker {rank}: reward ledger differs from VecEnv reward")
             episode = self.episodes[rank]
-            if self.heading_reward_enabled:
+            if self.heading_reward_enabled or self.start_lane_center_enabled:
                 for term, value in terms.items():
                     episode.rewards[term] = episode.rewards.get(term, 0.0) + value
             counter = self.usage[(rank, seed)]
@@ -337,6 +345,7 @@ class TrainingRun:
         arrival_reward_mode: str | None = None,
         heading_reward_enabled: bool = False,
         heading_weight: float = 0.0,
+        start_lane_center_coef: float = 0.0,
         expected_prediction_reward_weight: float = 0.6,
     ):
         self.condition = condition
@@ -360,6 +369,7 @@ class TrainingRun:
         self.arrival_reward_mode = arrival_reward_mode
         self.heading_reward_enabled = heading_reward_enabled
         self.heading_weight = heading_weight
+        self.start_lane_center_coef = start_lane_center_coef
         profile = base_selection().profile
         self.training = profile.training_config
         self.eval_config = profile.evaluation_defaults
@@ -458,8 +468,12 @@ class TrainingRun:
         fields = UPDATE_FIELDS if self.trial is None else (*UPDATE_FIELDS, *ROUND6_UPDATE_FIELDS)
         _write_csv(self.run_dir / "ppo_updates.csv", fields, [entry["update"] for entry in self.history])
         episode_fields = EPISODE_FIELDS
+        if self.heading_reward_enabled or self.start_lane_center_coef != 0.0:
+            episode_fields += EPISODE_REWARD_FIELDS
         if self.heading_reward_enabled:
-            episode_fields += HEADING_EPISODE_REWARD_FIELDS
+            episode_fields += ("reward_heading",)
+        if self.start_lane_center_coef != 0.0:
+            episode_fields += ("reward_start_lane_center",)
         _write_csv(self.run_dir / "training_episodes.csv", episode_fields, [
             row for entry in self.history for row in entry["episodes"]
         ])
@@ -545,7 +559,8 @@ class TrainingRun:
                                       arrival_reward_enabled=self.arrival_reward_enabled,
                                       arrival_reward_mode=self.arrival_reward_mode,
                                       heading_reward_enabled=self.heading_reward_enabled,
-                                      heading_weight=self.heading_weight)
+                                      heading_weight=self.heading_weight,
+                                      start_lane_center_coef=self.start_lane_center_coef)
         self.source_model_sha256 = _sha256_file(source)
         self.scs_source_steps = int(details["actual_stage_timesteps"])
         if (
@@ -660,7 +675,8 @@ class TrainingRun:
                                                        arrival_reward_enabled=self.arrival_reward_enabled,
                                                        arrival_reward_mode=self.arrival_reward_mode,
                                                        heading_reward_enabled=self.heading_reward_enabled,
-                                                       heading_weight=self.heading_weight)
+                                                       heading_weight=self.heading_weight,
+                                                       start_lane_center_coef=self.start_lane_center_coef)
             else:
                 for path in self.root.glob("*/effective_config.json"):
                     _read_speed_compatible_config(path, self.vehicle_max_speed_kmh, self.speed_reward_mode,
@@ -672,7 +688,8 @@ class TrainingRun:
                                                   arrival_reward_enabled=self.arrival_reward_enabled,
                                                   arrival_reward_mode=self.arrival_reward_mode,
                                                   heading_reward_enabled=self.heading_reward_enabled,
-                                                  heading_weight=self.heading_weight)
+                                                  heading_weight=self.heading_weight,
+                                                  start_lane_center_coef=self.start_lane_center_coef)
             if not self.resume and any(path.name != ".training.lock" for path in self.run_dir.iterdir()):
                 raise FileExistsError(f"Use --resume for previously started runs: {self.run_dir}")
             if config is not None:
@@ -720,6 +737,7 @@ class TrainingRun:
             arrival_reward_mode=self.arrival_reward_mode,
             heading_reward_enabled=self.heading_reward_enabled,
             heading_weight=self.heading_weight,
+            start_lane_center_coef=self.start_lane_center_coef,
         )
         set_random_seed(self.seed)
         usage = self.history[-1]["seed_usage"] if self.history else []
@@ -738,6 +756,7 @@ class TrainingRun:
                 arrival_reward_mode=self.arrival_reward_mode,
                 heading_reward_enabled=self.heading_reward_enabled,
                 heading_weight=self.heading_weight,
+                start_lane_center_coef=self.start_lane_center_coef,
             ))
         # Use anonymous pipes on Linux, where the workspace sandbox blocks
         # forkserver's local socket. Each child initializes its own physics engine.
@@ -766,6 +785,7 @@ class TrainingRun:
             self.ledger = TransitionLedger(
                 self.condition, self.n_envs, float(metadata["control_dt"]), usage,
                 heading_reward_enabled=self.heading_reward_enabled,
+                start_lane_center_enabled=self.start_lane_center_coef != 0.0,
             )
             self._refresh_csv()
             # The trial schedule ends on a complete rollout even when the

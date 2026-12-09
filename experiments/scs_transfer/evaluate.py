@@ -19,7 +19,9 @@ from typing import Any
 
 import numpy as np
 
-from .telemetry import STOP_SPEED_KMH, aggregate_episodes, recorded_reward_terms, reward_windows, summarize_episode
+from .telemetry import (
+    OPTIONAL_REWARD_TERMS, STOP_SPEED_KMH, aggregate_episodes, recorded_reward_terms, reward_windows, summarize_episode,
+)
 from .train import CONDITIONS, DEFAULT_OUTPUT, Condition
 from .environment import ASYMMETRIC_SPEED_REWARD_MODE, BASE_PROFILE, SPEED_REWARD_REFERENCE_KMH, base_selection, make_env
 from evaluate import _sha256_file
@@ -108,12 +110,14 @@ class Case:
             arrival_reward_mode=saved.get("arrival_reward_mode"),
             heading_reward_enabled=heading_reward.get("enabled", False),
             heading_weight=heading_reward.get("weight", 0.0),
+            start_lane_center_coef=saved["host"].get("start_lane_center_coef", 0.0),
         )
 
     def metadata(self, root: Path) -> dict[str, Any]:
         condition = self.condition if self.condition is not None else CONDITIONS[self.experiment]
         # Prior PPO evaluations lack an algorithm field. Keep their cache valid.
         algorithm = {"algorithm": "SAC"} if self.algorithm == "sac" else {}
+        start_lane_center_coef = self.training_environment["host"].get("start_lane_center_coef", 0.0)
         return {
             **algorithm,
             # Archived evaluations predate the independent speed reward setting.
@@ -136,6 +140,7 @@ class Case:
                if "arrival_reward_mode" in self.training_environment else {}),
             **({"heading_reward": self.training_environment["heading_reward"]}
                if "heading_reward" in self.training_environment else {}),
+            **({"start_lane_center_coef": start_lane_center_coef} if start_lane_center_coef != 0.0 else {}),
             **({"target_lane_number": self.target_lane_number, "profile_sha256": self.profile_sha256,
                 "x_timesteps": self.x_timesteps}
                if self.target_lane_number is not None else {}),
@@ -552,6 +557,7 @@ def _evaluate(case: Case, root: Path, *, record_media: bool) -> dict[str, Any]:
                 and existing.get("arrival_reward_enabled", True) is arrival_reward_enabled
                 and existing.get("arrival_reward_mode") == arrival_reward_mode
                 and existing.get("heading_reward") == metadata.get("heading_reward")
+                and existing.get("start_lane_center_coef", 0.0) == metadata.get("start_lane_center_coef", 0.0)
                 and existing.get("speed_reward_lambda_over") == metadata.get("speed_reward_lambda_over")
                 and all(existing.get(k) == v for k, v in metadata.items())
                 and (root / existing["step_trace"]).is_file()):
@@ -708,13 +714,12 @@ def _matched_stop_rewards(root: Path, results: list[dict[str, Any]]) -> list[dic
                                        ("end", moving[-1] if moving else None)):
                         for key in ("x_m", "y_m", "time_s", "speed_kmh"):
                             comparison[f"moving_{label}_{key}"] = row[key] if row is not None else None
-                    reward_sample = stop_end if "reward_heading" in stop_end else traces[target["case_id"]][0]
+                    reward_sample = {**stop_end, **traces[target["case_id"]][0]}
                     for term in recorded_reward_terms(reward_sample):
-                        if term == "heading":
-                            # Archived runs with heading disabled contribute zero for this term.
-                            stopped_sum = window.get("reward_heading_sum", 0.0)
-                            stopped_mean = window.get("reward_heading_mean", 0.0)
-                            values = [row.get("reward_heading", 0.0) for row in moving]
+                        if term in OPTIONAL_REWARD_TERMS:
+                            stopped_sum = window.get(f"reward_{term}_sum", 0.0)
+                            stopped_mean = window.get(f"reward_{term}_mean", 0.0)
+                            values = [row.get(f"reward_{term}", 0.0) for row in moving]
                         else:
                             stopped_sum = window[f"reward_{term}_sum"]
                             stopped_mean = window[f"reward_{term}_mean"]
