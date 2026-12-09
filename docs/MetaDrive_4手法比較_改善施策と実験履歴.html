@@ -268,7 +268,7 @@ a { color: var(--accent); text-decoration-color: #90b4bc; text-underline-offset:
 <small>主成績は、学習したPPO方策だけで操舵とペダルを操作した走行（通常PPO）の結果である。指定車線を守り続け、実際のカーブ出口を通過した走行を数える。ゴール到達とカーブ通過は別に記録する。</small>
 <small>Round 12の各予測条件は、右折と左折それぞれで試験A・Dを学習する。各学習の最終は622,592ステップである。1時点につき1走行を評価するため、予測条件ごとに最終4走行と途中18時点の72走行となる。入口に届かなかった走行と時間切れも分母に含める。</small>
 <small><a href="#round12">② 固定距離の経路点</a> ／ <a href="#round12-heading">① 車体の向きの減点（式と30°の例）</a> ／ <a href="#round12-combined">①②の併用</a> ／ <a href="#round12-speed">③ 速度超過の追加減点</a></small>
-<small>①②の既報は<a href="cpu_metadrive_artifacts/round12_extension/report.md">実験レポート</a>と<a href="cpu_metadrive_artifacts/round12_extension/gifs.html">全評価走行のGIF一覧（1,824件）</a>に収録した。優先度欄の「R10」はRound 10で付けた優先度を表す。</small></caption>
+<small>①②の既報は<a href="cpu_metadrive_artifacts/round12_extension/report.md">実験レポート</a>と<span class="git-archived" title="Git管理外: archive/docs/cpu_metadrive_artifacts/round12_extension/gifs.html">全評価走行のGIF一覧（1,824件）（Git管理外）</span>に収録した。優先度欄の「R10」はRound 10で付けた優先度を表す。</small></caption>
 <colgroup><col style="width:17%"><col style="width:31%"><col style="width:9%"><col style="width:17%"><col style="width:26%"></colgroup>
 <thead><tr><th scope="col">報酬・施策</th><th scope="col">説明</th><th class="priority" scope="col">優先度</th><th scope="col">実施状況</th><th scope="col">結果</th></tr></thead>
 <tbody>
@@ -277,7 +277,7 @@ a { color: var(--accent); text-decoration-color: #90b4bc; text-underline-offset:
 <td class="priority">実施順3</td>
 <td>3つの予測条件で試験A・Dの左右を学習した。最終12走行と途中216走行を通常PPOで評価した。対照と処置で学習開始時の重みは全12組で異なる。</td>
 <td><p>指定車線を維持した通過は、最終0/12→1/12件、途中0/216→1/216件だった。どちらも試験Dの左折だった。入口10 m手前の超過量の中央値は、最終で13.5→7.6 km/h（各9件）、途中で8.9→9.7 km/h（72→65件）だった。</p>
-<p><a href="round12_report.html#asymmetric-speed">③の結果と解釈</a> ／ <a href="cpu_metadrive_artifacts/round12_asymmetric_speed/gifs.html">比較GIF一覧（456走行）</a></p></td></tr>
+<p><a href="round12_report.html#asymmetric-speed">③の結果と解釈</a> ／ <span class="git-archived" title="Git管理外: archive/docs/cpu_metadrive_artifacts/round12_asymmetric_speed/gifs.html">比較GIF一覧（456走行）（Git管理外）</span></p></td></tr>
 <tr id="round12-combined"><th scope="row">Round 12追試<br>固定距離15点と車体の向きの減点</th>
 <td><p>指定車線に沿った固定距離の経路点を15点とし、車体の向きのずれを減点する。<a href="#round12">②の経路点</a>と<a href="#round12-heading">①の向きの減点</a>を組み合わせ、重みは0.05点/rad/ステップとする。</p>
 <p>予測位置の条件は、1秒先の1点（重み0.60）、5秒先の1点（0.02）、1〜5秒先の5点（0.05）である。各条件で、固定距離5点の向きの減点あり・なし、および固定距離15点の向きの減点なしと比較する。</p></td>
@@ -298,7 +298,7 @@ a { color: var(--accent); text-decoration-color: #90b4bc; text-underline-offset:
 <p>1〜5秒先の条件の試験Dの左折では、557,056学習ステップ時点の方策がゴールに到達した。カーブ出口を通る前に指定車線から出たため、車線を維持した通過には数えない。</p>
 </details>
 <p class="note">固定距離15点の減点あり・なしを比べると、1秒先と5秒先の条件では学習開始時の方策の重みが各4組とも一致した。1〜5秒先の条件では、別のPCで学習した既報モデルを比較元に使い、4組とも開始時の重みが異なった。この条件の差には、学習開始時の重みの違いも含まれる。</p>
-<p><a href="cpu_metadrive_artifacts/round12_combined/gifs.html">4設定の走行GIF一覧</a> ／ <a href="cpu_metadrive_artifacts/round12_combined/data/summary.csv">方向・時点別の集計CSV</a> ／ <a href="cpu_metadrive_artifacts/round12_combined/data/episodes.csv">全走行のCSV</a></p></td></tr>
+<p><span class="git-archived" title="Git管理外: archive/docs/cpu_metadrive_artifacts/round12_combined/gifs.html">4設定の走行GIF一覧（Git管理外）</span> ／ <a href="cpu_metadrive_artifacts/round12_combined/data/summary.csv">方向・時点別の集計CSV</a> ／ <a href="cpu_metadrive_artifacts/round12_combined/data/episodes.csv">全走行のCSV</a></p></td></tr>
 <tr id="round12"><th scope="row" id="round12-results"><span id="round12-title">Round 12②</span><br>固定距離の経路点を5点から15点へ</th>
 <td><p>方策が受け取る固定距離の経路点を増やした。まず、1〜5秒先の5点・予測の重み0.05で比べた。その後、1秒先の1点・0.60と5秒先の1点・0.02でも比べた。各予測条件では、固定距離の経路点と観測の次元だけを変えた。</p>
 <details><summary>固定距離の経路点の配置</summary><p>5点版は5、25、50、75、100 m先を使う。15点版は5〜50 m先を5 m間隔で取り、さらに60〜100 m先を10 m間隔で取る。</p></details></td>
@@ -315,8 +315,8 @@ a { color: var(--accent); text-decoration-color: #90b4bc; text-underline-offset:
 <li>5秒先の1点（0.02）。最終は両方0/4件だった。途中は5/72件（左5）から0/72件へ減った。</li>
 <li>1〜5秒先の5点（0.05）。最終は両方0/4件だった。途中は9/72件（右2・左7）から0/72件へ減った。出発時から目標速度ペダルを使う別の比較では、最終の通過は1/4件（試験Dの左折）から0/4件へ減った。</li></ul>
 <p>途中でペダルが切り替わった件数は、1秒の条件で26件から15件、5秒の条件で21件から5件に減った。固定距離15点で通過を失った走行のうち、1秒の10件と5秒の5件では支援が始まらなかった。</p></details>
-<p><a href="cpu_metadrive_artifacts/round12_fixed_points_cpu_metadrive/report.md">1〜5秒先の5点のレポート</a> ／ <a href="cpu_metadrive_artifacts/round12_fixed_points_cpu_metadrive/round12_gifs.html">同条件のGIF（12本）</a></p>
-<p><a href="cpu_metadrive_artifacts/round12_extension/report.md">3条件の比較レポート</a> ／ <a href="cpu_metadrive_artifacts/round12_extension/gifs.html#phase=fixed15">全評価走行のGIF一覧（②の912件）</a></p></td></tr>
+<p><a href="cpu_metadrive_artifacts/round12_fixed_points_cpu_metadrive/report.md">1〜5秒先の5点のレポート</a> ／ <span class="git-archived" title="Git管理外: archive/docs/cpu_metadrive_artifacts/round12_fixed_points_cpu_metadrive/round12_gifs.html">同条件のGIF（12本）（Git管理外）</span></p>
+<p><a href="cpu_metadrive_artifacts/round12_extension/report.md">3条件の比較レポート</a> ／ <span class="git-archived" title="Git管理外: archive/docs/cpu_metadrive_artifacts/round12_extension/gifs.html">全評価走行のGIF一覧（②の912件）（Git管理外）</span></p></td></tr>
 <tr id="round12-heading"><th scope="row">Round 12①<br>指定車線に対する車体の向き</th>
 <td><p>車体の向きが指定経路の接線からずれるほど減点する。固定距離の経路点は従来どおり5点である。向きの減点の有無だけを変えた。</p><p><a href="MetaDrive_heading_reward/implementation_prompt.txt">実装指示書</a> ／ <a href="MetaDrive_heading_reward/MetaDrive_heading_reward.md">図付きの設計仕様</a></p>
 <div class="equation"><math xmlns="http://www.w3.org/1998/Math/MathML" displaystyle="true"><mrow><msub><mi>r</mi><mi>t</mi></msub><mo>=</mo><msub><mi>P</mi><mi>t</mi></msub><mo>+</mo><msub><mi>V</mi><mi>t</mi></msub><mo>−</mo><msub><mi>L</mi><mi>t</mi></msub><mo>−</mo><msub><mi>E</mi><mi>t</mi></msub><mo>−</mo><msub><mi>H</mi><mi>t</mi></msub></mrow></math></div>
@@ -369,7 +369,7 @@ a { color: var(--accent); text-decoration-color: #90b4bc; text-underline-offset:
 <li>5秒先の1点。最終は0/4件から3/4件、途中は5/72件から8/72件に増えた。</li>
 <li>1〜5秒先の5点。最終は0/4件から2/4件、途中は9/72件から11/72件に増えた。</li></ul>
 <p>カーブ入口の30 m手前に届いた途中の走行は、1秒先で27件から35件、5秒先で21件から41件、1〜5秒先で32件から37件に増えた。</p></details>
-<p><a href="cpu_metadrive_artifacts/round12_extension/report.md">実験レポート</a> ／ <a href="cpu_metadrive_artifacts/round12_extension/gifs.html#phase=heading">全評価走行のGIF一覧（①の912件）</a></p></td></tr>
+<p><a href="cpu_metadrive_artifacts/round12_extension/report.md">実験レポート</a> ／ <span class="git-archived" title="Git管理外: archive/docs/cpu_metadrive_artifacts/round12_extension/gifs.html">全評価走行のGIF一覧（①の912件）（Git管理外）</span></p></td></tr>
 <tr id="measure-6"><th scope="row">指定経路に沿った進捗</th>
 <td>指定経路に沿って1 m進むと、最大1点を加える。中心線から離れるほど加点を減らす。後退した距離はそのまま引く。</td>
 <td class="priority">高</td><td>Round 10で学習した。</td>
@@ -381,7 +381,7 @@ a { color: var(--accent); text-decoration-color: #90b4bc; text-underline-offset:
 <tr id="measure-7"><th scope="row">必要横加速度の超過</th>
 <td>今の速度で前方のカーブを曲がるのに必要な横加速度が0.8 m/s²を超えると減点する。重みは0.1である。</td>
 <td class="priority">高</td><td>Round 9で有無を比べ、Round 10で使った。</td>
-<td>減点を外すと、左折で車線を維持して進入した走行は6/19件から5/19件に減った。通過は両条件とも0件だった。<a href="round9_no_lateral.html">必要横加速度の減点の比較</a></td></tr>
+<td>減点を外すと、左折で車線を維持して進入した走行は6/19件から5/19件に減った。通過は両条件とも0件だった。<span class="git-archived" title="Git管理外: archive/docs/round9_no_lateral.html">必要横加速度の減点の比較（Git管理外）</span></td></tr>
 <tr id="prediction"><th scope="row">予測位置の誤差</th>
 <td>車体の予測位置が指定経路上の目標点から離れるほど減点する。予測先が複数なら、有効な点の誤差の平均を取る。</td>
 <td class="priority">高</td><td>Round 10で1秒先の1点を試した。Round 11で5秒先の1点と、1〜5秒先の5点を試した。</td>

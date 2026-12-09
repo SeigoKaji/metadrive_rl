@@ -211,7 +211,7 @@
 
 [学習・評価設定の照合](comparison_audit.json) · [走行別指標](episodes.csv) · [各時点・条件・左右別集計](summary.csv) · [同一時点のペア比較](paired.csv)
 
-[標準1秒の学習・評価記録](standard_1s) · [5秒先1点の学習・評価記録](single_5s_w002) · [1〜5秒先5点の学習・評価記録](multi_1to5s_w005) · [目標速度の観測比較GIF](gallery/target_speed_input.gif) · [CPU対照の走行GIF一覧](gif_gallery.html)
+[標準1秒の学習・評価記録](standard_1s) · [5秒先1点の学習・評価記録](single_5s_w002) · [1〜5秒先5点の学習・評価記録](multi_1to5s_w005) · [目標速度の観測比較GIF](gallery/target_speed_input.mp4) · CPU対照の走行GIF一覧（Git管理外: `archive/docs/cpu_metadrive_artifacts/round11_followup2_cpu_metadrive/gif_gallery.html`）
 
 公開版には本学習の最終モデル、各学習時点のチェックポイント台帳と圧縮評価ログを収録しました。短い学習と初回中断の資料には設定と保存済みの実行記録を収録しています。
 

@@ -120,7 +120,7 @@ MetaDrive標準到達報酬を有効にしてCPUで取り直したRound 11から
 
 ## 保存先と再現方法
 
-[対象76件の選定台帳](cohort.csv) · [走行別の指標](episodes.csv) · [集計](summary.csv) · [同一走行のペダル比較](paired.csv) · [走行別の再現照合とステップ記録](cases) · [実行条件](experiment.json) · [同じ速度制御での右折操舵比較GIF](gallery/steering_right.gif) · [CPU対照の評価記録](../ppo_round11_cpu_metadrive/multi_1to5s_w005)
+[対象76件の選定台帳](cohort.csv) · [走行別の指標](episodes.csv) · [集計](summary.csv) · [同一走行のペダル比較](paired.csv) · [走行別の再現照合とステップ記録](cases) · [実行条件](experiment.json) · [同じ速度制御での右折操舵比較GIF](gallery/steering_right.mp4) · [CPU対照の評価記録](../ppo_round11_cpu_metadrive/multi_1to5s_w005)
 
 リポジトリのルートで、未使用の出力ディレクトリを指定して順に実行します。
 

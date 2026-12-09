@@ -16,7 +16,7 @@
 
 - [Round 11の5条件・通常走行とGIF](../../docs/cpu_metadrive_artifacts/round11_metadrive_report.html)
 - [追実験①　操舵と速度ペダルの切り分け](../../docs/cpu_metadrive_artifacts/round11_followup1_cpu_metadrive/report.md) ／ [追実験②　目標速度を観測に加えた比較](../../docs/cpu_metadrive_artifacts/round11_followup2_cpu_metadrive/report.md)
-- [Round 12②　固定距離の経路点5点と15点の比較](../../docs/cpu_metadrive_artifacts/round12_fixed_points_cpu_metadrive/report.md) ／ [走行GIF 12本](../../docs/cpu_metadrive_artifacts/round12_fixed_points_cpu_metadrive/round12_gifs.html)
+- [Round 12②　固定距離の経路点5点と15点の比較](../../docs/cpu_metadrive_artifacts/round12_fixed_points_cpu_metadrive/report.md) ／ 走行GIF 12本（Git管理外: `archive/docs/cpu_metadrive_artifacts/round12_fixed_points_cpu_metadrive/round12_gifs.html`）
 
 公開用のコピーには最終モデル、学習条件、評価済みチェックポイントの記録、評価結果を収録しています。学習途中の重みを再び読み込む評価には、実験を実行したPCの `outputs/` にあるチェックポイントZIPを使います。
 
@@ -131,7 +131,7 @@ SCS_TRANSFER_PROFILE=outputs/ppo_round8/03_selected_256_points/input_profile.tom
 
 ## 実施順8　Xの右折・左折
 
-[第8回の最終結果ZIP](../../docs/round8_artifacts/round8_report.zip)を展開し、直下の `index.html` を開くと、会社PCで結果・コース図・走行GIFを閲覧できます。全10モデルの最終重みと学習記録、途中を含む190走行の評価を収録しました。[7モデル時点の途中版](../../docs/round8_artifacts/round8_progress.zip)
+第8回の最終結果ZIP（Git管理外: `archive/docs/round8_artifacts/round8_report.zip`）を展開し、直下の `index.html` を開くと、会社PCで結果・コース図・走行GIFを閲覧できます。全10モデルの最終重みと学習記録、途中を含む190走行の評価を収録しました。7モデル時点の途中版（Git管理外: `archive/docs/round8_artifacts/round8_progress.zip`）
 
 右折は道路seed 0の右端車線（番号2）、左折は道路seed 5の左端車線（番号0）から、各30 km/hで発進します。どちらも旋回入口は発進地点から45 m先です。試験D・Aの256幅を両方向で独立に学習し、方向ごとに選定した試験で経路5点を追加します。幅の比較用に同じX・同じ車線からD・Aの64幅も新規学習します。計10モデルとも学習乱数seedは0、指定600,000遷移、実収集622,592遷移です。
 
@@ -142,13 +142,13 @@ SCS_TRANSFER_PROFILE=outputs/ppo_round8/03_selected_256_points/input_profile.tom
 学習、19時点の決定論的評価、最終モデルの再走行、HTML作成を一括で実行できます。別PCでは、最初に第7回の保存アーカイブにある3つの入力プロフィールを復元してください。リポジトリ直下で実行します。
 
 ```bash
-unzip -n docs/round7_artifacts/round7_report.zip 'ppo_round7/*/input_profile.toml' -d outputs
+unzip -n archive/docs/round7_artifacts/round7_report.zip 'ppo_round7/*/input_profile.toml' -d outputs
 .venv/bin/python -B -m experiments.scs_transfer.run_round8
 ```
 
 ## 実施順7　PPOの隠れ層幅と経路5点の比較
 
-別PCで結果を閲覧するには、[第7回の結果ZIP](../../docs/round7_artifacts/round7_report.zip)を任意のフォルダーに展開し、直下の `index.html` を開きます。
+別PCで結果を閲覧するには、第7回の結果ZIP（Git管理外: `archive/docs/round7_artifacts/round7_report.zip`）を任意のフォルダーに展開し、直下の `index.html` を開きます。
 
 SXSのA-04（道路seed 1、右折、初速30 km/h）で、試験D・試験Aの順にActor/Critic各256×2を学習し、同じ試験の保存済み64幅と比較します。第3段階では前2本の評価から1条件を選び、経路弧長5・25・50・75・100 mの5点を追加して新規学習します。各点の車体座標には共通の±100 m尺度を使い、観測は262から277成分になります。[比較結果・学習曲線・走行GIF](../../outputs/ppo_round7/report/index.html) · [実験設計](../../docs/next_ppo_experiment_design.md)
 

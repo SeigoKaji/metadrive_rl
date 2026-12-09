@@ -37,3 +37,12 @@ panda3d-log.txt
 
 # Claude Code local settings (personal, do not version)
 .claude/settings.local.json
+
+# Raw experiment media and traces moved out of docs/ (kept only on the machine that produced them).
+# docs/ keeps reports, summary CSVs, settings JSON, small figures, and MP4 clips referenced by reports.
+/archive/
+docs/**/*.gif
+docs/**/*.gz
+docs/**/*.jsonl
+docs/*_artifacts/**/*.zip
+docs/cpu_metadrive_artifacts/**/*.zip

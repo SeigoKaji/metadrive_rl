@@ -1,6 +1,6 @@
 # Round 12 拡張　②固定距離の経路点15点と①向き報酬の比較（CPU版MetaDrive）
 
-[全評価走行のGIF一覧（gifs.html）](gifs.html) ／ [履歴表のRound 12②行](../../MetaDrive_4手法比較_改善施策と実験履歴.html#round12) ／ [履歴表のRound 12①行](../../MetaDrive_4手法比較_改善施策と実験履歴.html#round12-heading) ／ [既報：Round 12②（1〜5秒5点）](../round12_fixed_points_cpu_metadrive/report.md) ／ [向き報酬の設計仕様](../../MetaDrive_heading_reward/MetaDrive_heading_reward.md)
+全評価走行のGIF一覧（gifs.html）（Git管理外: `archive/docs/cpu_metadrive_artifacts/round12_extension/gifs.html`） ／ [履歴表のRound 12②行](../../MetaDrive_4手法比較_改善施策と実験履歴.html#round12) ／ [履歴表のRound 12①行](../../MetaDrive_4手法比較_改善施策と実験履歴.html#round12-heading) ／ [既報：Round 12②（1〜5秒5点）](../round12_fixed_points_cpu_metadrive/report.md) ／ [向き報酬の設計仕様](../../MetaDrive_heading_reward/MetaDrive_heading_reward.md)
 
 - Windowsでは、エクスプローラーで成果フォルダ `\\wsl.localhost\Ubuntu-24.04\home\seigo\workspace\metadrive_rl\metadrive-rl\docs\cpu_metadrive_artifacts\round12_extension` を開き、gifs.html を開くと全GIFが最初から一覧表示されます（オフラインで閲覧できます）。
 GIF一覧：`\\wsl.localhost\Ubuntu-24.04\home\seigo\workspace\metadrive_rl\metadrive-rl\docs\cpu_metadrive_artifacts\round12_extension\gifs.html`
@@ -176,7 +176,7 @@ r<sub>t</sub> ＝ P<sub>t</sub> ＋ V<sub>t</sub> − L<sub>t</sub> − E<sub>t<
 - 通常PPO：途中が 1秒 1/0、5秒単点 2/0、1〜5秒 2/0。最終が 1秒 2/0。
 - 30 m支援（途中）：1秒 14/4（両方通過7）、5秒単点 4/1（同4）、1〜5秒 5/3（同6）。最終は 4/0・3/0・2/0。
 
-1秒の最終で通常PPOが通過したのは試験Dの右折と左折です。右折はそのまま到達し、左折は出口通過後に道路逸脱で終了しました（[GIF](gifs.html#phase=heading&condition=standard_1s&arm=treatment&trial=D&controller=ppo_ppo&step=622592&show=1)）。
+1秒の最終で通常PPOが通過したのは試験Dの右折と左折です。右折はそのまま到達し、左折は出口通過後に道路逸脱で終了しました（GIF（Git管理外: `archive/docs/cpu_metadrive_artifacts/round12_extension/gifs.html`））。
 
 通常PPOの背景（全走行が分母、最終/4・途中/72、対照→処置）：
 
@@ -270,7 +270,7 @@ r<sub>t</sub> ＝ P<sub>t</sub> ＋ V<sub>t</sub> − L<sub>t</sub> − E<sub>t<
 
 ## 7. データ・GIF
 
-- [GIF一覧（gifs.html）](gifs.html)：manifest全1,824行（②912行・①912行）のGIFを、開いた時点で1ページにすべて表示します。最終方策と途中の2章に分け、比較グループごとに4枚を横に並べているため、選択やクリックをせずスクロールだけで見渡せます。各グループの見出しには比較②/①・予測条件・重み・試験A/D・右左・評価時点を、各GIFの下には対照/処置・制御器・指定車線維持通過の結果・通常/30 m支援の別・動画の由来を表示します。複数の枠で共通するGIFは、それぞれの枠に同じ画像を掲載しています。異なるGIFは939個です。media/ 内に922個あり、既存の成果フォルダを17個参照しています。クリックが必要なのは原寸GIFを開くときだけです。
+- GIF一覧（gifs.html）（Git管理外: `archive/docs/cpu_metadrive_artifacts/round12_extension/gifs.html`）：manifest全1,824行（②912行・①912行）のGIFを、開いた時点で1ページにすべて表示します。最終方策と途中の2章に分け、比較グループごとに4枚を横に並べているため、選択やクリックをせずスクロールだけで見渡せます。各グループの見出しには比較②/①・予測条件・重み・試験A/D・右左・評価時点を、各GIFの下には対照/処置・制御器・指定車線維持通過の結果・通常/30 m支援の別・動画の由来を表示します。複数の枠で共通するGIFは、それぞれの枠に同じ画像を掲載しています。異なるGIFは939個です。media/ 内に922個あり、既存の成果フォルダを17個参照しています。クリックが必要なのは原寸GIFを開くときだけです。
 - 集計：`data/fixed15/`（②）と `data/heading/`（①）にあります。summary.csv の trial・direction がともに空の行は左右合計、trialだけ空の行は方向別です。episodes.csv は走行ごと、paired.csv は対照・処置のペアです。向き誤差は `data/heading/heading_errors.csv` にあります。
 - 監査：`data/export_audit.json`（行数・SHA-256）、`data/manifest.csv`（全走行のGIF・評価結果・ステップログの所在）、`data/control_inventory.csv`、`data/fixed15/control_retraining_audit.csv`、`data/heading/heading_configuration_audit.csv`、`data/heading_calibration.json`、`data/evidence/`（事前検証）。
 - 実装：[environment.py](../../../experiments/scs_transfer/environment.py)（報酬内訳・向き項）、[roach_speed.py](../../../experiments/scs_transfer/roach_speed.py)、[round12_report.py](../../../experiments/scs_transfer/round12_report.py)（指標の集計）、[round12_heading_errors.py](../../../experiments/scs_transfer/round12_heading_errors.py)。

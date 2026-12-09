@@ -64,7 +64,7 @@
 
 ## 保存したデータ
 
-[走行GIF一覧（12本）](round12_gifs.html)・[走行別指標](report/episodes.csv)・[同じ試験・方向・学習時点のペア](report/paired.csv)・[条件別集計](report/summary.csv)・[出発時から速度制御した最終8走行](report/pedal_from_reset.csv)・[15点の学習済みモデルと通常評価](multi_1to5s_w005)・[30 m切替の走行記録](pedal_intervention/cases)
+走行GIF一覧（12本）（Git管理外: `archive/docs/cpu_metadrive_artifacts/round12_fixed_points_cpu_metadrive/round12_gifs.html`）・[走行別指標](report/episodes.csv)・[同じ試験・方向・学習時点のペア](report/paired.csv)・[条件別集計](report/summary.csv)・[出発時から速度制御した最終8走行](report/pedal_from_reset.csv)・[15点の学習済みモデルと通常評価](multi_1to5s_w005)・[30 m切替の走行記録](pedal_intervention/cases)
 
 ## 実行方法
 
