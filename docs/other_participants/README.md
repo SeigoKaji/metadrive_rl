@@ -35,16 +35,23 @@
 
 ![01・02・07の参照経路](reference_paths_01_02_07.png)
 
-### カーブの学習シーンの候補
+### カーブの学習シーン
 
-方針Aでは、交差点とカーブの両方を通れるRound 12系のモデルに静止参加者を試す。そのため、必要ならカーブの学習から始める。カーブの学習には、別PCでいつも使っている3シーンを使う予定である。このリポジトリの記録からは、候補を2組まで絞れた。別PCで使っている組がどちらか（あるいは別の組か）は、このリポジトリだけでは確かめられない。
+方針Aでは、交差点とカーブの両方を通れるRound 12系のモデルに静止参加者を試す。そのため、必要ならカーブの学習から始める。カーブの学習には、別PCでいつも使っている3シーンを使う。
 
-| 候補 | 地図とseed | このリポジトリでの使われ方 |
-|---|---|---|
-| SCS 1・5・10 | 直線・カーブ・直線（`SCS`）。seed 1、5、10 | Round 1〜4のカーブ事前学習（系列P）で使った。`experiments/scs_transfer/environment.py` は、複数の地図で学習するときにこの3つだけを許す。評価専用にseed 2・9もある。 |
-| C 0・3・5 | 単一カーブ（`C`）。seed 0、3、5 | 混合学習の設定例 `configs/example_scene_groups.toml` の `curve__C`。公式サンプルの学習シーンはseed 5である（`configs/official.toml`）。 |
+**3シーンは、単一カーブの地図 `C` のseed 1・5・10である。** 別PCの実験一覧（`continuous_curve_initial0_speed60_seed1/5/10`、評価シーン `curve_independent_seed_1/5/10`）の写真にある経路長・半径・旋回角を、MetaDriveで `map="C"` の各seedから計算した値と照合した。3つとも一致した。
 
-![カーブの学習シーンの候補。上段がSCS seed 1・5・10、下段がC seed 0・3・5](curve_scene_candidates.png)
+| seed | 経路長 | カーブの半径 | 旋回角 |
+|---:|---:|---:|---:|
+| 1 | 280 m | 66 m | −132° |
+| 5 | 160 m | 34 m | +86° |
+| 10 | 105 m | 18 m | +46° |
+
+旋回角の符号は、写真の表示に合わせた（+が左、−が右）。
+
+このリポジトリの `experiments/scs_transfer` が使うSCSのseed 1・5・10（直線・カーブ・直線）とは、地図が違う。seed番号は同じでも道路の形は別である（例：SCS seed 1は経路長247 m、半径20 m、+50°）。混合学習の設定例 `configs/example_scene_groups.toml` の `curve__C`（seed 0・3・5）とも違う。
+
+![カーブの学習シーン。左からC seed 1・10・5](curve_training_scenes.png)
 
 ## 2. 方針A：現在の参照経路のまま学習・評価する
 
@@ -64,7 +71,7 @@ Round 12の参照経路は、リセット時に開始車線の中心線に固定
 
 ### やること
 
-0. **カーブの学習シーンを確定し、交差点とカーブを通れるモデルを用意する。** 今の実行スクリプトはX-RとX-Lしか学習できない。カーブ（SCSまたはC）でRound 12の入力・報酬を使って学習する経路を作る。交差点と同じモデルにするなら、2つの方法がある。1つは、`configs/example_scene_groups.toml` で使う `scene_groups`（ルートの `train.py` 側の仕組み）をRound 12の学習経路へ移して混ぜる方法である。もう1つは、カーブで学習してから交差点で追加学習する方法である。
+0. **交差点とカーブを通れるモデルを用意する。** 今の実行スクリプトはX-RとX-Lしか学習できない。カーブ（`C` のseed 1・5・10）でRound 12の入力・報酬を使って学習する経路を作る。今の `_environment_config` は地図 `C` を受け付けない。複数の地図で学習するときも、SCSのseed 1・5・10だけを許す。そこで、`C` のseed 1・5・10で学習できるように広げる。`C` の経路にはカーブが1本だけあるので、`RouteGeometry.from_env` の条件は満たす。交差点と同じモデルにするなら、2つの方法がある。1つは、`configs/example_scene_groups.toml` で使う `scene_groups`（ルートの `train.py` 側の仕組み）をRound 12の学習経路へ移して混ぜる方法である。もう1つは、カーブで学習してから交差点で追加学習する方法である。
 1. **直線の地図でRound 12の学習を動かせるようにする。** 今の `_environment_config` は、地図をSCS・SXS・Xに限っている。`RouteGeometry.from_env` は、経路にカーブがちょうど1本あることを要求する（`experiments/scs_transfer/geometry.py:115`）。この2点を、直線の地図（例：2車線の `SSS`）でも通るように広げる。
 2. **静止参加者を置く。** 01と07は、既存の `lead_vehicle_env.py` の `LeadVehicleManager` で停止車を置ける。設定例は `configs/scene_catalog/overtake_alternating.toml` の `stopped_d30_g50` である。seed 0では、1台目が自車線の30 m先、2台目が隣車線の80 m先になる。01は、台数1、距離30 m、速度0、車線 `ego` で置ける。Round 12の環境クラス（`_MeasuredHost`）にこのマネージャーを登録する。02の歩行者は、既存コードでは置けないので、置き方を新たに作る。
 3. **学習設定はRound 12の採用候補のまま使う。** 比較用にRound 13の基本設定（経路点15点）も候補にする。
@@ -171,20 +178,10 @@ git pull
 
 会社PCでは、この3ファイルのテスト35件が通った。
 
-### カーブの学習シーンを確かめる
-
-別PCで、学習設定に書かれた地図とseedを探す。
+### 場面を確かめる
 
 ```bash
-cd <別PCのリポジトリ>
-grep -rnE 'map *=|map_config|start_seed|num_scenarios|scenario_seeds|train_seeds' \
-  --include=*.toml --include=*.py . | grep -vE '/(outputs|\.venv)/'
-```
-
-候補の道路は、次のコマンドで画像と動画にできる。
-
-```bash
-bash run_scene_catalogs.sh curve         # 単一カーブCのseed 0〜11 → outputs/scene_catalog/curve/index.html
+bash run_scene_catalogs.sh curve         # 単一カーブCのseed 0〜11。学習に使うのはseed 1・5・10
 bash run_scene_catalogs.sh alternating   # 停止車2台の配置。stopped_d30_g50 が07と同じ配置
 ```
 
@@ -192,7 +189,7 @@ bash run_scene_catalogs.sh alternating   # 停止車2台の配置。stopped_d30_
 
 方針Aは、学習を始める前にコードの拡張が要る（2章の手順0〜2）。次の文をそのまま渡す。
 
-> `docs/other_participants/README.md` の2章「方針A」の手順0〜2を実装して。カーブの学習シーンは <SCS 1・5・10 または C 0・3・5> とする。Round 12の採用候補（固定距離5点、向き報酬、1秒先・重み0.60、試験D）の入力・報酬・参照経路は変えない。直線の地図 `SSS`（2車線）で、`lead_vehicle_env.py` の `LeadVehicleManager` を使って01と07の停止車を置き、短い学習（smoke）と評価が最後まで動くことを確かめて。終わり方は、停止車を抜いてゴール、手前で停止、車両衝突、歩行者衝突、道路外の5つに分けて記録し、到達した車線も残す。02の歩行者は置き方の案だけ出して。長時間の学習は始めないで。
+> `docs/other_participants/README.md` の2章「方針A」の手順0〜2を実装して。カーブの学習シーンは単一カーブの地図 `C` のseed 1・5・10とする（SCSではない）。Round 12の採用候補（固定距離5点、向き報酬、1秒先・重み0.60、試験D）の入力・報酬・参照経路は変えない。直線の地図 `SSS`（2車線）で、`lead_vehicle_env.py` の `LeadVehicleManager` を使って01と07の停止車を置き、短い学習（smoke）と評価が最後まで動くことを確かめて。終わり方は、停止車を抜いてゴール、手前で停止、車両衝突、歩行者衝突、道路外の5つに分けて記録し、到達した車線も残す。02の歩行者は置き方の案だけ出して。長時間の学習は始めないで。
 
 ### 方針Bを設計担当のエージェントに頼む
 
