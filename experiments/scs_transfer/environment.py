@@ -22,6 +22,7 @@ from lookahead_learning.geometry import NonFiniteGeometryError, ROUTE_POINT_DIST
 from project_paths import PROJECT_ROOT
 from start_lane_env import StartLaneMetaDriveEnv, _lane_ordinal, start_lane_observation_values
 
+from .geometry import STRAIGHT_MAPS
 from .roach_speed import RoachSpeedProfile
 from .static_pedestrian import STATIC_PEDESTRIAN_CONFIG, StaticPedestrianManager
 
@@ -58,7 +59,7 @@ def _environment_config(
     vehicle_max_speed_kmh: float = MAX_SPEED_KMH,
     start_lane_center_coef: float = 0.0,
 ):
-    if map_name not in {"C", "SCS", "SXS", "SSS", "X"}:
+    if map_name not in {"C", "SCS", "SXS", "X", *STRAIGHT_MAPS}:
         raise ValueError(f"unsupported experimental map: {map_name}")
     if speed_kmh not in {0.0, 30.0}:
         raise ValueError(f"unsupported experimental spawn speed: {speed_kmh}")
@@ -190,7 +191,7 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
             lane = 2 if config["start_seed"] in X_RIGHT_TURN_SEEDS else 0
             agent_config["spawn_lane_index"] = (start, end, lane)
         config = super()._post_process_config(config)
-        if config["map"] == "SSS":
+        if config["map"] in STRAIGHT_MAPS:
             # MetaDrive resolves the block sequence before we override its lane count.
             config["map_config"]["lane_num"] = 2
             config["random_lane_num"] = False
@@ -637,8 +638,8 @@ def make_env(
     if participant_scene is not None:
         if participant_scene not in ("01", "02", "07"):
             raise ValueError(f"unsupported participant scene: {participant_scene!r}")
-        if map_name != "SSS" or seeds != (0,):
-            raise ValueError(f"participant scene {participant_scene} requires SSS road seed 0")
+        if map_name not in STRAIGHT_MAPS or seeds != (0,):
+            raise ValueError(f"participant scene {participant_scene} requires S or SSS at road seed 0")
     config = _environment_config(
         map_name, seeds, speed_kmh, vehicle_max_speed_kmh=vehicle_max_speed_kmh,
         start_lane_center_coef=float(start_lane_center_coef),

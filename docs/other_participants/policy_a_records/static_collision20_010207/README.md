@@ -38,6 +38,6 @@
 
 ```bash
 study=outputs/policy_a_static_collision20_010207
-.venv/bin/python -B -m experiments.scs_transfer.policy_a_stages --static-study --smoke --participant-collision-penalty 20 --jobs 3 --output-root "$study"
-.venv/bin/python -B -m experiments.scs_transfer.policy_a_stages --static-study --participant-collision-penalty 20 --jobs 3 --output-root "$study"
+.venv/bin/python -B -m experiments.scs_transfer.policy_a_stages --static-study --static-map SSS --smoke --participant-collision-penalty 20 --jobs 3 --output-root "$study"
+.venv/bin/python -B -m experiments.scs_transfer.policy_a_stages --static-study --static-map SSS --participant-collision-penalty 20 --jobs 3 --output-root "$study"
 ```

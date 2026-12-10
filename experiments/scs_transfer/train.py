@@ -35,6 +35,7 @@ from .environment import (
     ASYMMETRIC_SPEED_REWARD_MODE, BASE_PROFILE, MAX_SPEED_KMH, REWARD_KEYS, SPEED_REWARD_MODES,
     SPEED_REWARD_REFERENCE_KMH, base_selection, env_description, make_env,
 )
+from .geometry import STRAIGHT_MAPS
 
 
 DEFAULT_OUTPUT = Path("outputs/scs_transfer")
@@ -42,6 +43,7 @@ ROLLOUT_STEPS = 4096
 SMOKE_ROLLOUT_STEPS = 512
 ROUND6_SMOKE_ROLLOUT_STEPS = 8
 EPSILON = 1e-8
+_SCENE_MAPS = {"C", *STRAIGHT_MAPS}
 
 
 @dataclass(frozen=True)
@@ -410,9 +412,9 @@ class TrainingRun:
         if trial is not None:
             if (
                 not condition.id.startswith("A-") and condition.id not in ROUND8_CONDITIONS
-                and condition.map_name not in {"C", "SSS"}
+                and condition.map_name not in _SCENE_MAPS
             ):
-                raise ValueError("The PPO trials support the SXS A series, round 8 X conditions, C, and SSS")
+                raise ValueError("The PPO trials support the SXS A series, round 8 X conditions, C, S, and SSS")
             if (profile.train_env_config["discrete_action"]
                     or self.lookahead_config["prediction_reward_weight"] != expected_prediction_reward_weight):
                 raise ValueError("Set SCS_TRANSFER_PROFILE to the round 4 continuous PPO profile at weight "
@@ -460,7 +462,7 @@ class TrainingRun:
         if self.condition.map_name == "X":
             return {"scs_timesteps": scs, "sxs_timesteps": sxs, "x_timesteps": step,
                     "cumulative_timesteps": scs + step}
-        if self.condition.map_name in {"C", "SSS"}:
+        if self.condition.map_name in _SCENE_MAPS:
             return {"scs_timesteps": scs, "sxs_timesteps": sxs, "cumulative_timesteps": scs + step}
         return {"scs_timesteps": scs, "sxs_timesteps": sxs, "cumulative_timesteps": scs + sxs}
 
@@ -609,7 +611,7 @@ class TrainingRun:
     def _effective(self, model: PPO, environment: dict, source: Path | None) -> dict:
         trial_details = {}
         trial_ppo = {}
-        stage_counter = {"X": "x_counter", "C": "scene_counter", "SSS": "scene_counter"}.get(
+        stage_counter = {"X": "x_counter", **dict.fromkeys(_SCENE_MAPS, "scene_counter")}.get(
             self.condition.map_name, "sxs_counter",
         )
         if self.trial is not None:

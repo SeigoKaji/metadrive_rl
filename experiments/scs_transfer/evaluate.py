@@ -361,10 +361,19 @@ class EpisodeFrames:
         frame = overlay_lookahead_bev(
             frame, self.host.top_down_renderer, route_xy=self.route_xy, preview_goal_xy=preview
         )
-        panel = compose_telemetry_panel(frame, telemetry, history, decision_lookahead_valid=preview is not None)
+        panel = compose_telemetry_panel(
+            self.decorate_map(frame), telemetry, history, decision_lookahead_valid=preview is not None,
+        )
+        image = self.decorate_panel(Image.fromarray(panel), telemetry)
         name = f"frame_{telemetry['step']:04d}.png"
-        Image.fromarray(panel).save(self.directory / name, compress_level=1)
+        image.save(self.directory / name, compress_level=1)
         self.records.append({"step": telemetry["step"], "executed": True, "frame": name})
+
+    def decorate_map(self, frame):
+        return frame
+
+    def decorate_panel(self, image, telemetry):
+        return image
 
     def save(self, destination: Path, dt: float) -> dict[str, Any]:
         result = render_rollout_gif(self.records, self.directory, destination, dt)

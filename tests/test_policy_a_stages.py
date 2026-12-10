@@ -15,21 +15,27 @@ from experiments.scs_transfer.run_policy_a import (
 from lookahead_learning.checkpoint import resolve_lookahead_config
 
 
+GIF_DATA = b"fixture for the already verified evaluation GIF"
+
+
 def _publish(root, scene, *, recipe=RECIPE, smoke=False):
     path = stages._evaluation_path(root, scene, recipe=recipe, smoke=smoke)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.touch()
+    if scene in stages.PARTICIPANT_SCENES:
+        path.with_name(stages.STATIC_GIF_NAME).write_bytes(GIF_DATA)
 
 
 def test_static_study_checks_and_launches_with_same_collision_penalty(tmp_path, monkeypatch):
     checked, started = [], []
 
-    def result(root, scene, *, recipe, smoke, participant_collision_penalty):
+    def result(root, scene, *, recipe, smoke, participant_collision_penalty, static_map="S"):
         checked.append((scene, smoke, participant_collision_penalty))
         return _participant_result(scene, recipe=recipe, reached=False, wrong_lane=False)
 
     def run(root, scene, *, recipe, smoke, participant_collision_penalty):
         started.append((scene, smoke, participant_collision_penalty))
+        _publish(root, scene, recipe=recipe, smoke=smoke)
 
     monkeypatch.setattr(stages, "_result", result)
     monkeypatch.setattr(stages, "_run", run)
@@ -49,7 +55,7 @@ def _turn_result(scene, passed=True, *, recipe=RECIPE):
 
 def _participant_result(scene, *, recipe, reached, wrong_lane):
     result = {
-        "scene_id": scene, "map_seed": 0, "recipe": recipe,
+        "scene_id": scene, "map_name": "S", "map_seed": 0, "recipe": recipe,
         "outcome": "passed_and_reached_goal" if reached else "crash_vehicle",
         "termination_reason": "wrong_lane_arrival" if wrong_lane else "success" if reached else "crash_vehicle",
         "goal_reached": reached, "passed_all_participants": reached,
@@ -58,6 +64,8 @@ def _participant_result(scene, *, recipe, reached, wrong_lane):
         "stop_duration_s": 0, "crash_vehicle": not reached, "crash_human": False, "out_of_road": False,
         "episode_length": 50, "actual_training_transitions": 606208, "source": "evaluation.json",
         "return_to_start_lane": None,
+        "gif": stages.STATIC_GIF_NAME,
+        "gif_metadata": {"correspondence": "verified", "sha256": sha256(GIF_DATA).hexdigest()},
     }
     if scene == "02":
         result["participants"] = [{"pass_lane_index": ["start", "next", 0] if reached else None}]
@@ -224,6 +232,31 @@ def test_stage_two_requires_physical_goal_after_passing_participants(tmp_path, m
         with (tmp_path / "full" / "stage2.csv").open(encoding="utf-8-sig", newline="") as stream:
             pedestrian = next(row for row in csv.DictReader(stream) if row["scene_id"] == "02")
         assert pedestrian["pass_lane"] == "0" and pedestrian["passed_in_start_lane"] == "True"
+        assert pedestrian["gif"] == f"{RECIPE}/02/episode.gif"
+        assert (tmp_path / "full" / pedestrian["gif"]).is_file()
+
+
+def test_stage_two_repairs_cached_gif_even_when_another_cached_drive_failed(tmp_path, monkeypatch):
+    for scene in ("01", "02"):
+        _publish(tmp_path, scene)
+    scene_02 = run_directory(tmp_path, "02", smoke=False)
+    (scene_02 / stages.STATIC_GIF_NAME).unlink()
+    calls = []
+
+    def evaluated(root, scene, *, recipe, smoke):
+        return _participant_result(scene, recipe=recipe, reached=scene == "02", wrong_lane=False)
+
+    def run(root, scene, *, recipe, smoke, evaluate_only):
+        assert evaluate_only
+        calls.append(scene)
+        _publish(root, scene, recipe=recipe, smoke=smoke)
+
+    monkeypatch.setattr(stages, "_result", evaluated)
+    monkeypatch.setattr(stages, "_run", run)
+
+    assert stages.first_failed_participant_scene(tmp_path, jobs=1) == "01"
+    assert calls == ["02"]
+    assert _summary_scenes(tmp_path, 2) == ["01", "02"]
 
 
 def test_stage_two_cli_does_not_launch_if_stage_one_failed(tmp_path, monkeypatch):
@@ -248,7 +281,7 @@ def test_static_study_requires_smoke_and_keeps_failed_drives(tmp_path, monkeypat
         launched.append((smoke, scene))
         _publish(tmp_path, scene, recipe=recipe, smoke=smoke)
 
-    def result(root, scene, *, recipe, smoke):
+    def result(root, scene, *, recipe, smoke, static_map="S"):
         assert root == tmp_path and recipe == RECIPE_TRIAL_D
         path = stages._evaluation_path(root, scene, recipe=recipe, smoke=smoke)
         if not path.is_file():
@@ -285,6 +318,38 @@ def test_static_study_requires_smoke_and_keeps_failed_drives(tmp_path, monkeypat
         assert [row["outcome"] for row in rows] == ["crash_vehicle", "crash_human", "passed_and_reached_goal"]
         assert rows[1]["passed_in_start_lane"] == "False"
         assert rows[1]["pass_lane"] == ""
+        gallery = path.with_name("index.html").read_text(encoding="utf-8")
+        assert "地図 S" in gallery and ("短い動作確認" if budget == "smoke" else "本学習") in gallery
+        for row in rows:
+            assert f'src="{row["scene_id"]}/episode.gif"' in gallery
+
+
+def test_static_evaluation_only_repairs_missing_and_corrupt_gifs_without_smoke(tmp_path, monkeypatch):
+    launched = []
+    for scene in stages.PARTICIPANT_SCENES:
+        _publish(tmp_path, scene, recipe=RECIPE_TRIAL_D)
+    root = tmp_path / "full" / RECIPE_TRIAL_D
+    (root / "01" / stages.STATIC_GIF_NAME).unlink()
+    (root / "02" / stages.STATIC_GIF_NAME).write_bytes(b"invalid data")
+
+    def result(root, scene, *, recipe, smoke, static_map):
+        assert static_map == "SSS" and not smoke
+        return _participant_result(scene, recipe=recipe, reached=True, wrong_lane=False)
+
+    def run(command, *, check):
+        assert check and "--evaluate-only" in command
+        assert command[command.index("--static-map") + 1] == "SSS"
+        scene = command[command.index("--scene") + 1]
+        launched.append(scene)
+        _publish(tmp_path, scene, recipe=RECIPE_TRIAL_D)
+
+    monkeypatch.setattr(stages, "_result", result)
+    monkeypatch.setattr(stages.subprocess, "run", run)
+    monkeypatch.setattr(sys, "argv", ["policy_a_stages", "--static-study", "--static-map", "SSS",
+                                      "--evaluate-only", "--output-root", str(tmp_path), "--jobs", "1"])
+    stages.main()
+    assert launched == ["01", "02"]
+    assert "地図 SSS" in (root / "index.html").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("candidate", [RECIPE_5S, RECIPE_OVER1])

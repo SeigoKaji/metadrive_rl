@@ -1,9 +1,12 @@
 """Exercise policy A classifications against simulator scenes and terminal flags."""
 
+from contextlib import closing
+from hashlib import sha256
 import json
 import math
 
 import numpy as np
+from PIL import Image, ImageSequence
 import pytest
 
 from experiments.scs_transfer.environment import make_env
@@ -275,6 +278,69 @@ def test_scene_02_lane_keeping_checks_between_control_samples(monkeypatch):
     assert all(row["ego_fully_in_start_lane"] for row in result["step_trace"])
     assert result["step_trace"][1]["ego_fully_in_start_lane_through_step"] is False
     assert result["passed_in_start_lane"] is False
+
+
+@pytest.mark.parametrize(("map_name", "scene"), [("SSS", "02"), ("S", "02"), ("S", "07")])
+def test_gif_records_the_same_episode_with_participants_at_their_simulated_positions(tmp_path, map_name, scene):
+    path = tmp_path / "video" / "episode.gif"
+
+    def drive(gif_path=None):
+        with closing(make_env(map_name, (0,), 0, participant_scene=scene)) as env:
+            env.unwrapped.config["horizon"] = 2
+            outcome = evaluate_policy_a(_PoseProbe(env), env, seed=0, gif_path=gif_path)
+            renderer = env.unwrapped.top_down_renderer
+            if renderer is None:
+                return outcome, []
+            engine = env.unwrapped.engine
+            actors = (engine.static_pedestrian_manager.pedestrians if scene == "02" else engine.lead_vehicle_manager.vehicles)
+            canvas = renderer._frame_canvas
+            center_x, center_y = canvas.pos2pix(*renderer.position)
+            actor_pixels = [canvas.pos2pix(*actor.position) for actor in actors]
+            # Add the title strip's height to the native map viewport.
+            return outcome, [(x - int(center_x - 260), y - int(center_y - 285) + 38) for x, y in actor_pixels]
+
+    baseline, _ = drive()
+    recorded, actors = drive(path)
+    assert recorded.pop("gif") == path.name
+    metadata = recorded.pop("gif_metadata")
+    assert recorded == baseline and recorded["termination_reason"] == "max_step_truncation"
+    assert metadata == {
+        "gif_frame_count": 3, "source_frame_count": 3, "duration_ms": 100, "total_duration_seconds": 0.3,
+        "correspondence": "verified", "width_px": 840, "height_px": 608,
+        "sha256": sha256(path.read_bytes()).hexdigest(),
+    }
+    with Image.open(path) as gif:
+        assert [frame.info["duration"] for frame in ImageSequence.Iterator(gif)] == [100, 100, 100]
+        gif.seek(0)
+        first = np.asarray(gif.convert("RGB"))
+        gif.seek(2)
+        last = np.asarray(gif.convert("RGB"))
+    assert tuple(first[90, 10]) == (255, 255, 255)
+    assert not np.array_equal(first, last)
+    assert len(actors) == (1 if scene == "02" else 2)
+    for frame in (first, last):
+        for x, y in actors:
+            marker = frame[y - 6:y + 7, x - 6:x + 7].astype(int)
+            assert (np.abs(marker - (152, 64, 25)).sum(axis=2) < 25).any()
+    assert list(path.parent.iterdir()) == [path]
+
+
+def test_failed_gif_encoding_preserves_previous_finished_file(tmp_path, monkeypatch):
+    from experiments.scs_transfer.evaluate import EpisodeFrames
+
+    path = tmp_path / "finished.gif"
+    path.write_bytes(b"previous completed GIF")
+
+    def fail(self, staged, dt):
+        staged.write_bytes(b"partial encoding")
+        raise RuntimeError("mock GIF encoding failure")
+
+    monkeypatch.setattr(EpisodeFrames, "save", fail)
+    with closing(make_env("SSS", (0,), 0, participant_scene="01")) as env:
+        with pytest.raises(RuntimeError, match="mock GIF encoding failure"):
+            evaluate_policy_a(_PoseProbe(env), env, seed=0, max_steps=1, gif_path=path)
+    assert path.read_bytes() == b"previous completed GIF"
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_physical_arrival_is_retained_when_road_failure_clears_goal_flags(monkeypatch):

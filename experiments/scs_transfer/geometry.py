@@ -22,6 +22,7 @@ MAPS = (
     ("SCS", 2, "held_out"), ("SCS", 9, "held_out"),
     ("SXS", 0, "sxs"), ("SXS", 1, "sxs"),
 )
+STRAIGHT_MAPS = ("S", "SSS")
 _BOUNDARY_EPS_M = 1.0e-6
 
 
@@ -114,7 +115,7 @@ class RouteGeometry:
             raise ValueError("The supplied reference path does not start at the reset lane")
         turn_indices = [index for index, md in enumerate(path.metadata) if md.lane_type == "CircularLane"]
         map_name = raw.config["map"]
-        expected_turn_count = 0 if map_name == "SSS" else 1
+        expected_turn_count = 0 if map_name in STRAIGHT_MAPS else 1
         if len(turn_indices) != expected_turn_count:
             raise ValueError(f"Expected {expected_turn_count} target curves in {map_name}, found {len(turn_indices)}")
         turn_index = turn_indices[0] if turn_indices else None

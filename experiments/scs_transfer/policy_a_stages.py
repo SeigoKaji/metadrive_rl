@@ -7,34 +7,39 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import fcntl
-from hashlib import sha256
+from hashlib import file_digest, sha256
+from html import escape
 import json
+from os.path import relpath
 from pathlib import Path
 import subprocess
 import sys
 import tomllib
 
 from lookahead_learning.checkpoint import resolve_lookahead_config
+from input_attribution.reporting import _write_text
 from project_paths import OUTPUT_DIR
 
 from .report_assets import write_csv
 from .round8_settings import REQUESTED_TIMESTEPS
 from .run_policy_a import (
-    PARTICIPANT_COLLISION_KEYS, RECIPE, RECIPE_TRIAL_D, RECIPES, SCENES, _profile, current_lane_progress,
-    default_output, run_directory,
+    DEFAULT_STATIC_MAP, PARTICIPANT_COLLISION_KEYS, RECIPE, RECIPE_TRIAL_D, RECIPES, STATIC_GIF_NAME, STATIC_MAPS,
+    _profile, current_lane_progress, default_output, run_directory, scene_spec,
 )
 
 
 TURN_COHORTS = (("X-R", "X-L"), ("C-1", "C-5", "C-10"))
 TURN_SCENES = tuple(scene for cohort in TURN_COHORTS for scene in cohort)
 PARTICIPANT_SCENES = ("01", "02", "07")
-STATIC_STUDY_OUTPUT = OUTPUT_DIR / "policy_a_static_d_010207"
+STATIC_STUDY_OUTPUT = OUTPUT_DIR / "policy_a_static_s_010207"
+LEGACY_STATIC_STUDY_OUTPUT = OUTPUT_DIR / "policy_a_static_d_010207"
 DEFAULT_JOBS = 4
 PASS = "turn_passed_in_target_lane"
 
 
 def _run(root: Path, scene: str, *, recipe: str = RECIPE, smoke: bool = False,
-         participant_collision_penalty: float | None = None) -> None:
+         participant_collision_penalty: float | None = None, static_map: str = DEFAULT_STATIC_MAP,
+         evaluate_only: bool = False) -> None:
     command = [
         sys.executable, "-B", "-m", "experiments.scs_transfer.run_policy_a",
         "--output-root", str(root), "--recipe", recipe, "--scene", scene, "--resume",
@@ -43,6 +48,10 @@ def _run(root: Path, scene: str, *, recipe: str = RECIPE, smoke: bool = False,
         command.append("--smoke")
     if participant_collision_penalty is not None:
         command.extend(["--participant-collision-penalty", str(participant_collision_penalty)])
+    if static_map != DEFAULT_STATIC_MAP:
+        command.extend(["--static-map", static_map])
+    if evaluate_only:
+        command.append("--evaluate-only")
     subprocess.run(command, check=True)
 
 
@@ -56,13 +65,13 @@ def _summary_path(root: Path, stage: int, recipe: str) -> Path:
 
 
 def _result(root: Path, scene: str, *, recipe: str = RECIPE, smoke: bool = False,
-            participant_collision_penalty: float | None = None) -> dict:
+            participant_collision_penalty: float | None = None, static_map: str = DEFAULT_STATIC_MAP) -> dict:
     path = _evaluation_path(root, scene, recipe=recipe, smoke=smoke)
     directory = path.parent
     if not path.is_file():
         raise FileNotFoundError(f"{path}: missing completed evaluation")
     result = json.loads(path.read_text(encoding="utf-8"))
-    spec = SCENES[scene]
+    spec = scene_spec(scene, static_map)
     plan = RECIPES[recipe]
     actual_scene = (result["map_name"], result["map_seed"], result["participant_scene"])
     environment = result["environment"]
@@ -131,22 +140,52 @@ def _result(root: Path, scene: str, *, recipe: str = RECIPE, smoke: bool = False
     return {**result, "source": str(path)}
 
 
+def _has_static_gif(result: dict, directory: Path) -> bool:
+    if result.get("gif") != STATIC_GIF_NAME:
+        return False
+    metadata = result.get("gif_metadata")
+    if not isinstance(metadata, dict) or metadata.get("correspondence") != "verified":
+        return False
+    gif_path = directory / STATIC_GIF_NAME
+    if not gif_path.is_file():
+        return False
+    try:
+        with gif_path.open("rb") as stream:
+            return file_digest(stream, "sha256").hexdigest() == metadata.get("sha256")
+    except FileNotFoundError:
+        return False
+
+
 def _cohort_results(
     root: Path, scenes: tuple[str, ...], *, train: bool, jobs: int, passed: Callable[[dict], bool], recipe: str,
     smoke: bool = False, stop_on_nonpass: bool = True, participant_collision_penalty: float | None = None,
+    static_map: str = DEFAULT_STATIC_MAP, evaluate_only: bool = False, require_gif: bool = False,
 ) -> Iterator[tuple[dict, bool]]:
-    run_options = {"recipe": recipe, "smoke": smoke}
+    result_options = {"recipe": recipe, "smoke": smoke}
     if participant_collision_penalty is not None:
-        run_options["participant_collision_penalty"] = participant_collision_penalty
+        result_options["participant_collision_penalty"] = participant_collision_penalty
+    if static_map != DEFAULT_STATIC_MAP:
+        result_options["static_map"] = static_map
+    run_options = dict(result_options)
+    if evaluate_only:
+        run_options["evaluate_only"] = True
     pending = deque()
     errors = {}
     failed = False
     for scene in scenes:
-        if not _evaluation_path(root, scene, recipe=recipe, smoke=smoke).is_file():
+        path = _evaluation_path(root, scene, recipe=recipe, smoke=smoke)
+        if not path.is_file():
             pending.append(scene)
             continue
         try:
-            result = _result(root, scene, **run_options)
+            result = _result(root, scene, **result_options)
+            if require_gif and not _has_static_gif(result, path.parent):
+                # The cached evaluation has already been checked against its
+                # completed model. Repair media even if the drive failed a gate.
+                _run(root, scene, **{**run_options, "evaluate_only": True})
+                result = _result(root, scene, **result_options)
+                if not _has_static_gif(result, path.parent):
+                    raise ValueError(f"{path.parent}: missing or invalid evaluation GIF")
             accepted = passed(result)
         except Exception as exc:
             errors[scene] = exc
@@ -176,7 +215,10 @@ def _cohort_results(
                 scene = active.pop(future)
                 try:
                     future.result()
-                    result = _result(root, scene, **run_options)
+                    result = _result(root, scene, **result_options)
+                    directory = _evaluation_path(root, scene, recipe=recipe, smoke=smoke).parent
+                    if require_gif and not _has_static_gif(result, directory):
+                        raise ValueError(f"{directory}: missing or invalid evaluation GIF")
                     accepted = passed(result)
                 except Exception as exc:
                     # Let the other launched scenes finish, and keep their evaluations.
@@ -220,9 +262,9 @@ def _participants_passed(result: dict) -> bool:
     return result["outcome"] == "passed_and_reached_goal"
 
 
-def _participant_row(result: dict) -> dict:
+def _participant_row(result: dict, summary: Path, evaluation_directory: Path) -> dict:
     row = {key: result[key] for key in (
-        "scene_id", "map_seed", "recipe", "outcome", "termination_reason", "goal_reached",
+        "scene_id", "map_name", "map_seed", "recipe", "outcome", "termination_reason", "goal_reached",
         "passed_all_participants", "success", "arrival_lane", "wrong_lane_arrival",
         "minimum_clearance_m", "stopped_before_participant_timeout", "stop_duration_s",
         "crash_vehicle", "crash_human", "out_of_road", "episode_length", "actual_training_transitions", "source",
@@ -233,42 +275,95 @@ def _participant_row(result: dict) -> dict:
     row["passed_in_start_lane"] = result.get("passed_in_start_lane")
     pass_lane_index = result["participants"][0].get("pass_lane_index") if result["scene_id"] == "02" else None
     row["pass_lane"] = pass_lane_index[-1] if pass_lane_index else None
+    if result.get("gif") == STATIC_GIF_NAME:
+        row["gif"] = Path(relpath(evaluation_directory / STATIC_GIF_NAME, start=summary.parent)).as_posix()
     return row
 
 
-def first_failed_participant_scene(root: Path, *, jobs: int = DEFAULT_JOBS, recipe: str = RECIPE) -> str | None:
+def first_failed_participant_scene(root: Path, *, jobs: int = DEFAULT_JOBS, recipe: str = RECIPE,
+                                   static_map: str = DEFAULT_STATIC_MAP) -> str | None:
     rows = {}
     failed = set()
     summary = _summary_path(root, 2, recipe)
     for result, accepted in _cohort_results(
         root, PARTICIPANT_SCENES, train=True, jobs=jobs, passed=_participants_passed, recipe=recipe,
+        static_map=static_map, require_gif=True,
     ):
         scene = result["scene_id"]
-        rows[scene] = _participant_row(result)
+        directory = _evaluation_path(root, scene, recipe=recipe).parent
+        rows[scene] = _participant_row(result, summary, directory)
         write_csv(summary, [rows[label] for label in PARTICIPANT_SCENES if label in rows], ())
         if not accepted:
             failed.add(scene)
     return next((scene for scene in PARTICIPANT_SCENES if scene in failed), None)
 
 
+def _write_static_gallery(path: Path, rows: list[dict], *, static_map: str, smoke: bool) -> None:
+    labels = {"01": "停止車1台", "02": "歩行者1人", "07": "停止車2台"}
+    outcomes = {
+        "success": "ゴール到達",
+        "wrong_lane_arrival": "別車線で到達",
+        "crash_vehicle": "車両と衝突",
+        "crash_human": "歩行者と衝突",
+        "out_of_road": "道路外",
+        "max_step_truncation": "時間切れ",
+        "time_limit_truncation": "時間切れ",
+        "stopped_before_participant_timeout": "参加者の手前で停止",
+    }
+    budget = "短い動作確認" if smoke else "本学習"
+    title = f"静止参加者の評価・地図 {static_map}・{budget}"
+    cards = []
+    for row in rows:
+        scene = row["scene_id"]
+        label = f"{scene} {labels[scene]}"
+        gif = escape(row["gif"])
+        reason = row["outcome"] if row["stopped_before_participant_timeout"] else row["termination_reason"]
+        outcome = escape(outcomes.get(reason, reason))
+        clearance = row["minimum_clearance_m"]
+        clearance_text = f"{clearance:.2f} m" if clearance is not None else "未計測"
+        cards.append(
+            f'<section><h2>{label}</h2><p>{outcome} ・ 最小間隔 {clearance_text}'
+            f' ・ <a href="{scene}/evaluation.json">評価記録</a></p>'
+            f'<a href="{gif}"><img src="{gif}" alt="{label}の評価走行" loading="lazy"></a></section>'
+        )
+    _write_text(path, f"""<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title}</title>
+<style>
+body{{margin:2rem auto;padding:0 1rem;max-width:1120px;font:1rem/1.5 system-ui,sans-serif;color:#202935}}
+section{{margin:2rem 0}}img{{display:block;max-width:100%;height:auto;border:1px solid #d0d6de}}
+</style>
+<h1>{title}</h1>
+<p>シード0。学習に使ったシーンで最終モデルを評価。<a href="static_evaluations.csv">評価一覧のCSV</a></p>
+{"".join(cards)}
+</html>
+""")
+
+
 def run_static_study(root: Path, *, smoke: bool, jobs: int = DEFAULT_JOBS,
-                     participant_collision_penalty: float | None = None) -> Path:
+                     participant_collision_penalty: float | None = None, static_map: str = DEFAULT_STATIC_MAP,
+                     evaluate_only: bool = False) -> Path:
     recipe = RECIPE_TRIAL_D
     penalty_options = {} if participant_collision_penalty is None else {
         "participant_collision_penalty": participant_collision_penalty,
     }
-    if not smoke:
+    if not smoke and not evaluate_only:
         for scene in PARTICIPANT_SCENES:
-            _result(root, scene, recipe=recipe, smoke=True, **penalty_options)
+            _result(root, scene, recipe=recipe, smoke=True, static_map=static_map, **penalty_options)
 
     summary = root / ("smoke" if smoke else "full") / recipe / "static_evaluations.csv"
     rows = {}
     for result, _ in _cohort_results(
         root, PARTICIPANT_SCENES, train=True, jobs=jobs, passed=_participants_passed,
-        recipe=recipe, smoke=smoke, stop_on_nonpass=False, **penalty_options,
+        recipe=recipe, smoke=smoke, stop_on_nonpass=False, static_map=static_map, evaluate_only=evaluate_only,
+        require_gif=True, **penalty_options,
     ):
-        rows[result["scene_id"]] = _participant_row(result)
+        scene = result["scene_id"]
+        directory = _evaluation_path(root, scene, recipe=recipe, smoke=smoke).parent
+        rows[scene] = _participant_row(result, summary, directory)
         write_csv(summary, [rows[scene] for scene in PARTICIPANT_SCENES if scene in rows], ())
+    _write_static_gallery(summary.with_name("index.html"), [rows[scene] for scene in PARTICIPANT_SCENES],
+                          static_map=static_map, smoke=smoke)
     return summary
 
 
@@ -284,15 +379,26 @@ def main() -> None:
     parser.add_argument("--output-root", type=Path)
     parser.add_argument("--participant-collision-penalty", type=float,
                         help="Terminal penalty magnitude for the participant in each static scene")
+    parser.add_argument("--static-map", choices=STATIC_MAPS,
+                        help=f"Map for the static scenes (default: {DEFAULT_STATIC_MAP})")
+    parser.add_argument("--evaluate-only", action="store_true",
+                        help="Evaluate completed static runs without training")
     args = parser.parse_args()
     if args.participant_collision_penalty is not None and not args.static_study:
         parser.error("--participant-collision-penalty requires --static-study")
     if args.smoke and not args.static_study:
         parser.error("--smoke requires --static-study")
+    if args.evaluate_only and not args.static_study:
+        parser.error("--evaluate-only requires --static-study")
+    if args.static_map is not None and args.stage == 1:
+        parser.error("--static-map requires --static-study or --stage 2")
     if args.static_study and args.recipe not in (None, RECIPE_TRIAL_D):
         parser.error(f"--static-study requires {RECIPE_TRIAL_D}")
     recipe = RECIPE_TRIAL_D if args.static_study else args.recipe or RECIPE
-    default_root = STATIC_STUDY_OUTPUT if args.static_study else default_output(recipe)
+    static_map = args.static_map or DEFAULT_STATIC_MAP
+    default_root = default_output(recipe)
+    if args.static_study:
+        default_root = STATIC_STUDY_OUTPUT if static_map == DEFAULT_STATIC_MAP else LEGACY_STATIC_STUDY_OUTPUT
     if args.participant_collision_penalty is not None:
         default_root /= f"participant_collision_penalty_{args.participant_collision_penalty!r}"
     root = (args.output_root or default_root).resolve()
@@ -303,8 +409,9 @@ def main() -> None:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             if args.static_study:
                 summary = run_static_study(root, smoke=args.smoke, jobs=args.jobs,
-                                           participant_collision_penalty=args.participant_collision_penalty)
-                print(f"Completed static study with {recipe}. See {summary}.", flush=True)
+                                           participant_collision_penalty=args.participant_collision_penalty,
+                                           static_map=static_map, evaluate_only=args.evaluate_only)
+                print(f"Completed static study with {recipe}. See {summary.with_name('index.html')}.", flush=True)
                 return
             failed = first_failed_turn(root, train=args.stage == 1, jobs=args.jobs, recipe=recipe)
             if failed is not None:
@@ -312,7 +419,7 @@ def main() -> None:
                 parser.exit(1, f"{failed} did not pass the turn in the target lane. See {summary}.\n")
             print(f"All five turns passed with {recipe}.", flush=True)
             if args.stage == 2:
-                failed = first_failed_participant_scene(root, jobs=args.jobs, recipe=recipe)
+                failed = first_failed_participant_scene(root, jobs=args.jobs, recipe=recipe, static_map=static_map)
                 if failed is not None:
                     summary = _summary_path(root, 2, recipe).relative_to(root)
                     parser.exit(1, f"{failed} did not pass all participants and reach the goal. See {summary}.\n")

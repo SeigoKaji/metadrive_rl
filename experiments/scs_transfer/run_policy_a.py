@@ -78,10 +78,14 @@ class Scene:
     participant_scene: str | None = None
 
 
+STATIC_MAPS = ("S", "SSS")
+DEFAULT_STATIC_MAP = STATIC_MAPS[0]
+STATIC_GIF_NAME = "episode.gif"
+
 SCENES = {
     **{f"C-{seed}": Scene("C", seed) for seed in (1, 5, 10)},
     **{direction: Scene("X", seed) for direction, seed in MAP_SEEDS.items()},
-    **{scene: Scene("SSS", 0, scene) for scene in ("01", "02", "07")},
+    **{scene: Scene(DEFAULT_STATIC_MAP, 0, scene) for scene in ("01", "02", "07")},
 }
 
 PARTICIPANT_COLLISION_KEYS = {
@@ -89,6 +93,15 @@ PARTICIPANT_COLLISION_KEYS = {
     "02": "crash_human_penalty",
     "07": "crash_vehicle_penalty",
 }
+
+
+def scene_spec(scene_id: str, static_map: str = DEFAULT_STATIC_MAP) -> Scene:
+    scene = SCENES[scene_id]
+    if scene.participant_scene is None:
+        return scene
+    if static_map not in STATIC_MAPS:
+        raise ValueError(f"{scene_id}: expected a static map from {STATIC_MAPS}, got {static_map}")
+    return replace(scene, map_name=static_map)
 
 
 def default_output(recipe: str = RECIPE) -> Path:
@@ -162,7 +175,7 @@ def run_directory(output: Path, scene_id: str, smoke: bool, recipe: str = RECIPE
 def _check_config(config: dict, condition: Condition, smoke: bool, profile_sha256: str, recipe: str = RECIPE) -> None:
     from .environment import base_selection
 
-    scene = SCENES[condition.id]
+    scene = scene_spec(condition.id, condition.map_name)
     plan = RECIPES[recipe]
     profile = base_selection().profile
     training = profile.training_config
@@ -225,7 +238,7 @@ def current_lane_progress(environment: dict) -> bool:
 
 def _train(
     run_root: Path, condition: Condition, smoke: bool, resume: bool, profile_sha256: str, options: dict,
-    recipe: str = RECIPE,
+    recipe: str = RECIPE, *, evaluate_only: bool = False,
 ) -> TrainingRun:
     from .train import TrainingRun, _read_json, _weights_sha256, _write_json
 
@@ -294,11 +307,15 @@ def _train(
         raise ValueError(f"{condition.id}: training rollout budget differs from the {recipe} plan")
     if run.config_path.exists():
         _check_config(_read_json(run.config_path), condition, smoke, profile_sha256, recipe)
-    run.run()
+    if not evaluate_only:
+        run.run()
     return run
 
 
-def _evaluate(run: TrainingRun, smoke: bool, profile_sha256: str, options: dict, recipe: str = RECIPE) -> dict:
+def _evaluate(
+    run: TrainingRun, smoke: bool, profile_sha256: str, options: dict, recipe: str = RECIPE, *,
+    gif_path: Path | None = None,
+) -> dict:
     from stable_baselines3 import PPO
     from stable_baselines3.common.utils import set_random_seed
 
@@ -309,7 +326,7 @@ def _evaluate(run: TrainingRun, smoke: bool, profile_sha256: str, options: dict,
     from .train import _read_json, _sha256_file
 
     condition = run.condition
-    scene = SCENES[condition.id]
+    scene = scene_spec(condition.id, condition.map_name)
     plan = RECIPES[recipe]
     checkpoints = list(plan.checkpoints(smoke))
     config = _read_json(run.config_path)
@@ -332,7 +349,11 @@ def _evaluate(run: TrainingRun, smoke: bool, profile_sha256: str, options: dict,
 
     environment_args = (scene.map_name, (scene.map_seed,), SPAWN_SPEED_KMH)
     evaluation_config = env_description(*environment_args, **options)
-    if evaluation_config != config["environment"]:
+    saved_environment = config["environment"]
+    # A copied run can have a different profile location. The digest and every
+    # effective field still have to match.
+    evaluation_source = {**evaluation_config["source"], "path": saved_environment["source"]["path"]}
+    if {**evaluation_config, "source": evaluation_source} != saved_environment:
         raise ValueError(f"{run.run_dir}: effective evaluation and training environments differ")
 
     model = PPO.load(run.final_model, device="cpu")
@@ -345,7 +366,7 @@ def _evaluate(run: TrainingRun, smoke: bool, profile_sha256: str, options: dict,
     with closing(make_env(*environment_args, **options)) as env:
         if model.observation_space != env.observation_space or model.action_space != env.action_space:
             raise ValueError(f"{run.final_model}: model and evaluation environment use different spaces")
-        result = evaluate_policy_a(model, env, seed=scene.map_seed)
+        result = evaluate_policy_a(model, env, seed=scene.map_seed, gif_path=gif_path)
     return {
         **result,
         **asdict(scene),
@@ -353,7 +374,7 @@ def _evaluate(run: TrainingRun, smoke: bool, profile_sha256: str, options: dict,
         "recipe": recipe,
         "smoke": smoke,
         "evaluation_rl_seed": EVALUATION_SEED,
-        "environment": evaluation_config,
+        "environment": saved_environment,
         "training_config_sha256": _sha256_file(run.config_path),
         "model_sha256": summary["model_sha256"],
         "actual_training_transitions": checkpoints[-1],
@@ -373,11 +394,17 @@ def main() -> None:
     )
     parser.add_argument("--smoke", action="store_true", help="Train two short rollouts, then evaluate one full episode")
     parser.add_argument("--resume", action="store_true", help="Reuse checkpoints from the same saved run")
+    parser.add_argument("--static-map", choices=STATIC_MAPS,
+                        help=f"Map for scenes 01, 02, and 07 (default: {DEFAULT_STATIC_MAP})")
+    parser.add_argument("--evaluate-only", action="store_true", help="Evaluate a completed run without training")
     args = parser.parse_args()
+    scene = scene_spec(args.scene, args.static_map or DEFAULT_STATIC_MAP)
+    if args.static_map is not None and scene.participant_scene is None:
+        parser.error("--static-map requires a static participant scene")
     try:
         profile_content = _profile(
             args.smoke, args.recipe,
-            participant_scene=SCENES[args.scene].participant_scene,
+            participant_scene=scene.participant_scene,
             participant_collision_penalty=args.participant_collision_penalty,
         )
     except ValueError as error:
@@ -385,14 +412,18 @@ def main() -> None:
     output_root = args.output_root
     if output_root is None:
         output_root = default_output(args.recipe)
+        if scene.participant_scene is not None and scene.map_name == DEFAULT_STATIC_MAP:
+            output_root /= "static_s"
         if args.participant_collision_penalty is not None:
             output_root /= f"participant_collision_penalty_{args.participant_collision_penalty!r}"
     root = run_directory(output_root, args.scene, args.smoke, args.recipe)
     if root.resolve() != root:
         parser.error("Run directories must stay inside the output root")
+    path = root / "run_plan.json"
+    if args.evaluate_only and not path.is_file():
+        parser.error(f"--evaluate-only requires a saved run: {path}")
     root.mkdir(parents=True, exist_ok=True)
     profile_sha256 = sha256(profile_content).hexdigest()
-    scene = SCENES[args.scene]
     plan = RECIPES[args.recipe]
     options = {**environment_options(args.recipe), "participant_scene": scene.participant_scene}
     with (root / ".run.lock").open("a") as lock:
@@ -416,15 +447,16 @@ def main() -> None:
             "rl_seed": RL_SEED, "spawn_speed_kmh": SPAWN_SPEED_KMH, "profile_sha256": profile_sha256,
             "checkpoints": list(plan.checkpoints(args.smoke)), "environment_options": options,
         }
-        path = root / "run_plan.json"
         if path.exists() and _read_json(path) != contract:
-            raise ValueError(f"{path}: saved plan differs from the requested run")
+            raise ValueError(f"{path}: saved plan differs from the requested run. Select the original settings or a new --output-root.")
         if not path.exists():
             _write_json(path, contract)
 
         condition = Condition(args.scene, scene.map_name, (scene.map_seed,), SPAWN_SPEED_KMH, REQUESTED_TIMESTEPS)
-        run = _train(root, condition, args.smoke, args.resume, profile_sha256, options, args.recipe)
-        result = _evaluate(run, args.smoke, profile_sha256, options, args.recipe)
+        run = _train(root, condition, args.smoke, args.resume, profile_sha256, options, args.recipe,
+                     evaluate_only=args.evaluate_only)
+        gif_path = root / STATIC_GIF_NAME if scene.participant_scene is not None else None
+        result = _evaluate(run, args.smoke, profile_sha256, options, args.recipe, gif_path=gif_path)
         evaluation_path = root / "evaluation.json"
         _write_json(evaluation_path, result)
         print(f"{args.scene} passed={result['passed']} goal={result['goal_reached']} "

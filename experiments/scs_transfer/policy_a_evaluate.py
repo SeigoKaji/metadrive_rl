@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager, nullcontext
 import math
 from itertools import groupby
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -272,8 +273,8 @@ def _motion_metrics(rows: list[Row], dt: float) -> Row:
     }
 
 
-def evaluate_policy_a(model, env, *, seed: int, max_steps: int | None = None) -> Row:
-    """Evaluate one deterministic episode and retain the sampled state evidence."""
+def evaluate_policy_a(model, env, *, seed: int, max_steps: int | None = None, gif_path: Path | None = None) -> Row:
+    """Evaluate one deterministic episode, optionally recording that same drive to GIF."""
     if max_steps is not None and (type(max_steps) is not int or max_steps <= 0):
         raise ValueError("max_steps must be a positive integer or None")
     observation, info = env.reset(seed=seed)
@@ -309,7 +310,12 @@ def evaluate_policy_a(model, env, *, seed: int, max_steps: int | None = None) ->
 
         physics_observer = _observe_physics_ticks(raw.engine, observe_tick)
 
-    with physics_observer:
+    recording = nullcontext()
+    if gif_path is not None:
+        from .policy_a_visuals import record_policy_a
+
+        recording = record_policy_a(raw, geometry, rows[0], gif_path)
+    with recording as frames, physics_observer:
         while True:
             action, _ = model.predict(observation, deterministic=True)
             observation, reward, terminated, truncated, info = env.step(action)
@@ -326,8 +332,16 @@ def evaluate_policy_a(model, env, *, seed: int, max_steps: int | None = None) ->
                     row["ego_fully_in_start_lane_through_step"] = all(full_lane_this_step) and row["ego_fully_in_start_lane"]
                     full_lane_this_step.clear()
             rows.append(row)
-            if terminated or truncated or row["step"] == max_steps:
+            ended = terminated or truncated or row["step"] == max_steps
+            if frames is not None:
+                terminal_reason = (
+                    _termination_reason(row, truncate_as_terminate=bool(raw.config["truncate_as_terminate"]))
+                    if ended else None
+                )
+                frames.capture_step(row, action, info, terminal_reason=terminal_reason)
+            if ended:
                 break
+        media = frames.publish(gif_path, dt) if frames is not None else {}
 
     final = rows[-1]
     reason = _termination_reason(final, truncate_as_terminate=bool(raw.config["truncate_as_terminate"]))
@@ -393,5 +407,5 @@ def evaluate_policy_a(model, env, *, seed: int, max_steps: int | None = None) ->
                                         "physics/control sample through the first passing control sample.",
             } if raw.participant_scene == "02" else {}),
         },
-        **curve, **static, **_motion_metrics(rows, dt), "step_trace": rows,
+        **curve, **static, **_motion_metrics(rows, dt), "step_trace": rows, **media,
     }
