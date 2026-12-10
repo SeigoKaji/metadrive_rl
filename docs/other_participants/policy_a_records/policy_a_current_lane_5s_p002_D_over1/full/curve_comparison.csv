@@ -1,0 +1,7 @@
+﻿scene,map_seed,training_seed,overspeed_coefficient,steps_trained,entry_step,exit_step,entry_speed_kmh,target_at_entry_kmh,first_departure_step,passed_exit,passed_in_target_lane,goal_reached,correct_lane_goal,arrival_lane,end_reason,evaluation_steps,max_progress_m,low_speed_stop_s,total_reward,training_s,policy_match_updates,first_different_policy_at_step,identical_actions,identical_trajectory,reward_steps_different_on_same_drive
+C-1,1,0,0.5,622592,65,,48.584673276108774,26.112455524061573,,False,False,False,False,,out_of_road,92,89.06739239199987,0.0,-145.99424920340118,995.1288635229976,19,,True,True,40
+C-1,1,0,1.0,622592,65,,48.584673276108774,26.112455524061573,,False,False,False,False,,out_of_road,92,89.06739239199987,0.0,-146.80878078324858,1003.3729574479985,19,,True,True,40
+C-5,5,0,0.5,622592,85,130,34.31926993945381,18.799753325447018,,True,True,False,False,,out_of_road,152,127.4487540191646,0.0,-102.63498575904278,997.9302151449992,19,,True,True,57
+C-5,5,0,1.0,622592,85,130,34.31926993945381,18.799753325447018,,True,True,False,False,,out_of_road,152,127.4487540191646,0.0,-103.55908195509234,999.0949505669996,19,,True,True,57
+C-10,10,0,0.5,622592,,,,,,False,False,False,False,,max_step_truncation,500,12.710607528686523,44.900000000000006,15.884269250038292,994.0023088329981,19,,True,True,0
+C-10,10,0,1.0,622592,,,,,,False,False,False,False,,max_step_truncation,500,12.710607528686523,44.900000000000006,15.884269250038292,998.7698959640002,19,,True,True,0

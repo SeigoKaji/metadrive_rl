@@ -2,6 +2,8 @@
 
 MetaDrive 環境を Stable-Baselines3 の PPO で学習・評価するためのプロジェクトです。学習・評価などの Python コマンドは、この README があるプロジェクトルートで実行します。 `configs/official.toml` は、MetaDrive公式の Stable-Baselines3 サンプル相当の例です。
 
+[方針A・試験Dの走行GIF一覧](docs/other_participants/policy_a_gifs/README.md) で、交差点の右折・左折とカーブ3件を、速度超過の追加係数0.5と1.0で見比べられます。
+
 [交差点の走行実験ダッシュボード](docs/experiment_dashboard.html) はブラウザーで直接開けます。Codexは交差点の学習・評価を終えるたびに、試した条件と結果をこのHTMLに追記します。
 
 報酬の優先度と実験結果は[報酬の比較表](docs/MetaDrive_4手法比較_改善施策と実験履歴.html)に、4手法の比較と全施策は[実験履歴](docs/MetaDrive_4手法比較_改善施策と実験履歴.md)にまとめています。

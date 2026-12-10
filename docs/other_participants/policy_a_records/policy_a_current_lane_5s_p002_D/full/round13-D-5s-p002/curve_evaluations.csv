@@ -1,0 +1,4 @@
+﻿scene,map_seed,map_name,coefficient,trial,entry_step,exit_step,first_lane_departure_step,passed_in_target_lane,passed_exit,goal_reached,arrival_lane,start_lane,success,termination,end_step,entry_kmh,target_entry_kmh,max_progress_m,stop_s,train_sec,elapsed_transitions
+C-1,1,C,0.5,D,65,,,False,False,False,,0,False,out_of_road,92,48.584673276108774,26.112455524061573,89.06739239199987,0.0,995.1288635229976,622592
+C-5,5,C,0.5,D,85,130,,True,True,False,,0,False,out_of_road,152,34.31926993945381,18.799753325447018,127.4487540191646,0.0,997.9302151449992,622592
+C-10,10,C,0.5,D,,,,False,False,False,,0,False,max_step_truncation,500,,,12.710607528686523,44.900000000000006,994.0023088329981,622592

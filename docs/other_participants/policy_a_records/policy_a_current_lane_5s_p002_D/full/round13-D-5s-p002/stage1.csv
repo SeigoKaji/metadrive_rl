@@ -1,0 +1,3 @@
+﻿scene_id,map_seed,recipe,turn_passed_in_target_lane,goal_reached,termination_reason,actual_training_transitions,source
+X-R,0,round13-D-5s-p002,False,True,wrong_lane_arrival,622592,/home/seigo/workspace/metadrive_rl/metadrive-rl/outputs/policy_a_current_lane_5s_p002_D/full/round13-D-5s-p002/X-R/evaluation.json
+X-L,5,round13-D-5s-p002,False,True,wrong_lane_arrival,622592,/home/seigo/workspace/metadrive_rl/metadrive-rl/outputs/policy_a_current_lane_5s_p002_D/full/round13-D-5s-p002/X-L/evaluation.json

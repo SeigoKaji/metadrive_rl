@@ -1,0 +1,6 @@
+scene,update,steps,turn_entered,turn_passed,turn_passed_in_target_lane,turn_entry_step,turn_exit_step,goal_reached,termination_reason,episode_length,maximum_route_progress_m,stop_duration_s
+X-R,9,147456,True,False,False,77,,False,out_of_road,100,60.22676814531097,0.0
+X-R,18,294912,True,False,False,70,,False,out_of_road,93,59.14482339953493,0.0
+X-R,27,442368,True,False,False,69,,False,out_of_road,94,58.21359909294906,0.0
+X-R,36,589824,False,False,False,,,False,out_of_road,60,22.698471069335938,0.0
+X-R,37,606208,True,False,False,85,,False,max_step_truncation,500,57.380210575499234,38.1

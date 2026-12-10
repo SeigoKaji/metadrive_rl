@@ -1,0 +1,5 @@
+﻿recipe,scene,coefficient,kept,exited,goal,correct_lane_goal,arrival_lane,start_lane,entry,exit,first_departure,entry_kmh,target_kmh,mean_abs_turn_offset_m,end,steps,elapsed_min
+round13-D-5s-p002,X-R,0.5,False,True,True,False,1,2,94,119,103,27.84629431349075,10.182337649086286,2.3279612635286546,wrong_lane_arrival,184,19.38817682224999
+round13-D-5s-p002,X-L,0.5,False,True,True,False,1,0,85,125,96,32.4827957468319,14.57888884654794,2.3273136937756806,wrong_lane_arrival,204,19.14668847836665
+round13-D-5s-p002-over1,X-R,1.0,False,True,True,False,1,2,94,119,103,27.84629431349075,10.182337649086286,2.3279612635286546,wrong_lane_arrival,184,12.595500302566627
+round13-D-5s-p002-over1,X-L,1.0,False,True,True,False,1,0,85,125,96,32.4827957468319,14.57888884654794,2.3273136937756806,wrong_lane_arrival,204,12.537482345066685

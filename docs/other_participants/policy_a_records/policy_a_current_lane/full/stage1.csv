@@ -1,0 +1,3 @@
+﻿scene_id,map_seed,recipe,turn_passed_in_target_lane,goal_reached,termination_reason,actual_training_transitions,source
+X-R,0,round13-base,False,False,max_step_truncation,606208,/home/seigo/workspace/metadrive_rl/metadrive-rl/outputs/policy_a_current_lane/full/round13-base/X-R/evaluation.json
+X-L,5,round13-base,False,False,max_step_truncation,606208,/home/seigo/workspace/metadrive_rl/metadrive-rl/outputs/policy_a_current_lane/full/round13-base/X-L/evaluation.json

@@ -10,7 +10,7 @@
 | seed 5・左カーブ | 8.5秒で進入し、13.0秒で指定車線のまま出口を通過した。15.2秒で道路外へ出た | 57 / 152 | −102.63 → −103.56点 |
 | seed 10・左カーブ | 入口手前で停止した。最後の44.9秒間は車速1 km/h未満で、50.0秒で時間切れになった | 0 / 500 | 15.88 → 15.88点 |
 
-同じ地図seedのモデルを同じ更新時点で比べると、3シーン×19更新すべてで方策パラメータがバイト単位で一致した。学習時の実効設定で、両係数ともPPOは試験D、進捗報酬は現在車線基準で横ずれ係数ありと確認した。各シーンで変えた実験条件は速度超過の追加係数だけである。最終評価では全744操作で操作・座標・速度が一致した。[シーン別の比較CSV](../../outputs/policy_a_current_lane_5s_p002_D_over1/full/curve_comparison.csv)・[両係数の走行GIF](../../outputs/policy_a_current_lane_5s_p002_D/gifs/index.html)
+同じ地図seedのモデルを同じ更新時点で比べると、3シーン×19更新すべてで方策パラメータがバイト単位で一致した。学習時の実効設定で、両係数ともPPOは試験D、進捗報酬は現在車線基準で横ずれ係数ありと確認した。各シーンで変えた実験条件は速度超過の追加係数だけである。最終評価では全744操作で操作・座標・速度が一致した。[シーン別の比較CSV](policy_a_records/policy_a_current_lane_5s_p002_D_over1/full/curve_comparison.csv)・[両係数の走行GIF](policy_a_gifs/README.md)
 
 学習用環境にも最終評価の保存操作を入力して、係数の適用を確かめた。係数を1.0にするとseed 1の40操作とseed 5の57操作で速度超過の減点が増え、操作ごとの報酬は各係数の評価記録と一致した。実際の学習中に速度超過の追加減点が何回働いたかは、操作ごとの発動記録がないため未確認である。
 
@@ -25,7 +25,7 @@
 | 右折 X-R | 27.85 / 10.18 km/h | 2.328 m | 1（指定は2） |
 | 左折 X-L | 32.48 / 14.58 km/h | 2.327 m | 1（指定は0） |
 
-両係数とも物理的な出口通過は2/2、ゴール地点への到達は2/2、指定車線の維持と指定車線でのゴールは各0/2だった。これは各係数・各方向につき学習seed 0、最終モデルの決定論的評価1回の結果である。[Dの係数比較CSV](../../outputs/policy_a_current_lane_5s_p002_D_over1/full/intersection_comparison.csv)
+両係数とも物理的な出口通過は2/2、ゴール地点への到達は2/2、指定車線の維持と指定車線でのゴールは各0/2だった。これは各係数・各方向につき学習seed 0、最終モデルの決定論的評価1回の結果である。[Dの係数比較CSV](policy_a_records/policy_a_current_lane_5s_p002_D_over1/full/intersection_comparison.csv)
 
 **係数0.5で指定車線を保って単一カーブの出口を通れたのはseed 5の1件で、ゴール到達は0/3だった。** 各シーンで新規方策と空のAdamから622,592遷移を学習し、同じ地図・同じseedで最終モデルを決定論的に1回評価した。3本を並行して実行し、学習時間は各約16.6分だった。1操作は0.1秒である。
 
@@ -35,7 +35,7 @@
 | seed 5（左カーブ） | 34.3 / 18.8 km/h | 130操作目に通過 | 85操作目に進入。出口通過の2.2秒後、152操作目に道路外 |
 | seed 10（左カーブ） | 未進入 | 未通過 | 出発位置から最大12.71 m進んだ。最後の44.9秒間は車速1 km/h未満で、500操作目に時間切れ |
 
-係数0.5で指定車線を維持して出口を通れたのは、交差点を含む5シーンのうち1件である。停止車01・07の本学習は保留した。[係数0.5の走行GIF](../../outputs/policy_a_current_lane_5s_p002_D/gifs/index.html)・[カーブ3件の評価CSV](../../outputs/policy_a_current_lane_5s_p002_D/full/round13-D-5s-p002/curve_evaluations.csv)
+係数0.5で指定車線を維持して出口を通れたのは、交差点を含む5シーンのうち1件である。停止車01・07の本学習は保留した。[係数0.5の走行GIF](policy_a_gifs/README.md)・[カーブ3件の評価CSV](policy_a_records/policy_a_current_lane_5s_p002_D/full/round13-D-5s-p002/curve_evaluations.csv)
 
 ## 追加係数0.5でのPPO比較
 
@@ -62,7 +62,7 @@
 | D 右折 | 94 | 103 | 119 | 184で別車線に到達 | 1（指定は2） | 19.4分 |
 | D 左折 | 85 | 96 | 125 | 204で別車線に到達 | 1（指定は0） | 19.1分 |
 
-Aの左折は出発位置から経路に沿って最大8.01 m進み、最後の46.2秒間は車速1 km/h未満だった。Dの左右はゴール地点まで走ったものの、終了理由はどちらも `wrong_lane_arrival` で、環境の成功判定も失敗だった。試験A・Dの4本は各19個のチェックポイントと最終モデルを保存した。749テストと251サブテストが通った。[baseの段階判定CSV](../../outputs/policy_a_current_lane_5s_p002/full/round13-base-5s-p002/stage1.csv)・[Aの段階判定CSV](../../outputs/policy_a_current_lane_5s_p002_A/full/round13-A-5s-p002/stage1.csv)・[Dの段階判定CSV](../../outputs/policy_a_current_lane_5s_p002_D/full/round13-D-5s-p002/stage1.csv)
+Aの左折は出発位置から経路に沿って最大8.01 m進み、最後の46.2秒間は車速1 km/h未満だった。Dの左右はゴール地点まで走ったものの、終了理由はどちらも `wrong_lane_arrival` で、環境の成功判定も失敗だった。試験A・Dの4本は各19個のチェックポイントと最終モデルを保存した。749テストと251サブテストが通った。[baseの段階判定CSV](policy_a_records/policy_a_current_lane_5s_p002/full/round13-base-5s-p002/stage1.csv)・[Aの段階判定CSV](policy_a_records/policy_a_current_lane_5s_p002_A/full/round13-A-5s-p002/stage1.csv)・[Dの段階判定CSV](policy_a_records/policy_a_current_lane_5s_p002_D/full/round13-D-5s-p002/stage1.csv)
 
 ## 第3候補の本学習結果（5秒先、重み0.02、速度超過の追加係数1.0）
 
@@ -73,11 +73,11 @@ Aの左折は出発位置から経路に沿って最大8.01 m進み、最後の4
 | 右折 X-R seed 0 | 42.4 → 41.0 km/h | 10.2 km/h | 73 / 79操作目 | 90操作目に道路外。出口は未通過 | 38.8分 |
 | 左折 X-L seed 5 | 41.1 → 41.1 km/h | 14.6 km/h | 76 / 82操作目 | 105操作目に出口通過。125操作目に車線0でゴール | 38.3分 |
 
-左折は37回の更新すべてで第2候補と方策重みが一致し、最終評価で全操作と走行軌跡も一致した。右折の重みに初めて差が現れたのは第28回だった。両方向の第9・18・27・36回のモデルも同じシーンで各1回評価した。この8走行はすべて出口に届かず道路外へ出た。全728テストと251サブテストが通った。[段階1の判定CSV](../../outputs/policy_a_current_lane_5s_p002_over1/full/round13-base-5s-p002-over1/stage1.csv)・[右折の評価](../../outputs/policy_a_current_lane_5s_p002_over1/full/round13-base-5s-p002-over1/X-R/evaluation.json)・[左折の評価](../../outputs/policy_a_current_lane_5s_p002_over1/full/round13-base-5s-p002-over1/X-L/evaluation.json)・[全更新の重みの比較](../../outputs/policy_a_current_lane_5s_p002_over1/checkpoint_comparison.csv)
+左折は37回の更新すべてで第2候補と方策重みが一致し、最終評価で全操作と走行軌跡も一致した。右折の重みに初めて差が現れたのは第28回だった。両方向の第9・18・27・36回のモデルも同じシーンで各1回評価した。この8走行はすべて出口に届かず道路外へ出た。全728テストと251サブテストが通った。[段階1の判定CSV](policy_a_records/policy_a_current_lane_5s_p002_over1/full/round13-base-5s-p002-over1/stage1.csv)・[右折の評価](policy_a_records/policy_a_current_lane_5s_p002_over1/full/round13-base-5s-p002-over1/X-R/evaluation.json)・[左折の評価](policy_a_records/policy_a_current_lane_5s_p002_over1/full/round13-base-5s-p002-over1/X-L/evaluation.json)・[全更新の重みの比較](policy_a_records/policy_a_current_lane_5s_p002_over1/checkpoint_comparison.csv)
 
-**減点の確認**　第2候補の最終モデルの操作を2条件の学習環境にそのまま入力した。右折99操作と左折125操作のうち、速度超過への減点が適用されたのは合計87操作だった。この87操作では係数を上げると総報酬が式どおり下がった。他の操作の報酬は一致した。[操作ごとの報酬](../../outputs/policy_a_current_lane_5s_p002_over1/training_env_reward_replay.csv)
+**減点の確認**　第2候補の最終モデルの操作を2条件の学習環境にそのまま入力した。右折99操作と左折125操作のうち、速度超過への減点が適用されたのは合計87操作だった。この87操作では係数を上げると総報酬が式どおり下がった。他の操作の報酬は一致した。[操作ごとの報酬](policy_a_records/policy_a_current_lane_5s_p002_over1/training_env_reward_replay.csv)
 
-**第2候補の保存モデルによる補足評価**　操作を確率的に選び、左右各4回走らせた。地図seedは各方向で固定し、操作の乱数seedを0〜3とした。8走行すべてが時間切れになり、速度超過は非終端3,992操作中22操作だった。本学習中の速度超過頻度は未計測である。[確率的に操作を選んだ8走行と決定論的な2走行](../../outputs/policy_a_current_lane_5s_p002_over1/fixed_model_stochastic_evaluation.csv)
+**第2候補の保存モデルによる補足評価**　操作を確率的に選び、左右各4回走らせた。地図seedは各方向で固定し、操作の乱数seedを0〜3とした。8走行すべてが時間切れになり、速度超過は非終端3,992操作中22操作だった。本学習中の速度超過頻度は未計測である。[確率的に操作を選んだ8走行と決定論的な2走行](policy_a_records/policy_a_current_lane_5s_p002_over1/fixed_model_stochastic_evaluation.csv)
 
 ## 第2候補の本学習結果（5秒先、重み0.02）
 
@@ -88,9 +88,9 @@ Aの左折は出発位置から経路に沿って最大8.01 m進み、最後の4
 | 右折 X-R seed 0 | 72 | 42.4 / 10.2 | 77 | 未通過 | 99操作目に道路外 | 39.5分 |
 | 左折 X-L seed 5 | 76 | 41.1 / 14.6 | 82 | 105 | 125操作目に指定の車線0でゴール | 39.1分 |
 
-左折は一度隣の車線へ出た後、出口では指定車線中心から6.10 m離れていた。ゴールには車線0に戻って到達した。2件とも走行中の停止時間は0秒だった。[右折の評価記録](../../outputs/policy_a_current_lane_5s_p002/full/round13-base-5s-p002/X-R/evaluation.json)・[左折の評価記録](../../outputs/policy_a_current_lane_5s_p002/full/round13-base-5s-p002/X-L/evaluation.json)・[段階1の判定CSV](../../outputs/policy_a_current_lane_5s_p002/full/round13-base-5s-p002/stage1.csv)
+左折は一度隣の車線へ出た後、出口では指定車線中心から6.10 m離れていた。ゴールには車線0に戻って到達した。2件とも走行中の停止時間は0秒だった。[右折の評価記録](policy_a_records/policy_a_current_lane_5s_p002/full/round13-base-5s-p002/X-R/evaluation.json)・[左折の評価記録](policy_a_records/policy_a_current_lane_5s_p002/full/round13-base-5s-p002/X-L/evaluation.json)・[段階1の判定CSV](policy_a_records/policy_a_current_lane_5s_p002/full/round13-base-5s-p002/stage1.csv)
 
-第1候補と同じ第9・18・27・36回の更新後のモデルも各シーンで再生した。この8走行はすべて道路外で終わり、物理的な出口を通過した走行は0件だった。全720テストと251サブテストが通った。[右折の途中評価](../../outputs/policy_a_current_lane_5s_p002/full/round13-base-5s-p002/X-R/sampled_checkpoint_evaluations.csv)・[左折の途中評価](../../outputs/policy_a_current_lane_5s_p002/full/round13-base-5s-p002/X-L/sampled_checkpoint_evaluations.csv)
+第1候補と同じ第9・18・27・36回の更新後のモデルも各シーンで再生した。この8走行はすべて道路外で終わり、物理的な出口を通過した走行は0件だった。全720テストと251サブテストが通った。[右折の途中評価](policy_a_records/policy_a_current_lane_5s_p002/full/round13-base-5s-p002/X-R/sampled_checkpoint_evaluations.csv)・[左折の途中評価](policy_a_records/policy_a_current_lane_5s_p002/full/round13-base-5s-p002/X-L/sampled_checkpoint_evaluations.csv)
 
 **第3候補を選んだ理由**　右折は目標より32.2 km/h、左折は26.5 km/h速く進入し、どちらも進入後0.6秒以内に指定車線を外れた。第3候補では速度超過への追加係数だけを0.5から1.0に上げた。同じ大きさの速度差に対する超過側の減点は、不足側の1.5倍から2倍になる。目標より10 km/h速い場合、1操作の速度報酬は0.0750点から0.0667点に下がる。[速度報酬の式](../asymmetric_speed_reward/reward_explanation.md)
 
@@ -103,9 +103,9 @@ Aの左折は出発位置から経路に沿って最大8.01 m進み、最後の4
 | 右折 X-R seed 0 | 85 | 37.5 / 10.2 km/h | 49 | 38.1秒 | 未通過 | 未到達 | 40.8分 |
 | 左折 X-L seed 5 | 123 | 22.7 / 14.6 km/h | 133 | 31.9秒 | 未通過 | 未到達 | 40.5分 |
 
-両方とも物理的な出口に届かず、500操作で時間切れになった。右折は交差点の手前、左折は進入後に指定車線を外れた。最終評価には右折で2.4秒、左折で1.9秒かかった。各走行の位置、車線、速度、目標速度、操作は評価記録に含まれる。[右折の評価記録](../../outputs/policy_a_current_lane/full/round13-base/X-R/evaluation.json)・[左折の評価記録](../../outputs/policy_a_current_lane/full/round13-base/X-L/evaluation.json)・[段階1の判定CSV](../../outputs/policy_a_current_lane/full/stage1.csv)
+両方とも物理的な出口に届かず、500操作で時間切れになった。右折は交差点の手前、左折は進入後に指定車線を外れた。最終評価には右折で2.4秒、左折で1.9秒かかった。各走行の位置、車線、速度、目標速度、操作は評価記録に含まれる。[右折の評価記録](policy_a_records/policy_a_current_lane/full/round13-base/X-R/evaluation.json)・[左折の評価記録](policy_a_records/policy_a_current_lane/full/round13-base/X-L/evaluation.json)・[段階1の判定CSV](policy_a_records/policy_a_current_lane/full/stage1.csv)
 
-失敗箇所を調べるため、第9・18・27・36回の更新後に保存したモデルも各シーンで再生した。左折の第9回は108操作目に物理的な出口を通ったが、出口まで指定車線を保てず、121操作目に道路外へ出た。この8走行のうち、指定車線を維持して出口を通過したものは0件だった。[右折の途中評価](../../outputs/policy_a_current_lane/full/round13-base/X-R/sampled_checkpoint_evaluations.csv)・[左折の途中評価](../../outputs/policy_a_current_lane/full/round13-base/X-L/sampled_checkpoint_evaluations.csv)
+失敗箇所を調べるため、第9・18・27・36回の更新後に保存したモデルも各シーンで再生した。左折の第9回は108操作目に物理的な出口を通ったが、出口まで指定車線を保てず、121操作目に道路外へ出た。この8走行のうち、指定車線を維持して出口を通過したものは0件だった。[右折の途中評価](policy_a_records/policy_a_current_lane/full/round13-base/X-R/sampled_checkpoint_evaluations.csv)・[左折の途中評価](policy_a_records/policy_a_current_lane/full/round13-base/X-L/sampled_checkpoint_evaluations.csv)
 
 **12月10日に採用した第2候補**では、予測位置を「1〜5秒先の5時点・重み0.05」から「5秒先の1時点・重み0.02」へ変えた。観測は322次元から310次元になる。現在車線基準の進捗報酬、向き報酬、固定距離15点、速度超過の追加係数0.5、PPOの基本設定は第1候補と同じである。左右とも目標速度を超えて進入したため、速度超過の減点を残した。別PCでは、この先読み条件で左右ともゴールした。別PCでの指定車線維持と横ずれ係数の設定は未確認である。[別PCでの比較](../X字交差点の右左折学習.md)
 
