@@ -92,9 +92,9 @@ class RouteGeometry:
     spawn_position: tuple[float, float]
     spawn_heading_rad: float
     spawn_s_m: float
-    turn_index: int
-    turn_start_m: float
-    turn_end_m: float
+    turn_index: int | None
+    turn_start_m: float | None
+    turn_end_m: float | None
     tolerance_ratio: float
     _segments: tuple[_LaneSpan, ...]
     _road_lanes: tuple[tuple[_LaneSpan, ...], ...]
@@ -113,9 +113,11 @@ class RouteGeometry:
         if tuple(path.lanes[0].index) != tuple(agent.lane_index):
             raise ValueError("The supplied reference path does not start at the reset lane")
         turn_indices = [index for index, md in enumerate(path.metadata) if md.lane_type == "CircularLane"]
-        if len(turn_indices) != 1:
-            raise ValueError(f"Expected one target curve in SCS/SXS, found {len(turn_indices)}")
-        turn_index = turn_indices[0]
+        map_name = raw.config["map"]
+        expected_turn_count = 0 if map_name == "SSS" else 1
+        if len(turn_indices) != expected_turn_count:
+            raise ValueError(f"Expected {expected_turn_count} target curves in {map_name}, found {len(turn_indices)}")
+        turn_index = turn_indices[0] if turn_indices else None
         graph = agent.navigation.map.road_network.graph
         segments = tuple(_LaneSpan.from_lane(lane) for lane in path.lanes)
         roads = tuple(
@@ -143,7 +145,8 @@ class RouteGeometry:
         spawn_s, _ = segments[0].lane.local_coordinates(spawn)
         return cls(
             path, tuple(agent.lane_index), spawn, float(agent.heading_theta), float(spawn_s),
-            turn_index, path.lane_starts[turn_index], path.lane_ends[turn_index],
+            turn_index, path.lane_starts[turn_index] if turn_index is not None else None,
+            path.lane_ends[turn_index] if turn_index is not None else None,
             float(raw.config.get("start_lane_tolerance_ratio", 0.05)), segments, roads,
             intersections, bounds,
         )
@@ -158,6 +161,8 @@ class RouteGeometry:
 
     @cached_property
     def turn_centerline(self) -> np.ndarray:
+        if self.turn_index is None:
+            return np.empty((0, 2))
         return _sample_lane(self._segments[self.turn_index].lane)
 
     def project(self, position: Sequence[float]) -> RouteProjection:
@@ -191,13 +196,17 @@ class RouteGeometry:
             and (0.0 < route_s < self.total_length_m or segment.contains(point))
         )
         belongs_to_road = any(lane.contains(point) for lane in self._road_lanes[index])
-        turn_footprint = any(lane.contains(point) for lane in self._road_lanes[self.turn_index])
-        if turn_footprint or self.turn_start_m <= route_s < self.turn_end_m:
-            phase = "in"
-        elif route_s < self.turn_start_m:
-            phase = "before"
-        else:
-            phase = "after"
+        turn_footprint = False
+        phase = "straight"
+        if self.turn_index is not None:
+            assert self.turn_start_m is not None and self.turn_end_m is not None
+            turn_footprint = any(lane.contains(point) for lane in self._road_lanes[self.turn_index])
+            if turn_footprint or self.turn_start_m <= route_s < self.turn_end_m:
+                phase = "in"
+            elif route_s < self.turn_start_m:
+                phase = "before"
+            else:
+                phase = "after"
         intersection_footprint = False
         if self._intersection_bounds is not None:
             x_lo, x_hi, y_lo, y_hi = self._intersection_bounds

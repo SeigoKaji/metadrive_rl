@@ -1,4 +1,4 @@
-"""Shared environment and reward accounting for the SCS, SXS, and X experiments."""
+"""Shared environment and reward accounting for the road experiments."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from metadrive.constants import DEFAULT_AGENT
 import numpy as np
 
 from configs.experiment_config import load_experiment_config, validate_scenario_seeds
+from lead_vehicle_env import LeadVehicleManager
 from lookahead_learning.adapter import HostContractError, wrap_lookahead_env
 from lookahead_learning.checkpoint import route_points_spec
 from lookahead_learning.geometry import NonFiniteGeometryError, ROUTE_POINT_DISTANCES_M, angle_difference
@@ -56,7 +57,7 @@ def _environment_config(
     vehicle_max_speed_kmh: float = MAX_SPEED_KMH,
     start_lane_center_coef: float = 0.0,
 ):
-    if map_name not in {"SCS", "SXS", "X"}:
+    if map_name not in {"C", "SCS", "SXS", "SSS", "X"}:
         raise ValueError(f"unsupported experimental map: {map_name}")
     if speed_kmh not in {0.0, 30.0}:
         raise ValueError(f"unsupported experimental spawn speed: {speed_kmh}")
@@ -149,13 +150,14 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
     def __init__(self, config, *, speed_reward_mode: str, speed_reward_lambda_over: float,
                  road_speed_limit_kmh: float | None,
                  progress_reward_mode: str, arrival_reward_enabled: bool = True,
-                 arrival_reward_mode: str | None = None):
+                 arrival_reward_mode: str | None = None, participant_scene: str | None = None):
         self.speed_reward_mode = speed_reward_mode
         self.speed_reward_lambda_over = speed_reward_lambda_over
         self.road_speed_limit_kmh = road_speed_limit_kmh
         self.progress_reward_mode = progress_reward_mode
         self.arrival_reward_enabled = arrival_reward_enabled
         self.arrival_reward_mode = arrival_reward_mode
+        self.participant_scene = participant_scene
         self.roach_speed_profile: RoachSpeedProfile | None = None
         self.progress_geometry: RouteGeometry | None = None
         self._cached_progress_projection: tuple[tuple[float, float], RouteProjection] | None = None
@@ -176,7 +178,26 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
             # These seeds select the right-turn exit with default navigation.
             lane = 2 if config["start_seed"] in X_RIGHT_TURN_SEEDS else 0
             agent_config["spawn_lane_index"] = (start, end, lane)
-        return super()._post_process_config(config)
+        config = super()._post_process_config(config)
+        if config["map"] == "SSS":
+            # MetaDrive resolves the block sequence before we override its lane count.
+            config["map_config"]["lane_num"] = 2
+            config["random_lane_num"] = False
+            config["random_spawn_lane_index"] = False
+        if self.participant_scene is not None:
+            alternating = self.participant_scene == "07"
+            # Catalog stopped_d30_g50 uses the random-lane draw at road seed 0.
+            count = 2 if alternating else 1
+            config.update({"lead_vehicles": {
+                "count": [count, count], "distance_m": [30, 30], "gap_m": [50, 50],
+                "speed_kmh": [0, 0], "lane": "random" if alternating else "ego",
+            }})
+        return config
+
+    def setup_engine(self):
+        super().setup_engine()
+        if self.participant_scene is not None:
+            self.engine.register_manager("lead_vehicle_manager", LeadVehicleManager())
 
     def _get_reset_return(self, reset_info):
         if self.road_speed_limit_kmh is not None:
@@ -546,11 +567,13 @@ def make_env(
     start_lane_observation: bool = False,
     target_speed_observation: bool = False,
     progress_reward_mode: str = "current_lane",
+    use_lateral_reward: bool | None = None,
     arrival_reward_enabled: bool = True,
     arrival_reward_mode: str | None = None,
     heading_reward_enabled: bool = False,
     heading_weight: float = 0.0,
     start_lane_center_coef: float = 0.0,
+    participant_scene: str | None = None,
 ):
     """Return a single Gymnasium environment using only the supplied exact map seeds."""
     if rank < 0:
@@ -567,6 +590,8 @@ def make_env(
         raise ValueError("target_speed_observation must be a boolean and requires the Roach speed reward when enabled")
     if progress_reward_mode not in PROGRESS_REWARD_MODES:
         raise ValueError(f"unsupported progress reward mode: {progress_reward_mode}")
+    if use_lateral_reward is not None and type(use_lateral_reward) is not bool:
+        raise ValueError("use_lateral_reward must be a boolean")
     if not isinstance(arrival_reward_enabled, bool):
         raise ValueError("arrival_reward_enabled must be a boolean")
     if arrival_reward_mode not in (None, "metadrive"):
@@ -584,10 +609,17 @@ def make_env(
     if road_speed_limit_kmh is not None and (not math.isfinite(road_speed_limit_kmh) or road_speed_limit_kmh <= 0):
         raise ValueError(f"road_speed_limit_kmh must be positive and finite: {road_speed_limit_kmh}")
     seeds = tuple(validate_scenario_seeds(list(seeds)))
+    if participant_scene is not None:
+        if participant_scene not in ("01", "07"):
+            raise ValueError(f"unsupported participant scene: {participant_scene!r}")
+        if map_name != "SSS" or seeds != (0,):
+            raise ValueError(f"participant scene {participant_scene} requires SSS road seed 0")
     config = _environment_config(
         map_name, seeds, speed_kmh, vehicle_max_speed_kmh=vehicle_max_speed_kmh,
         start_lane_center_coef=float(start_lane_center_coef),
     )
+    if use_lateral_reward is not None:
+        config["use_lateral_reward"] = use_lateral_reward
     if map_name == "X" and seeds[0] not in X_TURN_SEEDS:
         raise ValueError(
             f"X seed {seeds[0]} selects a straight route, which is available in the preview. "
@@ -597,7 +629,7 @@ def make_env(
     host = host_type(config, speed_reward_mode=speed_reward_mode,
                      speed_reward_lambda_over=float(speed_reward_lambda_over), road_speed_limit_kmh=road_speed_limit_kmh,
                      progress_reward_mode=progress_reward_mode, arrival_reward_enabled=arrival_reward_enabled,
-                     arrival_reward_mode=arrival_reward_mode)
+                     arrival_reward_mode=arrival_reward_mode, participant_scene=participant_scene)
     try:
         lookahead = wrap_lookahead_env(host, **base_selection().profile.lookahead_config)
         return _ExperimentEnv(
@@ -638,11 +670,13 @@ def env_description(
     start_lane_observation: bool = False,
     target_speed_observation: bool = False,
     progress_reward_mode: str = "current_lane",
+    use_lateral_reward: bool | None = None,
     arrival_reward_enabled: bool = True,
     arrival_reward_mode: str | None = None,
     heading_reward_enabled: bool = False,
     heading_weight: float = 0.0,
     start_lane_center_coef: float = 0.0,
+    participant_scene: str | None = None,
 ) -> dict:
     """Serialize resolved host and wrapper settings without starting the physics engine."""
     env = make_env(map_name, seeds, speed_kmh, vehicle_max_speed_kmh=vehicle_max_speed_kmh,
@@ -650,9 +684,11 @@ def env_description(
                    speed_reward_lambda_over=speed_reward_lambda_over,
                    road_speed_limit_kmh=road_speed_limit_kmh, start_lane_observation=start_lane_observation,
                    target_speed_observation=target_speed_observation,
-                   progress_reward_mode=progress_reward_mode, arrival_reward_enabled=arrival_reward_enabled,
+                   progress_reward_mode=progress_reward_mode, use_lateral_reward=use_lateral_reward,
+                   arrival_reward_enabled=arrival_reward_enabled,
                    arrival_reward_mode=arrival_reward_mode, heading_reward_enabled=heading_reward_enabled,
-                   heading_weight=heading_weight, start_lane_center_coef=start_lane_center_coef)
+                   heading_weight=heading_weight, start_lane_center_coef=start_lane_center_coef,
+                   participant_scene=participant_scene)
     try:
         config = env.unwrapped.config
         obs = env.observation_space
@@ -662,6 +698,7 @@ def env_description(
             "source": base_selection().source_metadata(),
             "map_name": map_name,
             "scenario_seeds": list(seeds),
+            **({"participant_scene": participant_scene} if participant_scene is not None else {}),
             "spawn_speed_kmh": speed_kmh,
             "speed_reward_reference_kmh": SPEED_REWARD_REFERENCE_KMH,
             **({"speed_reward_mode": speed_reward_mode} if speed_reward_mode is not None else {}),
@@ -670,7 +707,9 @@ def env_description(
             **({"road_speed_limit_kmh": road_speed_limit_kmh} if road_speed_limit_kmh is not None else {}),
             **({"start_lane_observation": True} if start_lane_observation else {}),
             **({"target_speed_observation": True} if target_speed_observation else {}),
-            **({"progress_reward_mode": progress_reward_mode} if progress_reward_mode != "current_lane" else {}),
+            **({"progress_reward_mode": progress_reward_mode}
+               if progress_reward_mode != "current_lane" or use_lateral_reward is not None else {}),
+            **({"use_lateral_reward": config["use_lateral_reward"]} if use_lateral_reward is not None else {}),
             **({"arrival_reward_enabled": False} if not arrival_reward_enabled else {}),
             **({"arrival_reward_mode": arrival_reward_mode} if arrival_reward_mode is not None else {}),
             **({"heading_reward": {"enabled": True, "weight": env.heading_weight}} if heading_reward_enabled else {}),

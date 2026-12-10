@@ -1,0 +1,3 @@
+scene,saved_recipe,evaluation_steps,first_adjacent_lane_step,old_progress_after_entry,new_progress_after_entry,old_total_progress,new_total_progress,old_episode_return,new_episode_return,model_sha256
+07,round12,63,52,0.0,1.3215032921794918,4.575706476187406,5.897209768366898,-200.38337762450456,-199.0618743323251,690a72e500dd3b3d4a0f790c7d7fda60ea6cd9ca078adffec4aec24c2f14e188
+07,round13-base,89,,,,2.5735974574851883,2.5735974574851883,-197.60971192146238,-197.60971192146238,3f262689e5f3c204ac5550bc6600d9a74d494c46e024e771b4269e4ec1091a4e

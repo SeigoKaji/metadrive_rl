@@ -1,0 +1,212 @@
+"""Exercise policy A classifications against simulator scenes and terminal flags."""
+
+import json
+
+import numpy as np
+import pytest
+
+from experiments.scs_transfer.environment import make_env
+from experiments.scs_transfer.policy_a_evaluate import TERMINAL_FLAGS, _termination_reason, evaluate_policy_a
+
+
+class _PoseProbe:
+    """Apply a controlled pose before each neutral action to probe the evaluator."""
+
+    def __init__(self, env, poses=()):
+        self.env = env
+        self.poses = iter(poses)
+
+    def predict(self, observation, *, deterministic):
+        assert deterministic and observation.shape == self.env.observation_space.shape
+        probe = next(self.poses, None)
+        if probe is not None:
+            position, heading = probe(self.env)
+            self.env.unwrapped.agent.set_position(position)
+            self.env.unwrapped.agent.set_heading_theta(heading)
+        space = self.env.action_space
+        return (np.zeros(space.shape, dtype=space.dtype) if space.shape else space.n // 2), None
+
+
+def _straight_pose(route_s, lane_number):
+    def pose(env):
+        first = env.geometry.path.lanes[0]
+        lanes = env.unwrapped.current_map.road_network.graph[first.index[0]][first.index[1]]
+        lane = lanes[lane_number]
+        return lane.position(route_s, 0.0), lane.heading_theta_at(route_s)
+
+    return pose
+
+
+def _goal_pose(lane_number):
+    def pose(env):
+        final = env.geometry.path.lanes[-1]
+        lanes = env.unwrapped.current_map.road_network.graph[final.index[0]][final.index[1]]
+        lane = lanes[lane_number]
+        return lane.position(lane.length - 1, 0.0), lane.heading_theta_at(lane.length - 1)
+
+    return pose
+
+
+@pytest.mark.parametrize(("seed", "direction"), [(1, "right"), (5, "left"), (10, "left")])
+def test_c_routes_have_physical_exits_before_arrival(seed, direction):
+    def entry(env):
+        path = env.geometry.path
+        s = env.geometry.turn_start_m + 1.0
+        return path.position_at(s), path.heading_at(s)
+
+    def exit_(env):
+        path = env.geometry.path
+        s = env.geometry.turn_end_m + 1.0
+        return path.position_at(s), path.heading_at(s)
+
+    def goal(env):
+        path = env.geometry.path
+        s = path.total_length - 1.0
+        return path.position_at(s), path.heading_at(s)
+
+    env = make_env("C", (seed,), 0, progress_reward_mode="target_route", speed_reward_mode="roach")
+    try:
+        result = evaluate_policy_a(_PoseProbe(env, (entry, exit_, goal)), env, seed=seed, max_steps=3)
+    finally:
+        env.close()
+
+    assert result["turn_direction"] == direction
+    assert result["turn_passed_in_target_lane"] is True
+    assert result["turn_exit_step"] == 2
+    assert result["goal_reached"] is True
+    assert result["episode_length"] == 3
+    assert result["minimum_clearance_m"] is None
+
+
+def test_scene_01_records_clearance_and_actual_lane_at_wrong_lane_goal():
+    poses = (_straight_pose(35.0, 1), _straight_pose(38.0, 1), _straight_pose(42.0, 1), _goal_pose(1))
+    env = make_env("SSS", (0,), 0, participant_scene="01", arrival_reward_mode="metadrive")
+    try:
+        result = evaluate_policy_a(_PoseProbe(env, poses), env, seed=0, max_steps=4)
+        expected_clearance = env.geometry.path.lanes[0].width_at(0) - (
+            env.unwrapped.agent.WIDTH + env.unwrapped.engine.lead_vehicle_manager.vehicles[0].WIDTH
+        ) / 2
+    finally:
+        env.close()
+
+    assert result["passed_all_participants"] is True
+    assert result["participants"][0]["pass_step"] == 3
+    assert result["minimum_clearance_m"] == pytest.approx(expected_clearance, abs=1e-5)
+    assert result["outcome"] == "passed_and_reached_goal"
+    assert result["termination_reason"] == "wrong_lane_arrival"
+    assert result["arrival_lane"] == 1
+    assert result["goal_reached"] and not result["success"] and result["wrong_lane_arrival"]
+    assert result["step_trace"][-1]["reward"] == 10.0
+    assert result["initial_speed_kmh"] == 0.0
+    assert result["turn_passed_in_target_lane"] is None
+    json.dumps(result, allow_nan=False)
+
+
+def test_scene_07_records_full_return_between_the_two_overtakes():
+    poses = tuple(_straight_pose(s, lane) for s, lane in ((35, 1), (42, 1), (48, 0), (85, 0), (92, 0)))
+    env = make_env("SSS", (0,), 0, participant_scene="07")
+    try:
+        result = evaluate_policy_a(_PoseProbe(env, (*poses, _goal_pose(0))), env, seed=0, max_steps=6)
+    finally:
+        env.close()
+
+    assert result["outcome"] == "passed_and_reached_goal"
+    assert [vehicle["pass_step"] for vehicle in result["participants"]] == [2, 5]
+    returned = result["return_to_start_lane"]
+    assert returned["step"] == 3
+    assert returned["route_distance_from_spawn_m"] == pytest.approx(43.0, abs=0.01)
+    assert returned["before_second_participant"] is True
+    assert result["arrival_lane"] == 0
+
+
+@pytest.mark.parametrize("horizon", [20, 21])
+def test_stop_classification_requires_runtime_time_limit(horizon):
+    env = make_env("SSS", (0,), 0, participant_scene="01")
+    env.unwrapped.config["horizon"] = horizon
+    try:
+        stopped = evaluate_policy_a(_PoseProbe(env), env, seed=0, max_steps=20)
+    finally:
+        env.close()
+
+    assert stopped["stop_duration_s"] == pytest.approx(2.0)
+    assert stopped["stopped_before_participant_timeout"] is (horizon == 20)
+    assert stopped["outcome"] == ("stopped_before_participant_timeout" if horizon == 20 else "evaluation_step_limit")
+
+
+def test_vehicle_contact_uses_physical_zero_clearance():
+    env = make_env("SSS", (0,), 0, participant_scene="01")
+    try:
+        result = evaluate_policy_a(_PoseProbe(env, (_straight_pose(35.0, 0),)), env, seed=0, max_steps=1)
+        assert "step_physics_world" not in vars(env.unwrapped.engine)
+    finally:
+        env.close()
+
+    assert result["outcome"] == "crash_vehicle"
+    assert result["minimum_clearance_m"] == 0.0
+    assert result["passed_all_participants"] is False
+
+
+def test_static_clearance_captures_interior_tick_and_removes_observer(monkeypatch):
+    env = make_env("SSS", (0,), 0, participant_scene="01")
+    env.unwrapped.config["horizon"] = 1
+    try:
+        env.reset(seed=0)
+        host = env.unwrapped
+        engine = host.engine
+        step = engine.step_physics_world
+        tick = 0
+
+        def place_at_tick():
+            nonlocal tick
+            step()
+            tick += 1
+            probe = _straight_pose(35.0, 1) if tick == 2 else _straight_pose(5.0, 0)
+            position, heading = probe(env)
+            host.agent.set_position(position)
+            host.agent.set_heading_theta(heading)
+
+        monkeypatch.setattr(engine, "step_physics_world", place_at_tick)
+        result = evaluate_policy_a(_PoseProbe(env), env, seed=0)
+        assert engine.step_physics_world is place_at_tick
+        expected_clearance = env.geometry.path.lanes[0].width_at(0) - (
+            host.agent.WIDTH + engine.lead_vehicle_manager.vehicles[0].WIDTH
+        ) / 2
+    finally:
+        env.close()
+
+    assert result["termination_reason"] == "max_step_truncation"
+    assert result["clearance_physics_ticks"] == tick == 5
+    assert result["physics_dt_s"] == pytest.approx(0.02)
+    assert result["minimum_clearance_m"] == pytest.approx(expected_clearance, abs=1e-5)
+    assert result["minimum_physics_sampled_clearance_m"] == result["minimum_clearance_m"]
+    assert result["minimum_sampled_clearance_m"] > 20.0
+
+
+def test_physical_arrival_is_retained_when_road_failure_clears_goal_flags(monkeypatch):
+    poses = (_straight_pose(35.0, 1), _straight_pose(42.0, 1), _goal_pose(1))
+    env = make_env("SSS", (0,), 0, participant_scene="01")
+    try:
+        host = env.unwrapped
+        is_out_of_road = host._is_out_of_road
+        monkeypatch.setattr(host, "_is_out_of_road",
+                            lambda ego: is_out_of_road(ego) or host._is_arrive_destination(ego))
+        result = evaluate_policy_a(_PoseProbe(env, poses), env, seed=0, max_steps=3)
+    finally:
+        env.close()
+
+    assert result["passed_all_participants"] is True
+    assert result["goal_reached"] and result["arrival_lane"] == 1
+    assert not result["terminal_flags"]["arrive_dest"] and not result["wrong_lane_arrival"]
+    assert result["termination_reason"] == result["outcome"] == "out_of_road"
+    assert not result["success"]
+
+
+@pytest.mark.parametrize(("flags", "reason"), [
+    ({"crash_human": True, "crash": True, "truncated": True, "max_step": True}, "crash_human"),
+    ({"out_of_road": True, "truncated": True, "max_step": True}, "out_of_road"),
+    ({"terminated": True, "truncated": True, "max_step": True}, "other_termination"),
+    ({"truncated": True}, "other_truncation"),
+])
+def test_terminal_flags_keep_unrelated_truncation_out_of_timeout(flags, reason):
+    terminal = {**dict.fromkeys((*TERMINAL_FLAGS, "terminated", "truncated"), False), **flags}
+    assert _termination_reason(terminal, truncate_as_terminate=False) == reason

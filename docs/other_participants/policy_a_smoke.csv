@@ -1,0 +1,13 @@
+﻿recipe,scene_id,map_name,map_seed,actual_training_transitions,episode_length,turn_passed_in_target_lane,passed_all_participants,goal_reached,success,wrong_lane_arrival,arrival_lane,termination_reason,outcome,crash_vehicle,crash_human,out_of_road,stopped_before_participant_timeout,minimum_clearance_m,physics_dt_s,clearance_physics_ticks,model_sha256,second_update_transitions_per_s,estimated_full_training_min
+round12,C-1,C,1,512,81,False,,False,False,False,,out_of_road,out_of_road,False,False,True,False,,0.02,,b6d6d2524742502d802b61adcc9c325c0d903ece9eced1fda862f9fe87ce93cd,1177.9,8.8
+round12,C-5,C,5,512,84,False,,False,False,False,,out_of_road,out_of_road,False,False,True,False,,0.02,,06541e92eae7792214775bc57abaf0ecffc303e28e6e557147ef8ee94459f34f,1202.9,8.6
+round12,C-10,C,10,512,93,False,,False,False,False,,out_of_road,out_of_road,False,False,True,False,,0.02,,45d16676ade9b74e4157c1f7c2552940adc43bb52d2fa89a228da2755440b5b1,1165.8,8.9
+round12,01,SSS,0,512,63,,False,False,False,False,,out_of_road,out_of_road,False,False,True,False,14.844301410033953,0.02,315,ea54dc68da136495f6c1ca25ae17c881e0ec5f8a5ece9199fb5df894604c200c,1067.4,9.7
+round12,07,SSS,0,512,63,,False,False,False,False,,out_of_road,out_of_road,False,False,True,False,14.844301410033953,0.02,315,690a72e500dd3b3d4a0f790c7d7fda60ea6cd9ca078adffec4aec24c2f14e188,962.2,10.8
+round13-base,C-1,C,1,128,184,False,,False,False,False,,out_of_road,out_of_road,False,False,True,False,,0.02,,776b8ee13ab5261a8393407f7516885c69541d83812b2b7d6af782b37b1caf90,154.4,65.4
+round13-base,C-5,C,5,128,102,False,,False,False,False,,out_of_road,out_of_road,False,False,True,False,,0.02,,16b0b2c980742638be4c486921dad5056c9df5c4079009d54d72315633d61831,256.3,39.4
+round13-base,C-10,C,10,128,78,False,,False,False,False,,out_of_road,out_of_road,False,False,True,False,,0.02,,02f045f41d0941aa74d5b4e7cf476a980fa31523f108f3f538a1521ed0ed36bb,299.5,33.7
+round13-base,X-R,X,0,128,86,False,,False,False,False,,out_of_road,out_of_road,False,False,True,False,,0.02,,d36ad9e9b2a5deaff3c3450566d540316a68c8426348246e45eca9f095777ad0,289.2,34.9
+round13-base,X-L,X,5,128,150,False,,False,False,False,,out_of_road,out_of_road,False,False,True,False,,0.02,,87d24820c3a167415fc71ad133d434c149176fbb171e943ecc806e98dbbffa0f,270.6,37.3
+round13-base,01,SSS,0,128,89,,False,False,False,False,,out_of_road,out_of_road,False,False,True,False,22.422340869903564,0.02,445,e88b42345dd600eb2ba658345952865253bfc73ba171d6473f8f34ee458fa0da,314.1,32.2
+round13-base,07,SSS,0,128,89,,False,False,False,False,,out_of_road,out_of_road,False,False,True,False,22.422340869903564,0.02,445,3f262689e5f3c204ac5550bc6600d9a74d494c46e024e771b4269e4ec1091a4e,227.9,44.3

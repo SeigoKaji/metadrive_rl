@@ -1,0 +1,391 @@
+"""Train fresh PPO and evaluate its final policy on the same Policy A scene."""
+
+from __future__ import annotations
+
+import argparse
+from contextlib import closing
+from dataclasses import asdict, dataclass, replace
+import fcntl
+from hashlib import sha256
+import os
+from pathlib import Path
+import re
+import time
+from typing import TYPE_CHECKING
+
+from configs.experiment_config import PPO_COMMON_SCALAR_KEYS
+from project_paths import OUTPUT_DIR
+
+from . import round6_settings
+from . import run_round13 as round13
+from .round12_followup_train import ARMS, GOAL_REWARD, HIDDEN_WIDTH, Arm
+from .round8_settings import MAP_SEEDS, REQUESTED_TIMESTEPS
+from .run_round9 import SPAWN_SPEED_KMH, _freeze_profile
+
+if TYPE_CHECKING:
+    from .train import Condition, TrainingRun
+
+
+DEFAULT_OUTPUT = OUTPUT_DIR / "policy_a_current_lane"
+RL_SEED = 0
+EVALUATION_SEED = 0
+RECIPE = "round13-base"
+RECIPE_5S = "round13-base-5s-p002"
+RECIPE_OVER1 = "round13-base-5s-p002-over1"
+RECIPE_TRIAL_A = "round13-A-5s-p002"
+RECIPE_TRIAL_D = "round13-D-5s-p002"
+RECIPE_TRIAL_D_OVER1 = "round13-D-5s-p002-over1"
+PLAN = round13.PLAN
+_PLAN_5S = replace(
+    PLAN, condition="single_5s_w002", observation_dim=310, prediction_horizons_s=(5.0,), prediction_weight=0.02,
+)
+
+
+def _trial_plan(trial: str) -> Arm:
+    settings = round6_settings.TRIALS[trial]
+    return replace(
+        _PLAN_5S, trial=trial, num_envs=round6_settings.NUM_ENVS, n_steps=round6_settings.N_STEPS,
+        batch_size=settings.batch_size, n_epochs=settings.n_epochs, learning_rate_final=settings.final_learning_rate,
+        smoke_n_steps=ARMS["base5"].smoke_n_steps,
+    )
+
+
+_PLAN_TRIAL_D = _trial_plan("D")
+RECIPES = {
+    RECIPE: PLAN,
+    RECIPE_5S: _PLAN_5S,
+    RECIPE_OVER1: replace(_PLAN_5S, speed_reward_lambda_over=1.0),
+    RECIPE_TRIAL_A: _trial_plan("A"),
+    RECIPE_TRIAL_D: _PLAN_TRIAL_D,
+    RECIPE_TRIAL_D_OVER1: replace(_PLAN_TRIAL_D, speed_reward_lambda_over=1.0),
+}
+
+
+def environment_options(recipe: str = RECIPE) -> dict:
+    return {
+        **RECIPES[recipe].environment_options, "progress_reward_mode": "current_lane", "use_lateral_reward": True,
+    }
+
+
+ENVIRONMENT_OPTIONS = environment_options()
+
+
+@dataclass(frozen=True)
+class Scene:
+    map_name: str
+    map_seed: int
+    participant_scene: str | None = None
+
+
+SCENES = {
+    **{f"C-{seed}": Scene("C", seed) for seed in (1, 5, 10)},
+    **{direction: Scene("X", seed) for direction, seed in MAP_SEEDS.items()},
+    **{scene: Scene("SSS", 0, scene) for scene in ("01", "07")},
+}
+
+
+def default_output(recipe: str = RECIPE) -> Path:
+    return {
+        RECIPE: DEFAULT_OUTPUT,
+        RECIPE_5S: OUTPUT_DIR / "policy_a_current_lane_5s_p002",
+        RECIPE_OVER1: OUTPUT_DIR / "policy_a_current_lane_5s_p002_over1",
+        RECIPE_TRIAL_A: OUTPUT_DIR / "policy_a_current_lane_5s_p002_A",
+        RECIPE_TRIAL_D: OUTPUT_DIR / "policy_a_current_lane_5s_p002_D",
+        RECIPE_TRIAL_D_OVER1: OUTPUT_DIR / "policy_a_current_lane_5s_p002_D_over1",
+    }[recipe]
+
+
+def _profile(smoke: bool, recipe: str = RECIPE) -> bytes:
+    plan = RECIPES[recipe]
+    profile = round13._profile(smoke, rl_seed=RL_SEED, prediction_weight=plan.prediction_weight)
+    if plan.prediction_horizons_s == (5.0,):
+        timings = f"\nlookahead_times_s = {list(PLAN.prediction_horizons_s)}\n".encode("ascii")
+        if profile.count(timings) != 1:
+            raise ValueError("Expected one list of prediction times in the Round 13 profile")
+        profile = profile.replace(timings, b"\n", 1)
+    if plan.trial is not None:
+        before, training_header, rest = profile.partition(b"\n[training]\n")
+        training, evaluation_header, evaluation = rest.partition(b"\n[evaluation]\n")
+        if not training_header or not evaluation_header:
+            raise ValueError("Expected training and evaluation sections in the Round 13 profile")
+        updates = {
+            "num_envs": plan.num_envs,
+            "n_steps": plan.smoke_n_steps if smoke else plan.n_steps,
+            "total_timesteps": plan.checkpoints(smoke)[-1] if smoke else REQUESTED_TIMESTEPS,
+            "batch_size": plan.batch_size,
+            "n_epochs": plan.n_epochs,
+        }
+        for key, value in updates.items():
+            pattern = f"^{key} = [0-9]+$".encode("ascii")
+            training, count = re.subn(pattern, f"{key} = {value}".encode("ascii"), training, flags=re.MULTILINE)
+            if count != 1:
+                raise ValueError(f"Expected one training setting for {key} in the Round 13 profile")
+        profile = before + training_header + training + evaluation_header + evaluation
+    previous = (
+        b"# MetaDrive's built-in lateral reward follows the dynamically localized lane,\n"
+        b"# so this task uses the project-local reset-lane target reward instead.\n"
+        b"use_lateral_reward = false\n"
+    )
+    if profile.count(previous) != 1:
+        raise ValueError("Expected the archived current-lane lateral reward setting in the Round 13 profile")
+    return profile.replace(
+        previous, b"# Scale progress by the lateral offset from the current lane center.\nuse_lateral_reward = true\n",
+    )
+
+
+def run_directory(output: Path, scene_id: str, smoke: bool, recipe: str = RECIPE) -> Path:
+    return output.resolve() / ("smoke" if smoke else "full") / recipe / scene_id
+
+
+def _check_config(config: dict, condition: Condition, smoke: bool, profile_sha256: str, recipe: str = RECIPE) -> None:
+    from .environment import base_selection
+
+    scene = SCENES[condition.id]
+    plan = RECIPES[recipe]
+    profile = base_selection().profile
+    training = profile.training_config
+    expected_ppo = {key: training[key] for key in (*PPO_COMMON_SCALAR_KEYS, "policy", "num_envs", "n_steps")}
+    schedule = "linear_by_rollout" if plan.learning_rate_final != training["learning_rate"] else "constant"
+    expected_ppo.update(
+        rl_seed=RL_SEED, ppo_seed_argument=RL_SEED, vec_normalize=False,
+        learning_rate_schedule=schedule,
+        net_arch={"pi": [HIDDEN_WIDTH, HIDDEN_WIDTH], "vf": [HIDDEN_WIDTH, HIDDEN_WIDTH]},
+        checkpoint_interval_transitions=plan.rollout_size(smoke),
+    )
+    if plan.trial is not None:
+        expected_ppo.update(
+            planned_rollouts=len(plan.checkpoints(smoke)),
+            planned_gradient_updates_per_rollout=plan.rollout_size(smoke) // plan.batch_size * plan.n_epochs,
+        )
+    ppo = config["ppo"]
+    if (
+        config["recipe"] != recipe
+        or config["condition"] != {**asdict(condition), "map_seeds": [scene.map_seed]}
+        or config["smoke"] is not smoke or config.get("trial") != plan.trial
+        or config["requested_total_timesteps"] != training["total_timesteps"]
+        or config["transfer"]["source"] is not None or config["transfer"]["source_model_sha256"] is not None
+        or ppo["device"].split(":")[0] != plan.device
+        or ppo.get("learning_rate_final", ppo["learning_rate"]) != plan.learning_rate_final
+        or any(ppo[key] != value for key, value in expected_ppo.items())
+    ):
+        raise ValueError(f"{condition.id}: effective PPO settings differ from the {recipe} plan")
+
+    environment = config["environment"]
+    if (
+        environment["source"]["sha256"] != profile_sha256 or environment["lookahead"] != profile.lookahead_config
+        or environment["map_name"] != scene.map_name or environment["scenario_seeds"] != [scene.map_seed]
+        or environment.get("participant_scene") != scene.participant_scene
+        or environment["spawn_speed_kmh"] != SPAWN_SPEED_KMH
+        or environment["observation_space"]["shape"] != [plan.observation_dim]
+        or environment["heading_reward"] != {"enabled": True, "weight": plan.heading_weight}
+        or environment["speed_reward_mode"] != plan.speed_reward_mode
+        or environment.get("speed_reward_lambda_over", 0.0) != plan.speed_reward_lambda_over
+        or not current_lane_progress(environment)
+        or environment["arrival_reward_mode"] != "metadrive" or environment["host"]["success_reward"] != GOAL_REWARD
+    ):
+        raise ValueError(f"{condition.id}: effective environment differs from the {recipe} plan")
+
+
+def current_lane_progress(environment: dict) -> bool:
+    return (
+        environment.get("progress_reward_mode") == "current_lane"
+        and environment.get("use_lateral_reward") is True
+        and environment["host"].get("use_lateral_reward") is True
+    )
+
+
+def _train(
+    run_root: Path, condition: Condition, smoke: bool, resume: bool, profile_sha256: str, options: dict,
+    recipe: str = RECIPE,
+) -> TrainingRun:
+    from .train import TrainingRun, _read_json, _weights_sha256, _write_json
+
+    plan = RECIPES[recipe]
+
+    class PolicyARun(TrainingRun):
+        def _create_model(self, env, source):
+            if source is not None:
+                raise RuntimeError("Policy A always starts with independent initialization")
+            model = super()._create_model(env, source)
+            if model.device.type != plan.device or model.rollout_buffer.device.type != plan.device:
+                raise RuntimeError(f"{recipe} requires PPO and its rollout buffer on {plan.device}, got {model.device}")
+            if self.history:
+                if model.seed != RL_SEED:
+                    raise RuntimeError("PPO checkpoint seed differs from the run plan")
+                return model
+
+            # TrainingRun seeds the global RNGs before allocating the policy.
+            # Persist the seed in the new SB3 model, as in the Round 12 follow-up.
+            model.seed = self.seed
+            model.set_random_seed(self.seed)
+            optimizer = model.policy.optimizer
+            std = model.policy.log_std.detach().exp().cpu().tolist()
+            if (
+                model.num_timesteps != 0 or optimizer.state or type(optimizer).__name__ != "Adam"
+                or std != [1.0, 1.0] or not model.policy.log_std.requires_grad
+            ):
+                raise RuntimeError("Expected fresh PPO with empty Adam state and trainable unit action deviations")
+            receipt = {
+                "rl_seed": self.seed,
+                "ppo_seed": model.seed,
+                "timesteps": int(model.num_timesteps),
+                "optimizer": type(optimizer).__name__,
+                "optimizer_state_entries": len(optimizer.state),
+                "source_model_sha256": None,
+                "policy_sha256": _weights_sha256(model.policy),
+                "action_std": std,
+            }
+            path = self.run_dir / "initialization.json"
+            if path.exists() and _read_json(path) != receipt:
+                raise ValueError(f"{path}: initialization differs from the previous attempt")
+            _write_json(path, receipt)
+            return model
+
+        def _effective(self, model, environment, source):
+            config = super()._effective(model, environment, source)
+            config["recipe"] = recipe
+            config["ppo"]["ppo_seed_argument"] = model.seed
+            config["condition"]["map_seeds"] = list(self.condition.map_seeds)
+            config["evaluation"]["basis"] = "One deterministic episode in the same scene with the final policy."
+            _check_config(config, condition, smoke, profile_sha256, recipe)
+            return config
+
+    run = PolicyARun(
+        condition, run_root / "training", resume, smoke, trial=plan.trial, hidden_width=HIDDEN_WIDTH,
+        expected_prediction_reward_weight=plan.prediction_weight, **options,
+    )
+    if smoke and plan.trial is None:
+        # Use the same two-rollout CUDA smoke configuration as run_round13.
+        run.n_steps = plan.smoke_n_steps
+        run.ppo_kwargs["n_steps"] = run.n_steps
+        run.rollout_size = plan.rollout_size(smoke)
+        run.expected_rollouts = len(plan.checkpoints(smoke))
+        run.requested = run.expected_steps = plan.checkpoints(smoke)[-1]
+    if run.rollout_size != plan.rollout_size(smoke) or run.expected_steps != plan.checkpoints(smoke)[-1]:
+        raise ValueError(f"{condition.id}: training rollout budget differs from the {recipe} plan")
+    if run.config_path.exists():
+        _check_config(_read_json(run.config_path), condition, smoke, profile_sha256, recipe)
+    run.run()
+    return run
+
+
+def _evaluate(run: TrainingRun, smoke: bool, profile_sha256: str, options: dict, recipe: str = RECIPE) -> dict:
+    from stable_baselines3 import PPO
+    from stable_baselines3.common.utils import set_random_seed
+
+    from lookahead_learning.checkpoint import validate_lookahead_model_metadata
+
+    from .environment import env_description, make_env
+    from .policy_a_evaluate import evaluate_policy_a
+    from .train import _read_json, _sha256_file
+
+    condition = run.condition
+    scene = SCENES[condition.id]
+    plan = RECIPES[recipe]
+    checkpoints = list(plan.checkpoints(smoke))
+    config = _read_json(run.config_path)
+    _check_config(config, condition, smoke, profile_sha256, recipe)
+    summary = _read_json(run.summary_path)
+    if (
+        summary["status"] != "success" or summary["id"] != condition.id
+        or summary["map_name"] != scene.map_name or summary["map_seeds"] != [scene.map_seed]
+        or summary["smoke"] is not smoke or summary.get("trial") != plan.trial
+        or summary["actual_stage_timesteps"] != checkpoints[-1] or summary["checkpoints"] != checkpoints
+        or summary["source_model_sha256"] is not None or summary["model_sha256"] != _sha256_file(run.final_model)
+    ):
+        raise ValueError(f"{run.run_dir}: expected the completed final model for this scene")
+    initialization = _read_json(run.run_dir / "initialization.json")
+    if (
+        initialization["timesteps"] != 0 or initialization["optimizer_state_entries"] != 0
+        or initialization["source_model_sha256"] is not None or initialization["ppo_seed"] != RL_SEED
+    ):
+        raise ValueError(f"{run.run_dir}: expected fresh PPO initialization for this scene")
+
+    environment_args = (scene.map_name, (scene.map_seed,), SPAWN_SPEED_KMH)
+    evaluation_config = env_description(*environment_args, **options)
+    if evaluation_config != config["environment"]:
+        raise ValueError(f"{run.run_dir}: effective evaluation and training environments differ")
+
+    model = PPO.load(run.final_model, device="cpu")
+    validate_lookahead_model_metadata(model, evaluation_config["lookahead"])
+    if model.seed != RL_SEED or model.num_timesteps != checkpoints[-1]:
+        raise ValueError(f"{run.final_model}: model seed or transition count differs from the run plan")
+    # PPO.load seeds the global RNGs. Set the evaluation seed after loading.
+    set_random_seed(EVALUATION_SEED)
+    started_at = time.perf_counter()
+    with closing(make_env(*environment_args, **options)) as env:
+        if model.observation_space != env.observation_space or model.action_space != env.action_space:
+            raise ValueError(f"{run.final_model}: model and evaluation environment use different spaces")
+        result = evaluate_policy_a(model, env, seed=scene.map_seed)
+    return {
+        **result,
+        **asdict(scene),
+        "scene_id": condition.id,
+        "recipe": recipe,
+        "smoke": smoke,
+        "evaluation_rl_seed": EVALUATION_SEED,
+        "environment": evaluation_config,
+        "training_config_sha256": _sha256_file(run.config_path),
+        "model_sha256": summary["model_sha256"],
+        "actual_training_transitions": checkpoints[-1],
+        "training_elapsed_seconds": summary["elapsed_seconds"],
+        "evaluation_elapsed_seconds": time.perf_counter() - started_at,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scene", choices=SCENES, required=True)
+    parser.add_argument("--recipe", choices=RECIPES, default=RECIPE)
+    parser.add_argument("--output-root", type=Path, help="Output root (default depends on recipe)")
+    parser.add_argument("--smoke", action="store_true", help="Train two short rollouts, then evaluate one full episode")
+    parser.add_argument("--resume", action="store_true", help="Reuse checkpoints from the same saved run")
+    args = parser.parse_args()
+    output_root = args.output_root if args.output_root is not None else default_output(args.recipe)
+    root = run_directory(output_root, args.scene, args.smoke, args.recipe)
+    if root.resolve() != root:
+        parser.error("Run directories must stay inside the output root")
+    root.mkdir(parents=True, exist_ok=True)
+    profile_content = _profile(args.smoke, args.recipe)
+    profile_sha256 = sha256(profile_content).hexdigest()
+    scene = SCENES[args.scene]
+    plan = RECIPES[args.recipe]
+    options = {**environment_options(args.recipe), "participant_scene": scene.participant_scene}
+    with (root / ".run.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        profile = _freeze_profile(root, profile_content)
+        os.environ.update(
+            SCS_TRANSFER_PROFILE=str(profile), OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1",
+            MPLBACKEND="Agg", MPLCONFIGDIR=str(root / ".mplconfig"), SDL_VIDEODRIVER="dummy",
+            SDL_AUDIODRIVER="dummy", PYGAME_HIDE_SUPPORT_PROMPT="1",
+        )
+        import torch
+
+        from .environment import BASE_PROFILE
+        from .train import Condition, _read_json, _write_json
+
+        if BASE_PROFILE != profile:
+            raise RuntimeError("Load the frozen experiment profile before importing the training environment")
+        torch.set_num_threads(1)
+        contract = {
+            **asdict(scene), "scene_id": args.scene, "recipe": args.recipe, "smoke": args.smoke,
+            "rl_seed": RL_SEED, "spawn_speed_kmh": SPAWN_SPEED_KMH, "profile_sha256": profile_sha256,
+            "checkpoints": list(plan.checkpoints(args.smoke)), "environment_options": options,
+        }
+        path = root / "run_plan.json"
+        if path.exists() and _read_json(path) != contract:
+            raise ValueError(f"{path}: saved plan differs from the requested run")
+        if not path.exists():
+            _write_json(path, contract)
+
+        condition = Condition(args.scene, scene.map_name, (scene.map_seed,), SPAWN_SPEED_KMH, REQUESTED_TIMESTEPS)
+        run = _train(root, condition, args.smoke, args.resume, profile_sha256, options, args.recipe)
+        result = _evaluate(run, args.smoke, profile_sha256, options, args.recipe)
+        evaluation_path = root / "evaluation.json"
+        _write_json(evaluation_path, result)
+        print(f"{args.scene} passed={result['passed']} goal={result['goal_reached']} "
+              f"end={result['termination_reason']} evaluation={evaluation_path}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

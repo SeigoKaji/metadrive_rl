@@ -1,0 +1,5 @@
+scene,map_seed,progress_reward_mode,use_lateral_reward,localized_lane,longitudinal_delta_m,localized_lane_offset_m,reset_lane_offset_m,lane_width_m,standard_lateral_factor,driving_reward_per_m,progress_reward_points_per_step,upstream_standard_points_per_step
+01,0,current_lane,True,1,0.23912715911865234,0.0,3.5,3.5,1.0,1.0,0.23912715911865237,0.23912715911865237
+01,0,target_route,False,1,0.23912715911865234,0.0,3.5,3.5,1.0,1.0,0.0,0.23912715911865237
+01,0,current_lane,True,1,0.23912715911865234,-0.6499999761581421,2.850000023841858,3.5,0.6285714421953474,1.0,0.15030850327528764,0.1503085032752876
+01,0,target_route,False,1,0.23912715911865234,-0.6499999761581421,2.850000023841858,3.5,0.6285714421953474,1.0,0.0,0.1503085032752876

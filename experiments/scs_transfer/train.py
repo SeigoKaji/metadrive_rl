@@ -91,6 +91,7 @@ def _read_speed_compatible_config(
     speed_reward_lambda_over: float = 0.0,
     target_speed_observation: bool = False,
     progress_reward_mode: str = "current_lane",
+    use_lateral_reward: bool | None = None,
     arrival_reward_enabled: bool | None = True,
     arrival_reward_mode: str | None = None,
     heading_reward_enabled: bool = False,
@@ -126,6 +127,8 @@ def _read_speed_compatible_config(
         raise ValueError(f"Target-speed observation differs in {path}. Use a new --output-root.")
     if environment.get("progress_reward_mode", "current_lane") != progress_reward_mode:
         raise ValueError(f"Progress reward mode differs in {path}. Use a new --output-root.")
+    if use_lateral_reward is not None and environment["host"].get("use_lateral_reward") is not use_lateral_reward:
+        raise ValueError(f"Lateral reward setting differs in {path}. Use a new --output-root.")
     if (environment.get("arrival_reward_mode") != arrival_reward_mode
             or (arrival_reward_enabled is not None
                 and environment.get("arrival_reward_enabled", True) is not arrival_reward_enabled)):
@@ -183,11 +186,13 @@ def _training_env(
     road_speed_limit_kmh: float | None = None, start_lane_observation: bool = False,
     target_speed_observation: bool = False,
     progress_reward_mode: str = "current_lane",
+    use_lateral_reward: bool | None = None,
     arrival_reward_enabled: bool = True,
     arrival_reward_mode: str | None = None,
     heading_reward_enabled: bool = False,
     heading_weight: float = 0.0,
     start_lane_center_coef: float = 0.0,
+    participant_scene: str | None = None,
 ) -> Monitor:
     env = make_env(
         condition.map_name, condition.map_seeds, condition.speed_kmh,
@@ -196,11 +201,13 @@ def _training_env(
         road_speed_limit_kmh=road_speed_limit_kmh, start_lane_observation=start_lane_observation,
         target_speed_observation=target_speed_observation,
         progress_reward_mode=progress_reward_mode,
+        use_lateral_reward=use_lateral_reward,
         arrival_reward_enabled=arrival_reward_enabled,
         arrival_reward_mode=arrival_reward_mode,
         heading_reward_enabled=heading_reward_enabled,
         heading_weight=heading_weight,
         start_lane_center_coef=start_lane_center_coef,
+        participant_scene=participant_scene,
     )
     env.action_space.seed(seed + rank)
     env.observation_space.seed(seed + rank)
@@ -341,12 +348,14 @@ class TrainingRun:
         road_speed_limit_kmh: float | None = None, start_lane_observation: bool = False,
         target_speed_observation: bool = False,
         progress_reward_mode: str = "current_lane",
+        use_lateral_reward: bool | None = None,
         arrival_reward_enabled: bool = True,
         arrival_reward_mode: str | None = None,
         heading_reward_enabled: bool = False,
         heading_weight: float = 0.0,
         start_lane_center_coef: float = 0.0,
         expected_prediction_reward_weight: float = 0.6,
+        participant_scene: str | None = None,
     ):
         self.condition = condition
         self.root = root
@@ -365,11 +374,13 @@ class TrainingRun:
         self.start_lane_observation = start_lane_observation
         self.target_speed_observation = target_speed_observation
         self.progress_reward_mode = progress_reward_mode
+        self.use_lateral_reward = use_lateral_reward
         self.arrival_reward_enabled = arrival_reward_enabled
         self.arrival_reward_mode = arrival_reward_mode
         self.heading_reward_enabled = heading_reward_enabled
         self.heading_weight = heading_weight
         self.start_lane_center_coef = start_lane_center_coef
+        self.participant_scene = participant_scene
         profile = base_selection().profile
         self.training = profile.training_config
         self.eval_config = profile.evaluation_defaults
@@ -389,8 +400,11 @@ class TrainingRun:
         }
         self.final_learning_rate = self.ppo_kwargs["learning_rate"]
         if trial is not None:
-            if not condition.id.startswith("A-") and condition.id not in ROUND8_CONDITIONS:
-                raise ValueError("The PPO trials use the SXS A series or the round 8 X conditions")
+            if (
+                not condition.id.startswith("A-") and condition.id not in ROUND8_CONDITIONS
+                and condition.map_name not in {"C", "SSS"}
+            ):
+                raise ValueError("The PPO trials support the SXS A series, round 8 X conditions, C, and SSS")
             if (profile.train_env_config["discrete_action"]
                     or self.lookahead_config["prediction_reward_weight"] != expected_prediction_reward_weight):
                 raise ValueError("Set SCS_TRANSFER_PROFILE to the round 4 continuous PPO profile at weight "
@@ -438,6 +452,8 @@ class TrainingRun:
         if self.condition.map_name == "X":
             return {"scs_timesteps": scs, "sxs_timesteps": sxs, "x_timesteps": step,
                     "cumulative_timesteps": scs + step}
+        if self.condition.map_name in {"C", "SSS"}:
+            return {"scs_timesteps": scs, "sxs_timesteps": sxs, "cumulative_timesteps": scs + step}
         return {"scs_timesteps": scs, "sxs_timesteps": sxs, "cumulative_timesteps": scs + sxs}
 
     def _write_summary(self, status: str, **extra) -> None:
@@ -556,6 +572,7 @@ class TrainingRun:
                                       start_lane_observation=self.start_lane_observation,
                                       target_speed_observation=self.target_speed_observation,
                                       progress_reward_mode=self.progress_reward_mode,
+                                      use_lateral_reward=self.use_lateral_reward,
                                       arrival_reward_enabled=self.arrival_reward_enabled,
                                       arrival_reward_mode=self.arrival_reward_mode,
                                       heading_reward_enabled=self.heading_reward_enabled,
@@ -574,6 +591,9 @@ class TrainingRun:
     def _effective(self, model: PPO, environment: dict, source: Path | None) -> dict:
         trial_details = {}
         trial_ppo = {}
+        stage_counter = {"X": "x_counter", "C": "scene_counter", "SSS": "scene_counter"}.get(
+            self.condition.map_name, "sxs_counter",
+        )
         if self.trial is not None:
             trial_details = {"trial": self.trial}
             trial_ppo = {
@@ -624,7 +644,7 @@ class TrainingRun:
                 "actor_and_critic": "fresh initialization" if source is None else "copied from P",
                 "optimizer": "fresh Adam with empty moment state",
                 "observation_reward_normalization_statistics": None,
-                ("x_counter" if self.condition.map_name == "X" else "sxs_counter"): "stage starts at 0",
+                stage_counter: "stage starts at 0",
             },
         }
 
@@ -672,6 +692,7 @@ class TrainingRun:
                                                        start_lane_observation=self.start_lane_observation,
                                                        target_speed_observation=self.target_speed_observation,
                                                        progress_reward_mode=self.progress_reward_mode,
+                                                       use_lateral_reward=self.use_lateral_reward,
                                                        arrival_reward_enabled=self.arrival_reward_enabled,
                                                        arrival_reward_mode=self.arrival_reward_mode,
                                                        heading_reward_enabled=self.heading_reward_enabled,
@@ -685,6 +706,7 @@ class TrainingRun:
                                                   start_lane_observation=self.start_lane_observation,
                                                   target_speed_observation=self.target_speed_observation,
                                                   progress_reward_mode=self.progress_reward_mode,
+                                                  use_lateral_reward=self.use_lateral_reward,
                                                   arrival_reward_enabled=self.arrival_reward_enabled,
                                                   arrival_reward_mode=self.arrival_reward_mode,
                                                   heading_reward_enabled=self.heading_reward_enabled,
@@ -733,11 +755,13 @@ class TrainingRun:
             road_speed_limit_kmh=self.road_speed_limit_kmh, start_lane_observation=self.start_lane_observation,
             target_speed_observation=self.target_speed_observation,
             progress_reward_mode=self.progress_reward_mode,
+            use_lateral_reward=self.use_lateral_reward,
             arrival_reward_enabled=self.arrival_reward_enabled,
             arrival_reward_mode=self.arrival_reward_mode,
             heading_reward_enabled=self.heading_reward_enabled,
             heading_weight=self.heading_weight,
             start_lane_center_coef=self.start_lane_center_coef,
+            participant_scene=self.participant_scene,
         )
         set_random_seed(self.seed)
         usage = self.history[-1]["seed_usage"] if self.history else []
@@ -752,11 +776,13 @@ class TrainingRun:
                 road_speed_limit_kmh=self.road_speed_limit_kmh, start_lane_observation=self.start_lane_observation,
                 target_speed_observation=self.target_speed_observation,
                 progress_reward_mode=self.progress_reward_mode,
+                use_lateral_reward=self.use_lateral_reward,
                 arrival_reward_enabled=self.arrival_reward_enabled,
                 arrival_reward_mode=self.arrival_reward_mode,
                 heading_reward_enabled=self.heading_reward_enabled,
                 heading_weight=self.heading_weight,
                 start_lane_center_coef=self.start_lane_center_coef,
+                participant_scene=self.participant_scene,
             ))
         # Use anonymous pipes on Linux, where the workspace sandbox blocks
         # forkserver's local socket. Each child initializes its own physics engine.

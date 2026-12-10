@@ -106,6 +106,7 @@ class Case:
             start_lane_observation=saved.get("start_lane_observation", False),
             target_speed_observation=saved.get("target_speed_observation", False),
             progress_reward_mode=saved.get("progress_reward_mode", "current_lane"),
+            use_lateral_reward=saved.get("use_lateral_reward"),
             arrival_reward_enabled=saved.get("arrival_reward_enabled", True),
             arrival_reward_mode=saved.get("arrival_reward_mode"),
             heading_reward_enabled=heading_reward.get("enabled", False),
@@ -134,6 +135,8 @@ class Case:
             **({"target_speed_observation": True} if self.training_environment.get("target_speed_observation") else {}),
             **({"progress_reward_mode": self.training_environment["progress_reward_mode"]}
                if "progress_reward_mode" in self.training_environment else {}),
+            **({"use_lateral_reward": self.training_environment["use_lateral_reward"]}
+               if "use_lateral_reward" in self.training_environment else {}),
             **({"arrival_reward_enabled": False} if not self.training_environment.get("arrival_reward_enabled", True)
                else {}),
             **({"arrival_reward_mode": self.training_environment["arrival_reward_mode"]}
@@ -554,6 +557,7 @@ def _evaluate(case: Case, root: Path, *, record_media: bool) -> dict[str, Any]:
                 and existing.get("algorithm", "PPO").lower() == case.algorithm
                 and existing.get("action_space_type", "Discrete") == action_space_type
                 and existing.get("progress_reward_mode", "current_lane") == progress_reward_mode
+                and existing.get("use_lateral_reward") == metadata.get("use_lateral_reward")
                 and existing.get("arrival_reward_enabled", True) is arrival_reward_enabled
                 and existing.get("arrival_reward_mode") == arrival_reward_mode
                 and existing.get("heading_reward") == metadata.get("heading_reward")
