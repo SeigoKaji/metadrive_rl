@@ -23,6 +23,7 @@ from project_paths import PROJECT_ROOT
 from start_lane_env import StartLaneMetaDriveEnv, _lane_ordinal, start_lane_observation_values
 
 from .roach_speed import RoachSpeedProfile
+from .static_pedestrian import STATIC_PEDESTRIAN_CONFIG, StaticPedestrianManager
 
 if TYPE_CHECKING:
     from lookahead_learning.geometry import ReferencePath
@@ -158,6 +159,16 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
         self.arrival_reward_enabled = arrival_reward_enabled
         self.arrival_reward_mode = arrival_reward_mode
         self.participant_scene = participant_scene
+        # The upstream config schema has no dedicated human-collision penalty.
+        config = dict(config)
+        self.crash_human_penalty = config.pop("crash_human_penalty", None)
+        if self.crash_human_penalty is not None and (
+            isinstance(self.crash_human_penalty, bool)
+            or not isinstance(self.crash_human_penalty, Real)
+            or not math.isfinite(self.crash_human_penalty)
+            or self.crash_human_penalty <= 0.0
+        ):
+            raise ValueError("crash_human_penalty must be positive and finite")
         self.roach_speed_profile: RoachSpeedProfile | None = None
         self.progress_geometry: RouteGeometry | None = None
         self._cached_progress_projection: tuple[tuple[float, float], RouteProjection] | None = None
@@ -184,7 +195,7 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
             config["map_config"]["lane_num"] = 2
             config["random_lane_num"] = False
             config["random_spawn_lane_index"] = False
-        if self.participant_scene is not None:
+        if self.participant_scene in ("01", "07"):
             alternating = self.participant_scene == "07"
             # Catalog stopped_d30_g50 uses the random-lane draw at road seed 0.
             count = 2 if alternating else 1
@@ -192,12 +203,26 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
                 "count": [count, count], "distance_m": [30, 30], "gap_m": [50, 50],
                 "speed_kmh": [0, 0], "lane": "random" if alternating else "ego",
             }})
+        elif self.participant_scene == "02":
+            config.update({"static_pedestrian": STATIC_PEDESTRIAN_CONFIG})
+        if self.crash_human_penalty is not None:
+            if not config["crash_human_done"] or config["start_lane_objective"] == "off":
+                raise ValueError("crash_human_penalty requires terminal human collisions and a start-lane objective")
+            config.update({"crash_human_penalty": float(self.crash_human_penalty)})
         return config
+
+    def _upstream_terminal_reward(self, vehicle) -> float | None:
+        reward = super()._upstream_terminal_reward(vehicle)
+        if reward is None and self.crash_human_penalty is not None and vehicle.crash_human:
+            return -float(self.crash_human_penalty)
+        return reward
 
     def setup_engine(self):
         super().setup_engine()
-        if self.participant_scene is not None:
+        if self.participant_scene in ("01", "07"):
             self.engine.register_manager("lead_vehicle_manager", LeadVehicleManager())
+        elif self.participant_scene == "02":
+            self.engine.register_manager("static_pedestrian_manager", StaticPedestrianManager())
 
     def _get_reset_return(self, reset_info):
         if self.road_speed_limit_kmh is not None:
@@ -610,7 +635,7 @@ def make_env(
         raise ValueError(f"road_speed_limit_kmh must be positive and finite: {road_speed_limit_kmh}")
     seeds = tuple(validate_scenario_seeds(list(seeds)))
     if participant_scene is not None:
-        if participant_scene not in ("01", "07"):
+        if participant_scene not in ("01", "02", "07"):
             raise ValueError(f"unsupported participant scene: {participant_scene!r}")
         if map_name != "SSS" or seeds != (0,):
             raise ValueError(f"participant scene {participant_scene} requires SSS road seed 0")

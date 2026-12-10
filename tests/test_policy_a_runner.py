@@ -143,7 +143,7 @@ def test_policy_a_uses_exact_scenes_and_distinct_runs(tmp_path):
     assert SCENES == {
         "C-1": Scene("C", 1), "C-5": Scene("C", 5), "C-10": Scene("C", 10),
         "X-R": Scene("X", 0), "X-L": Scene("X", 5),
-        "01": Scene("SSS", 0, "01"), "07": Scene("SSS", 0, "07"),
+        "01": Scene("SSS", 0, "01"), "02": Scene("SSS", 0, "02"), "07": Scene("SSS", 0, "07"),
     }
     paths = {
         run_directory(tmp_path, scene, smoke, recipe)

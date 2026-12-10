@@ -214,6 +214,10 @@ def _training_env(
     env.set_compact_training_info(True)
     if scenario_steps:
         env.restore_scenario_step_counts(scenario_steps)
+    if participant_scene is not None:
+        from .participant_training import ParticipantTrainingMetrics
+
+        env = ParticipantTrainingMetrics(env)
     return Monitor(env)
 
 
@@ -286,6 +290,9 @@ class TransitionLedger(BaseCallback):
             counter["episodes_completed"] += 1
             truncated = bool(info.get("TimeLimit.truncated", False))
             reason = _termination_reason(terminated=not truncated, truncated=truncated, flags=info)
+            participant_metrics = info.get("training_participant_metrics", {})
+            if participant_metrics.get("crash_human") and reason == "crash":
+                reason = "crash_human"
             episode_reward = info["episode"]["r"]
             if episode.rewards and not math.isclose(math.fsum(episode.rewards.values()), episode_reward, abs_tol=1e-6):
                 raise RuntimeError(f"{self.condition.id} worker {rank}: reward terms differ from the episode return")
@@ -302,6 +309,7 @@ class TransitionLedger(BaseCallback):
                 "lane_step_rate": episode.lane_steps / episode.steps,
                 "termination_reason": reason,
                 **{f"reward_{term}": value for term, value in episode.rewards.items()},
+                **participant_metrics,
             })
             self.episodes[rank] = EpisodeCounter()
         return True
@@ -490,15 +498,25 @@ class TrainingRun:
             episode_fields += ("reward_heading",)
         if self.start_lane_center_coef != 0.0:
             episode_fields += ("reward_start_lane_center",)
-        _write_csv(self.run_dir / "training_episodes.csv", episode_fields, [
-            row for entry in self.history for row in entry["episodes"]
-        ])
+        episodes = [row for entry in self.history for row in entry["episodes"]]
+        if any("participants" in row for row in episodes):
+            from .participant_training import PARTICIPANT_EPISODE_FIELDS
+
+            episode_fields += ("rollout_update", *PARTICIPANT_EPISODE_FIELDS)
+            episodes = [
+                {**row, "participants": json.dumps(row["participants"])} if "participants" in row else row
+                for row in episodes
+            ]
+        _write_csv(self.run_dir / "training_episodes.csv", episode_fields, episodes)
         _write_csv(self.run_dir / "seed_usage.csv", SEED_FIELDS, self.history[-1]["seed_usage"] if self.history else [])
 
     def _record(self, model: RecordedPPO) -> None:
         assert self.ledger is not None
         step = int(model.num_timesteps)
         episodes = self.ledger.finished
+        if self.participant_scene is not None:
+            for episode in episodes:
+                episode["rollout_update"] = len(self.history) + 1
         stage_split = self._stage_split(step)
         values = model.logger.name_to_value
         update = {

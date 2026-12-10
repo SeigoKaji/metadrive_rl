@@ -7,6 +7,7 @@ from contextlib import closing
 from dataclasses import asdict, dataclass, replace
 import fcntl
 from hashlib import sha256
+import math
 import os
 from pathlib import Path
 import re
@@ -80,7 +81,13 @@ class Scene:
 SCENES = {
     **{f"C-{seed}": Scene("C", seed) for seed in (1, 5, 10)},
     **{direction: Scene("X", seed) for direction, seed in MAP_SEEDS.items()},
-    **{scene: Scene("SSS", 0, scene) for scene in ("01", "07")},
+    **{scene: Scene("SSS", 0, scene) for scene in ("01", "02", "07")},
+}
+
+PARTICIPANT_COLLISION_KEYS = {
+    "01": "crash_vehicle_penalty",
+    "02": "crash_human_penalty",
+    "07": "crash_vehicle_penalty",
 }
 
 
@@ -95,7 +102,10 @@ def default_output(recipe: str = RECIPE) -> Path:
     }[recipe]
 
 
-def _profile(smoke: bool, recipe: str = RECIPE) -> bytes:
+def _profile(
+    smoke: bool, recipe: str = RECIPE, *,
+    participant_scene: str | None = None, participant_collision_penalty: float | None = None,
+) -> bytes:
     plan = RECIPES[recipe]
     profile = round13._profile(smoke, rl_seed=RL_SEED, prediction_weight=plan.prediction_weight)
     if plan.prediction_horizons_s == (5.0,):
@@ -128,9 +138,21 @@ def _profile(smoke: bool, recipe: str = RECIPE) -> bytes:
     )
     if profile.count(previous) != 1:
         raise ValueError("Expected the archived current-lane lateral reward setting in the Round 13 profile")
-    return profile.replace(
+    profile = profile.replace(
         previous, b"# Scale progress by the lateral offset from the current lane center.\nuse_lateral_reward = true\n",
     )
+    if participant_collision_penalty is not None:
+        if participant_scene not in PARTICIPANT_COLLISION_KEYS:
+            raise ValueError("A participant collision penalty requires scene 01, 02 or 07")
+        if not math.isfinite(participant_collision_penalty) or participant_collision_penalty <= 0:
+            raise ValueError("The participant collision penalty must be positive and finite")
+        key = PARTICIPANT_COLLISION_KEYS[participant_scene]
+        common = b"\n[environment.common]\n"
+        if profile.count(common) != 1:
+            raise ValueError("Expected one common environment section in the Round 13 profile")
+        settings = f"{key} = {float(participant_collision_penalty)!r}\n".encode("ascii")
+        profile = profile.replace(common, common + settings, 1)
+    return profile
 
 
 def run_directory(output: Path, scene_id: str, smoke: bool, recipe: str = RECIPE) -> Path:
@@ -171,6 +193,13 @@ def _check_config(config: dict, condition: Condition, smoke: bool, profile_sha25
         raise ValueError(f"{condition.id}: effective PPO settings differ from the {recipe} plan")
 
     environment = config["environment"]
+    host = environment["host"]
+    penalty_key = PARTICIPANT_COLLISION_KEYS.get(condition.id)
+    if penalty_key is not None and penalty_key in profile.train_env_config and (
+        host.get(penalty_key) != profile.train_env_config[penalty_key]
+        or host.get(penalty_key.removesuffix("_penalty") + "_done") is not True
+    ):
+        raise ValueError(f"{condition.id}: effective participant collision penalty differs from the profile")
     if (
         environment["source"]["sha256"] != profile_sha256 or environment["lookahead"] != profile.lookahead_config
         or environment["map_name"] != scene.map_name or environment["scenario_seeds"] != [scene.map_seed]
@@ -181,7 +210,7 @@ def _check_config(config: dict, condition: Condition, smoke: bool, profile_sha25
         or environment["speed_reward_mode"] != plan.speed_reward_mode
         or environment.get("speed_reward_lambda_over", 0.0) != plan.speed_reward_lambda_over
         or not current_lane_progress(environment)
-        or environment["arrival_reward_mode"] != "metadrive" or environment["host"]["success_reward"] != GOAL_REWARD
+        or environment["arrival_reward_mode"] != "metadrive" or host["success_reward"] != GOAL_REWARD
     ):
         raise ValueError(f"{condition.id}: effective environment differs from the {recipe} plan")
 
@@ -338,15 +367,30 @@ def main() -> None:
     parser.add_argument("--scene", choices=SCENES, required=True)
     parser.add_argument("--recipe", choices=RECIPES, default=RECIPE)
     parser.add_argument("--output-root", type=Path, help="Output root (default depends on recipe)")
+    parser.add_argument(
+        "--participant-collision-penalty", type=float,
+        help="Positive magnitude of the terminal collision penalty for the participant in scene 01, 02 or 07",
+    )
     parser.add_argument("--smoke", action="store_true", help="Train two short rollouts, then evaluate one full episode")
     parser.add_argument("--resume", action="store_true", help="Reuse checkpoints from the same saved run")
     args = parser.parse_args()
-    output_root = args.output_root if args.output_root is not None else default_output(args.recipe)
+    try:
+        profile_content = _profile(
+            args.smoke, args.recipe,
+            participant_scene=SCENES[args.scene].participant_scene,
+            participant_collision_penalty=args.participant_collision_penalty,
+        )
+    except ValueError as error:
+        parser.error(str(error))
+    output_root = args.output_root
+    if output_root is None:
+        output_root = default_output(args.recipe)
+        if args.participant_collision_penalty is not None:
+            output_root /= f"participant_collision_penalty_{args.participant_collision_penalty!r}"
     root = run_directory(output_root, args.scene, args.smoke, args.recipe)
     if root.resolve() != root:
         parser.error("Run directories must stay inside the output root")
     root.mkdir(parents=True, exist_ok=True)
-    profile_content = _profile(args.smoke, args.recipe)
     profile_sha256 = sha256(profile_content).hexdigest()
     scene = SCENES[args.scene]
     plan = RECIPES[args.recipe]

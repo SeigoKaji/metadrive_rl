@@ -15,10 +15,28 @@ from experiments.scs_transfer.run_policy_a import (
 from lookahead_learning.checkpoint import resolve_lookahead_config
 
 
-def _publish(root, scene, *, recipe=RECIPE):
-    path = stages._evaluation_path(root, scene, recipe=recipe)
+def _publish(root, scene, *, recipe=RECIPE, smoke=False):
+    path = stages._evaluation_path(root, scene, recipe=recipe, smoke=smoke)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.touch()
+
+
+def test_static_study_checks_and_launches_with_same_collision_penalty(tmp_path, monkeypatch):
+    checked, started = [], []
+
+    def result(root, scene, *, recipe, smoke, participant_collision_penalty):
+        checked.append((scene, smoke, participant_collision_penalty))
+        return _participant_result(scene, recipe=recipe, reached=False, wrong_lane=False)
+
+    def run(root, scene, *, recipe, smoke, participant_collision_penalty):
+        started.append((scene, smoke, participant_collision_penalty))
+
+    monkeypatch.setattr(stages, "_result", result)
+    monkeypatch.setattr(stages, "_run", run)
+    stages.run_static_study(tmp_path, jobs=1, smoke=False, participant_collision_penalty=20)
+    expected = [(scene, False, 20) for scene in stages.PARTICIPANT_SCENES]
+    assert started == expected
+    assert checked == [(scene, True, 20) for scene in stages.PARTICIPANT_SCENES] + expected
 
 
 def _turn_result(scene, passed=True, *, recipe=RECIPE):
@@ -30,7 +48,7 @@ def _turn_result(scene, passed=True, *, recipe=RECIPE):
 
 
 def _participant_result(scene, *, recipe, reached, wrong_lane):
-    return {
+    result = {
         "scene_id": scene, "map_seed": 0, "recipe": recipe,
         "outcome": "passed_and_reached_goal" if reached else "crash_vehicle",
         "termination_reason": "wrong_lane_arrival" if wrong_lane else "success" if reached else "crash_vehicle",
@@ -38,8 +56,13 @@ def _participant_result(scene, *, recipe, reached, wrong_lane):
         "success": reached and not wrong_lane, "arrival_lane": 1 if wrong_lane else None,
         "wrong_lane_arrival": wrong_lane, "minimum_clearance_m": 2.0, "stopped_before_participant_timeout": False,
         "stop_duration_s": 0, "crash_vehicle": not reached, "crash_human": False, "out_of_road": False,
-        "actual_training_transitions": 606208, "source": "evaluation.json", "return_to_start_lane": None,
+        "episode_length": 50, "actual_training_transitions": 606208, "source": "evaluation.json",
+        "return_to_start_lane": None,
     }
+    if scene == "02":
+        result["participants"] = [{"pass_lane_index": ["start", "next", 0] if reached else None}]
+        result["passed_in_start_lane"] = reached
+    return result
 
 
 def _summary_scenes(root, stage, *, recipe=RECIPE):
@@ -57,12 +80,14 @@ def _summary_scenes(root, stage, *, recipe=RECIPE):
 def test_stage_one_stops_before_starting_next_scene(tmp_path, monkeypatch, failed, scenes):
     calls = []
 
-    def run(root, scene, *, recipe):
+    def run(root, scene, *, recipe, smoke):
         calls.append(scene)
         _publish(root, scene, recipe=recipe)
 
     monkeypatch.setattr(stages, "_run", run)
-    monkeypatch.setattr(stages, "_result", lambda root, scene, recipe: _turn_result(scene, scene != failed, recipe=recipe))
+    monkeypatch.setattr(
+        stages, "_result", lambda root, scene, recipe, smoke: _turn_result(scene, scene != failed, recipe=recipe),
+    )
     assert stages.first_failed_turn(tmp_path, train=True, jobs=1) == failed
     assert calls == scenes
     assert _summary_scenes(tmp_path, 1) == scenes
@@ -79,7 +104,7 @@ def test_turn_cohorts_wait_for_evaluations_and_respect_parallel_cap(tmp_path, mo
     lock = Lock()
     together = [Barrier(min(jobs, len(cohort)), timeout=3) for cohort in stages.TURN_COHORTS]
 
-    def run(root, scene, *, recipe):
+    def run(root, scene, *, recipe, smoke):
         group = 0 if scene.startswith("X-") else 1
         cohort = stages.TURN_COHORTS[group]
         with lock:
@@ -94,7 +119,7 @@ def test_turn_cohorts_wait_for_evaluations_and_respect_parallel_cap(tmp_path, mo
         with lock:
             live.remove(scene)
 
-    def result(root, scene, *, recipe):
+    def result(root, scene, *, recipe, smoke):
         with lock:
             evaluated.add(scene)
         return _turn_result(scene, recipe=recipe)
@@ -113,14 +138,14 @@ def test_curve_failure_keeps_active_result_and_does_not_launch_third_curve(tmp_p
     for scene in ("X-R", "X-L"):
         _publish(tmp_path, scene)
 
-    def run(root, scene, *, recipe):
+    def run(root, scene, *, recipe, smoke):
         calls.append(scene)
         together.wait()
         if scene == "C-5":
             assert failed_read.wait(timeout=3)
         _publish(root, scene, recipe=recipe)
 
-    def result(root, scene, *, recipe):
+    def result(root, scene, *, recipe, smoke):
         if scene == "C-1":
             failed_read.set()
         return _turn_result(scene, scene != "C-1", recipe=recipe)
@@ -138,13 +163,15 @@ def test_curve_failure_keeps_active_result_and_does_not_launch_third_curve(tmp_p
 def test_failed_intersection_keeps_other_intersection_evaluation(tmp_path, monkeypatch):
     together = Barrier(2, timeout=3)
 
-    def run(root, scene, *, recipe):
+    def run(root, scene, *, recipe, smoke):
         assert scene in ("X-R", "X-L")
         together.wait()
         _publish(root, scene, recipe=recipe)
 
     monkeypatch.setattr(stages, "_run", run)
-    monkeypatch.setattr(stages, "_result", lambda root, scene, recipe: _turn_result(scene, scene != "X-R", recipe=recipe))
+    monkeypatch.setattr(
+        stages, "_result", lambda root, scene, recipe, smoke: _turn_result(scene, scene != "X-R", recipe=recipe),
+    )
     assert stages.first_failed_turn(tmp_path, train=True) == "X-R"
     assert _summary_scenes(tmp_path, 1) == ["X-R", "X-L"]
 
@@ -152,7 +179,7 @@ def test_failed_intersection_keeps_other_intersection_evaluation(tmp_path, monke
 def test_job_error_keeps_completed_companion_evaluation(tmp_path, monkeypatch):
     together = Barrier(2, timeout=3)
 
-    def run(root, scene, *, recipe):
+    def run(root, scene, *, recipe, smoke):
         assert scene in ("X-R", "X-L")
         together.wait()
         if scene == "X-R":
@@ -160,7 +187,7 @@ def test_job_error_keeps_completed_companion_evaluation(tmp_path, monkeypatch):
         _publish(root, scene, recipe=recipe)
 
     monkeypatch.setattr(stages, "_run", run)
-    monkeypatch.setattr(stages, "_result", lambda root, scene, recipe: _turn_result(scene, recipe=recipe))
+    monkeypatch.setattr(stages, "_result", lambda root, scene, recipe, smoke: _turn_result(scene, recipe=recipe))
     with pytest.raises(subprocess.CalledProcessError):
         stages.first_failed_turn(tmp_path, train=True)
     assert _summary_scenes(tmp_path, 1) == ["X-L"]
@@ -172,19 +199,19 @@ def test_stage_two_requires_finished_full_run(tmp_path):
 
 
 @pytest.mark.parametrize(("passed_01", "jobs", "scenes"), [
-    (False, 1, ["01"]), (True, 1, ["01", "07"]), (False, 4, ["01", "07"]),
+    (False, 1, ["01"]), (True, 1, ["01", "02", "07"]), (False, 4, ["01", "02", "07"]),
 ])
 def test_stage_two_requires_physical_goal_after_passing_participants(tmp_path, monkeypatch, passed_01, jobs, scenes):
     calls = []
-    together = Barrier(min(jobs, 2), timeout=3)
+    together = Barrier(min(jobs, len(stages.PARTICIPANT_SCENES)), timeout=3)
 
-    def run(root, scene, *, recipe):
+    def run(root, scene, *, recipe, smoke):
         calls.append(scene)
         together.wait()
         _publish(root, scene, recipe=recipe)
 
-    def evaluated(root, scene, *, recipe):
-        reached = passed_01 or scene == "07"
+    def evaluated(root, scene, *, recipe, smoke):
+        reached = passed_01 or scene != "01"
         wrong_lane = scene == "01" and reached
         return _participant_result(scene, recipe=recipe, reached=reached, wrong_lane=wrong_lane)
 
@@ -193,16 +220,71 @@ def test_stage_two_requires_physical_goal_after_passing_participants(tmp_path, m
     assert stages.first_failed_participant_scene(tmp_path, jobs=jobs) == (None if passed_01 else "01")
     assert set(calls) == set(scenes)
     assert _summary_scenes(tmp_path, 2) == scenes
+    if "02" in scenes:
+        with (tmp_path / "full" / "stage2.csv").open(encoding="utf-8-sig", newline="") as stream:
+            pedestrian = next(row for row in csv.DictReader(stream) if row["scene_id"] == "02")
+        assert pedestrian["pass_lane"] == "0" and pedestrian["passed_in_start_lane"] == "True"
 
 
 def test_stage_two_cli_does_not_launch_if_stage_one_failed(tmp_path, monkeypatch):
     _publish(tmp_path, "X-R")
-    monkeypatch.setattr(stages, "_result", lambda root, scene, recipe: _turn_result(scene, False, recipe=recipe))
-    monkeypatch.setattr(stages, "_run", lambda root, scene, recipe: pytest.fail(f"unexpected launch for {scene}"))
+    monkeypatch.setattr(stages, "_result", lambda root, scene, recipe, smoke: _turn_result(scene, False, recipe=recipe))
+    monkeypatch.setattr(stages, "_run", lambda root, scene, recipe, smoke: pytest.fail(f"unexpected launch for {scene}"))
     monkeypatch.setattr(sys, "argv", ["policy_a_stages", "--stage", "2", "--output-root", str(tmp_path)])
     with pytest.raises(SystemExit) as exc:
         stages.main()
     assert exc.value.code == 1
+
+
+def test_static_study_requires_smoke_and_keeps_failed_drives(tmp_path, monkeypatch):
+    launched = []
+
+    def run(command, *, check):
+        assert check
+        scene = command[command.index("--scene") + 1]
+        recipe = command[command.index("--recipe") + 1]
+        assert recipe == RECIPE_TRIAL_D and scene in stages.PARTICIPANT_SCENES
+        smoke = "--smoke" in command
+        launched.append((smoke, scene))
+        _publish(tmp_path, scene, recipe=recipe, smoke=smoke)
+
+    def result(root, scene, *, recipe, smoke):
+        assert root == tmp_path and recipe == RECIPE_TRIAL_D
+        path = stages._evaluation_path(root, scene, recipe=recipe, smoke=smoke)
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        reached = scene == "07"
+        result = _participant_result(scene, recipe=recipe, reached=reached, wrong_lane=False)
+        if scene == "02":
+            result.update(outcome="crash_human", termination_reason="crash_human",
+                          crash_human=True, crash_vehicle=False, passed_in_start_lane=False)
+        return result
+
+    monkeypatch.setattr(stages, "STATIC_STUDY_OUTPUT", tmp_path)
+    monkeypatch.setattr(stages.subprocess, "run", run)
+    monkeypatch.setattr(stages, "_result", result)
+    cli = ["policy_a_stages", "--static-study", "--jobs", "1"]
+    monkeypatch.setattr(sys, "argv", cli)
+    with pytest.raises(SystemExit) as exc:
+        stages.main()
+    assert exc.value.code == 1 and not launched
+
+    monkeypatch.setattr(sys, "argv", [*cli, "--smoke"])
+    stages.main()
+    monkeypatch.setattr(sys, "argv", cli)
+    stages.main()
+    assert launched == [(smoke, scene) for smoke in (True, False) for scene in ("01", "02", "07")]
+    launched.clear()
+    stages.main()
+    assert not launched
+    for budget in ("smoke", "full"):
+        path = tmp_path / budget / RECIPE_TRIAL_D / "static_evaluations.csv"
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        assert [row["scene_id"] for row in rows] == ["01", "02", "07"]
+        assert [row["outcome"] for row in rows] == ["crash_vehicle", "crash_human", "passed_and_reached_goal"]
+        assert rows[1]["passed_in_start_lane"] == "False"
+        assert rows[1]["pass_lane"] == ""
 
 
 @pytest.mark.parametrize("candidate", [RECIPE_5S, RECIPE_OVER1])
@@ -227,7 +309,7 @@ def test_candidate_cli_passes_recipe_to_both_stages_and_keeps_legacy_summaries(t
         launched.append(scene)
         _publish(tmp_path, scene, recipe=candidate)
 
-    def result(root, scene, *, recipe):
+    def result(root, scene, *, recipe, smoke):
         assert root == tmp_path and recipe == candidate
         if scene in stages.TURN_SCENES:
             return _turn_result(scene, recipe=recipe)

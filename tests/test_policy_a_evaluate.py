@@ -1,6 +1,7 @@
 """Exercise policy A classifications against simulator scenes and terminal flags."""
 
 import json
+import math
 
 import numpy as np
 import pytest
@@ -102,6 +103,39 @@ def test_scene_01_records_clearance_and_actual_lane_at_wrong_lane_goal():
     json.dumps(result, allow_nan=False)
 
 
+@pytest.mark.parametrize("lane_number", [0, 1])
+def test_scene_02_records_circle_clearance_and_lane_at_passage(lane_number):
+    poses = tuple(_straight_pose(s, lane_number) for s in (31.0, 35.0, 39.0))
+    env = make_env("SSS", (0,), 0, participant_scene="02", arrival_reward_mode="metadrive")
+    try:
+        result = evaluate_policy_a(_PoseProbe(env, (*poses, _goal_pose(lane_number))), env, seed=0, max_steps=4)
+        ego = env.unwrapped.agent
+        half_length, half_width = ego.LENGTH / 2, ego.WIDTH / 2
+    finally:
+        env.close()
+
+    pedestrian, = result["participants"]
+    assert pedestrian["pedestrian_id"] == "static_pedestrian_0"
+    assert pedestrian["radius_m"] == pytest.approx(0.35)
+    assert pedestrian["front_s_m"] - pedestrian["rear_s_m"] == pytest.approx(0.70)
+    assert pedestrian["pass_step"] == 3
+    assert pedestrian["pass_lane_index"][-1] == lane_number
+    assert result["passed_all_participants"] is True
+    assert result["passed_in_start_lane"] is (lane_number == 0)
+    assert result["outcome"] == "passed_and_reached_goal"
+    assert result["arrival_lane"] == lane_number
+    assert result["wrong_lane_arrival"] is (lane_number == 1)
+    assert result["crash_human"] is False
+    center_x, center_y = pedestrian["position_xy_m"]
+    diagonal = result["step_trace"][1]
+    alongside = result["step_trace"][2]
+    lateral_gap = abs(center_y - alongside["y_m"]) - half_width
+    expected_diagonal = math.hypot(center_x - diagonal["x_m"] - half_length, lateral_gap) - pedestrian["radius_m"]
+    assert diagonal["participant_clearances_m"] == pytest.approx([expected_diagonal], abs=1e-5)
+    assert result["minimum_clearance_m"] == pytest.approx(lateral_gap - pedestrian["radius_m"], abs=1e-5)
+    json.dumps(result, allow_nan=False)
+
+
 def test_scene_07_records_full_return_between_the_two_overtakes():
     poses = tuple(_straight_pose(s, lane) for s, lane in ((35, 1), (42, 1), (48, 0), (85, 0), (92, 0)))
     env = make_env("SSS", (0,), 0, participant_scene="07")
@@ -120,8 +154,9 @@ def test_scene_07_records_full_return_between_the_two_overtakes():
 
 
 @pytest.mark.parametrize("horizon", [20, 21])
-def test_stop_classification_requires_runtime_time_limit(horizon):
-    env = make_env("SSS", (0,), 0, participant_scene="01")
+@pytest.mark.parametrize("scene", ["01", "02"])
+def test_stop_classification_requires_runtime_time_limit(horizon, scene):
+    env = make_env("SSS", (0,), 0, participant_scene=scene)
     env.unwrapped.config["horizon"] = horizon
     try:
         stopped = evaluate_policy_a(_PoseProbe(env), env, seed=0, max_steps=20)
@@ -146,8 +181,33 @@ def test_vehicle_contact_uses_physical_zero_clearance():
     assert result["passed_all_participants"] is False
 
 
-def test_static_clearance_captures_interior_tick_and_removes_observer(monkeypatch):
-    env = make_env("SSS", (0,), 0, participant_scene="01")
+def test_scene_02_pedestrian_contact_uses_physical_zero_clearance():
+    def approach_contact(env):
+        host = env.unwrapped
+        pedestrian, = host.engine.static_pedestrian_manager.pedestrians
+        lane = env.geometry.path.lanes[0]
+        s, lateral = lane.local_coordinates(pedestrian.position)
+        contact_lateral = math.copysign(abs(lateral) - host.agent.WIDTH / 2 - pedestrian.RADIUS / 2, lateral)
+        host.agent.set_velocity([4.0, 0.0])
+        return lane.position(s - 3.0, contact_lateral), lane.heading_theta_at(s)
+
+    env = make_env("SSS", (0,), 0, participant_scene="02")
+    try:
+        result = evaluate_policy_a(_PoseProbe(env, (approach_contact,)), env, seed=0, max_steps=5)
+    finally:
+        env.close()
+
+    assert result["termination_reason"] == result["outcome"] == "crash_human"
+    assert result["crash_human"] is True
+    assert result["crash_vehicle"] is False
+    assert result["minimum_clearance_m"] == 0.0
+    assert result["passed_all_participants"] is False
+    assert result["passed_in_start_lane"] is False
+
+
+@pytest.mark.parametrize("scene", ["01", "02"])
+def test_static_clearance_captures_interior_tick_and_removes_observer(monkeypatch, scene):
+    env = make_env("SSS", (0,), 0, participant_scene=scene)
     env.unwrapped.config["horizon"] = 1
     try:
         env.reset(seed=0)
@@ -160,7 +220,8 @@ def test_static_clearance_captures_interior_tick_and_removes_observer(monkeypatc
             nonlocal tick
             step()
             tick += 1
-            probe = _straight_pose(35.0, 1) if tick == 2 else _straight_pose(5.0, 0)
+            near_lane = 0 if scene == "02" else 1
+            probe = _straight_pose(35.0, near_lane) if tick == 2 else _straight_pose(5.0, 0)
             position, heading = probe(env)
             host.agent.set_position(position)
             host.agent.set_heading_theta(heading)
@@ -168,9 +229,15 @@ def test_static_clearance_captures_interior_tick_and_removes_observer(monkeypatc
         monkeypatch.setattr(engine, "step_physics_world", place_at_tick)
         result = evaluate_policy_a(_PoseProbe(env), env, seed=0)
         assert engine.step_physics_world is place_at_tick
-        expected_clearance = env.geometry.path.lanes[0].width_at(0) - (
-            host.agent.WIDTH + engine.lead_vehicle_manager.vehicles[0].WIDTH
-        ) / 2
+        lane = env.geometry.path.lanes[0]
+        if scene == "02":
+            pedestrian, = engine.static_pedestrian_manager.pedestrians
+            _, lateral = lane.local_coordinates(pedestrian.position)
+            expected_clearance = abs(lateral) - host.agent.WIDTH / 2 - pedestrian.RADIUS
+        else:
+            expected_clearance = lane.width_at(0) - (
+                host.agent.WIDTH + engine.lead_vehicle_manager.vehicles[0].WIDTH
+            ) / 2
     finally:
         env.close()
 
@@ -180,6 +247,34 @@ def test_static_clearance_captures_interior_tick_and_removes_observer(monkeypatc
     assert result["minimum_clearance_m"] == pytest.approx(expected_clearance, abs=1e-5)
     assert result["minimum_physics_sampled_clearance_m"] == result["minimum_clearance_m"]
     assert result["minimum_sampled_clearance_m"] > 20.0
+
+
+def test_scene_02_lane_keeping_checks_between_control_samples(monkeypatch):
+    env = make_env("SSS", (0,), 0, participant_scene="02")
+    try:
+        env.reset(seed=0)
+        host = env.unwrapped
+        step = host.engine.step_physics_world
+        tick = 0
+
+        def place_at_tick():
+            nonlocal tick
+            step()
+            tick += 1
+            probe = _straight_pose(39.0, int(tick == 2))
+            position, heading = probe(env)
+            host.agent.set_position(position)
+            host.agent.set_heading_theta(heading)
+
+        monkeypatch.setattr(host.engine, "step_physics_world", place_at_tick)
+        result = evaluate_policy_a(_PoseProbe(env), env, seed=0, max_steps=1)
+    finally:
+        env.close()
+
+    assert result["passed_all_participants"] is True
+    assert all(row["ego_fully_in_start_lane"] for row in result["step_trace"])
+    assert result["step_trace"][1]["ego_fully_in_start_lane_through_step"] is False
+    assert result["passed_in_start_lane"] is False
 
 
 def test_physical_arrival_is_retained_when_road_failure_clears_goal_flags(monkeypatch):

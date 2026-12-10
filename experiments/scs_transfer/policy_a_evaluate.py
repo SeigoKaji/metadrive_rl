@@ -8,7 +8,7 @@ from itertools import groupby
 from typing import Any
 
 import numpy as np
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
 
 from .round11_followup1_metrics import turn_crossing_indices
 from .telemetry import STOP_SECONDS, STOP_SPEED_KMH
@@ -22,48 +22,74 @@ FAILURE_FLAGS = (
 TERMINAL_FLAGS = (*FAILURE_FLAGS, "arrive_dest", "max_step", "TimeLimit.truncated")
 
 
-class _StaticVehicles:
-    """Fixed physical chassis and longitudinal extents on the straight road."""
+class _StaticParticipants:
+    """Physical footprints and longitudinal extents on the straight road."""
 
-    def __init__(self, manager, geometry):
+    def __init__(self, manager, geometry, *, pedestrian=False):
         lane = geometry.path.lanes[0]
         self.origin = np.asarray(lane.start)
         heading = lane.heading_theta_at(0.0)
         self.forward = np.array([math.cos(heading), math.sin(heading)])
         self.lateral = np.array([-self.forward[1], self.forward[0]])
         self.half_lane_width = lane.width_at(0.0) / 2
-        self.footprints = []
+        self.pedestrian = pedestrian
+        self.contact_flag = "crash_human" if pedestrian else "crash_vehicle"
+        self.footprints: list[tuple[Point | Polygon, float]] = []
         self.records = []
-        vehicles = {vehicle.id: vehicle for vehicle in manager.vehicles}
+        actors = manager.pedestrians if pedestrian else manager.vehicles
+        actors_by_id = {actor.id: actor for actor in actors}
+        id_field = "pedestrian_id" if pedestrian else "vehicle_id"
         for source in manager.records:
             if source["speed_kmh"] != 0.0:
                 raise ValueError("policy A static evaluation requires stopped participants")
-            vehicle = vehicles[source["vehicle_id"]]
-            corners = np.asarray(vehicle.bounding_box)
-            extent = (corners - self.origin) @ self.forward
-            self.footprints.append(Polygon(corners))
+            actor = actors_by_id[source[id_field]]
+            if pedestrian:
+                center = np.asarray(actor.position)
+                radius = float(actor.RADIUS)
+                longitudinal_center = float((center - self.origin) @ self.forward)
+                footprint = Point(center)
+                rear, front = longitudinal_center - radius, longitudinal_center + radius
+                dimensions = {
+                    "radius_m": radius, "height_m": float(actor.HEIGHT),
+                    "position_xy_m": center.tolist(), "spawn_lateral_m": float(source["spawn_lateral_m"]),
+                }
+            else:
+                corners = np.asarray(actor.bounding_box)
+                extent = (corners - self.origin) @ self.forward
+                footprint = Polygon(corners)
+                radius = 0.0
+                rear, front = float(extent.min()), float(extent.max())
+                dimensions = {"length_m": float(actor.LENGTH), "width_m": float(actor.WIDTH)}
+            self.footprints.append((footprint, radius))
             self.records.append({
-                "vehicle_id": str(vehicle.id), "lane_index": list(source["lane_index"]),
+                id_field: str(actor.id), "lane_index": list(source["lane_index"]),
                 "distance_from_spawn_m": float(source["distance_m"]),
-                "length_m": float(vehicle.LENGTH), "width_m": float(vehicle.WIDTH),
-                "rear_s_m": float(extent.min()), "front_s_m": float(extent.max()),
+                **dimensions, "rear_s_m": rear, "front_s_m": front,
             })
-        if not self.records or len(self.records) != len(vehicles):
+        if not self.records or len(self.records) != len(actors_by_id):
             raise ValueError("policy A requires one placement record per static participant")
 
     def sample(self, ego) -> Row:
         corners = np.asarray(ego.bounding_box)
-        relative = corners - self.origin
-        extent = relative @ self.forward
+        rear, front = self.longitudinal_extents(corners)
         return {
-            "ego_rear_s_m": float(extent.min()), "ego_front_s_m": float(extent.max()),
-            "ego_fully_in_start_lane": bool(np.max(abs(relative @ self.lateral)) <= self.half_lane_width),
+            "ego_rear_s_m": rear, "ego_front_s_m": front,
+            "ego_fully_in_start_lane": self.fully_in_start_lane(corners),
             "participant_clearances_m": self.clearances(corners),
         }
 
+    def longitudinal_extents(self, corners) -> tuple[float, float]:
+        extent = (corners - self.origin) @ self.forward
+        return float(extent.min()), float(extent.max())
+
+    def fully_in_start_lane(self, corners) -> bool:
+        return bool(np.max(abs((corners - self.origin) @ self.lateral)) <= self.half_lane_width)
+
     def clearances(self, corners) -> list[float]:
         ego_polygon = Polygon(corners)
-        return [float(ego_polygon.distance(footprint)) for footprint in self.footprints]
+        # For the pedestrian, distance to its center minus the physical radius
+        # gives the exact circle clearance, including at a vehicle corner.
+        return [max(0.0, float(ego_polygon.distance(footprint)) - radius) for footprint, radius in self.footprints]
 
 
 @contextmanager
@@ -154,7 +180,12 @@ def _curve_metrics(geometry, rows: list[Row]) -> Row:
     }
 
 
-def _participant_metrics(participants: _StaticVehicles | None, rows: list[Row]) -> Row:
+def _can_record_pass(on_route_road: bool, flags: Row) -> bool:
+    return on_route_road and not any(flags.get(flag, False)
+                                     for flag in ("out_of_road", "crash_vehicle", "crash_human"))
+
+
+def _participant_metrics(participants: _StaticParticipants | None, rows: list[Row]) -> Row:
     if participants is None:
         return {
             "participants": [], "passed_all_participants": None, "minimum_clearance_m": None,
@@ -165,8 +196,7 @@ def _participant_metrics(participants: _StaticVehicles | None, rows: list[Row]) 
     records = []
     for index, participant in enumerate(participants.records):
         passing = next((row for row in rows[1:] if row["ego_rear_s_m"] >= participant["front_s_m"]
-                        and row["on_route_road"] and not row["out_of_road"]
-                        and not row["crash_vehicle"] and not row["crash_human"]), None)
+                        and _can_record_pass(row["on_route_road"], row)), None)
         records.append({
             **participant, "pass_step": None if passing is None else passing["step"],
             "minimum_sampled_clearance_m": min(row["participant_clearances_m"][index] for row in rows),
@@ -174,6 +204,8 @@ def _participant_metrics(participants: _StaticVehicles | None, rows: list[Row]) 
                 row["participant_physics_min_clearances_m"][index] for row in rows
             ),
         })
+        if participants.pedestrian:
+            records[-1]["pass_lane_index"] = None if passing is None else passing["vehicle_lane_index"]
     return_row = None
     if len(records) == 2 and records[0]["pass_step"] is not None:
         left_start_lane = False
@@ -189,15 +221,21 @@ def _participant_metrics(participants: _StaticVehicles | None, rows: list[Row]) 
                 }
                 break
     physics_minimum = min(record["minimum_physics_sampled_clearance_m"] for record in records)
-    return {
-        "participants": records, "passed_all_participants": all(record["pass_step"] is not None for record in records),
-        # Bullet can resolve a contact during the tick before its final sample.
-        # In these scenes the listed stopped vehicles are the only other cars.
-        "minimum_clearance_m": 0.0 if any(row["crash_vehicle"] for row in rows[1:]) else physics_minimum,
+    passed = all(record["pass_step"] is not None for record in records)
+    # Bullet can resolve a contact during the tick before its final sample.
+    contact = any(row[participants.contact_flag] for row in rows[1:])
+    metrics = {
+        "participants": records, "passed_all_participants": passed,
+        "minimum_clearance_m": 0.0 if contact else physics_minimum,
         "minimum_sampled_clearance_m": min(record["minimum_sampled_clearance_m"] for record in records),
         "minimum_physics_sampled_clearance_m": physics_minimum,
         "return_to_start_lane": return_row,
     }
+    if participants.pedestrian:
+        metrics["passed_in_start_lane"] = passed and all(
+            row["ego_fully_in_start_lane_through_step"] for row in rows[:max(r["pass_step"] for r in records) + 1]
+        )
+    return metrics
 
 
 def _stop_runs(rows: list[Row], dt: float) -> list[Row]:
@@ -243,18 +281,33 @@ def evaluate_policy_a(model, env, *, seed: int, max_steps: int | None = None) ->
     if int(info["env_seed"]) != seed:
         raise ValueError(f"policy A requested map seed {seed}, got {info['env_seed']}")
     geometry = env.geometry
-    manager = getattr(raw.engine, "lead_vehicle_manager", None)
-    participants = None if manager is None else _StaticVehicles(manager, geometry)
+    pedestrian_manager = getattr(raw.engine, "static_pedestrian_manager", None)
+    vehicle_manager = getattr(raw.engine, "lead_vehicle_manager", None)
+    participants = None
+    if pedestrian_manager is not None:
+        participants = _StaticParticipants(pedestrian_manager, geometry, pedestrian=True)
+    elif vehicle_manager is not None:
+        participants = _StaticParticipants(vehicle_manager, geometry)
+    if raw.participant_scene == "02" and pedestrian_manager is None:
+        raise RuntimeError("scene 02 requires the static pedestrian manager")
     dt = float(info["lookahead_learning"]["dt_seconds"])
     rows = [_sample(raw, info, step=0, dt=dt)]
     samples_this_step = []
+    full_lane_this_step = []
     physics_observer = nullcontext()
     if participants is not None:
         rows[0].update(participants.sample(raw.agent))
         rows[0]["participant_physics_min_clearances_m"] = rows[0]["participant_clearances_m"]
-        physics_observer = _observe_physics_ticks(
-            raw.engine, lambda: samples_this_step.append(participants.clearances(raw.agent.bounding_box))
-        )
+        if participants.pedestrian:
+            rows[0]["ego_fully_in_start_lane_through_step"] = rows[0]["ego_fully_in_start_lane"]
+
+        def observe_tick():
+            corners = raw.agent.bounding_box
+            samples_this_step.append(participants.clearances(corners))
+            if participants.pedestrian:
+                full_lane_this_step.append(participants.fully_in_start_lane(corners))
+
+        physics_observer = _observe_physics_ticks(raw.engine, observe_tick)
 
     with physics_observer:
         while True:
@@ -269,6 +322,9 @@ def evaluate_policy_a(model, env, *, seed: int, max_steps: int | None = None) ->
                 row["physics_ticks"] = len(samples_this_step)
                 row["participant_physics_min_clearances_m"] = [min(values) for values in zip(*samples_this_step)]
                 samples_this_step.clear()
+                if participants.pedestrian:
+                    row["ego_fully_in_start_lane_through_step"] = all(full_lane_this_step) and row["ego_fully_in_start_lane"]
+                    full_lane_this_step.clear()
             rows.append(row)
             if terminated or truncated or row["step"] == max_steps:
                 break
@@ -328,6 +384,14 @@ def evaluate_policy_a(model, env, *, seed: int, max_steps: int | None = None) ->
                             "The destination check uses the final pose and success follows the environment flag.",
             "jerk": "Finite difference of consecutive post-action acceleration samples over one control interval.",
             "speed_error": "Absolute deviation from the fixed-route Roach target on states with a defined target.",
+            **({
+                "clearance": "Minimum planar clearance from the ego chassis to the pedestrian circle at reset "
+                             "and after each physics tick. Pedestrian contact sets the episode minimum to zero. "
+                             "minimum_sampled_clearance_m uses reset/control samples only.",
+                "passed": "The ego chassis rear reaches or goes beyond the pedestrian circle's front along the road.",
+                "passed_in_start_lane": "The entire ego chassis stays within the start lane at reset and at each "
+                                        "physics/control sample through the first passing control sample.",
+            } if raw.participant_scene == "02" else {}),
         },
         **curve, **static, **_motion_metrics(rows, dt), "step_trace": rows,
     }
