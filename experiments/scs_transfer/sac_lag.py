@@ -23,7 +23,9 @@ with a Lagrange multiplier ``lagrange_multiplier`` (lambda):
 With ``lagrange_fixed=True`` and ``lagrange_multiplier_init=0`` the policy, reward
 critics and entropy coefficient follow SB3 SAC exactly: the cost critics use the
 same replay batch and the same next actions, and they are initialized from a
-separate random stream.
+separate random stream.  This holds for networks without random layers such as
+Dropout.  A random layer in the cost critics draws from the global generator and
+changes later samples.
 """
 
 from __future__ import annotations
@@ -175,6 +177,15 @@ class SACLag(SAC):
         return [*state_dicts, "cost_critic", "cost_critic_target", "cost_critic.optimizer"], variables
 
     # ----- episode costs and the multiplier -----
+
+    def _setup_learn(self, total_timesteps, callback=None, reset_num_timesteps=True, tb_log_name="run",
+                     progress_bar=False):
+        # SB3 resets the environments under the same condition. Drop costs of unfinished episodes then.
+        resets_environments = reset_num_timesteps or self._last_obs is None
+        result = super()._setup_learn(total_timesteps, callback, reset_num_timesteps, tb_log_name, progress_bar)
+        if resets_environments:
+            self._running_episode_costs = None
+        return result
 
     def _store_transition(self, replay_buffer, buffer_action, new_obs, reward, dones, infos) -> None:
         costs = read_costs(infos, self.cost_key)

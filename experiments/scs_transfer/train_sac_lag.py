@@ -315,6 +315,8 @@ class Trainer:
                             log_interval=1_000_000)
             if model.num_timesteps != self.budget.total or self.last_step != self.budget.total:
                 raise RuntimeError(f"SAC-Lag stopped before finishing {self.budget.total} transitions")
+            # An interruption after the last ledger can leave the CSV files one interval behind.
+            self._refresh_csv()
             pending = self.final_model.with_suffix(".tmp.zip")
             shutil.copyfile(self._paths(self.last_step)[0], pending)
             reloaded = RecordedSACLag.load(pending, device="cpu", custom_objects={"buffer_size": N_ENVS})
@@ -394,8 +396,8 @@ def _cost_ledger_class():
             result = super()._on_step()
             for row in self.finished[before:]:
                 row.update(completed[row["worker"]])
-                # An episode without cost, goal or passing every participant ran out of time.
-                stalled = (row["episode_cost"] == 0.0 and row["termination_reason"] != "success"
+                # A timeout without cost or passing every participant.
+                stalled = (row["termination_reason"] == "max_step_truncation" and row["episode_cost"] == 0.0
                            and not row.get("passed_all_participants", False))
                 row["stalled_without_passing"] = stalled
                 # The same end after coming within 10 m of a participant is a stop in front of it.

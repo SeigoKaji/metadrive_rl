@@ -126,6 +126,19 @@ def test_multiplier_falls_to_zero_without_cost():
     assert model.lagrange_multiplier == 0.0
 
 
+def test_environment_reset_drops_costs_of_unfinished_episodes():
+    # Two-step episodes with cost 1 per step. learn() resets the environment by default.
+    model = SACLag("MlpPolicy", _vec_env(cost=1.0, horizon=2, n_envs=1), lagrange_update_interval=1, **SMALL)
+    model.learn(1)
+    assert model.completed_episodes == 0
+    model.learn(2)
+    assert model.recent_episode_costs == [2.0]
+    # Continuing without a reset keeps the unfinished episode.
+    model.learn(1, reset_num_timesteps=False)
+    model.learn(1, reset_num_timesteps=False)
+    assert model.recent_episode_costs == [2.0, 2.0]
+
+
 def test_save_and_load_restore_the_multiplier_and_cost_critics(tmp_path):
     model = SACLag("MlpPolicy", _vec_env(cost=1.0, horizon=10), cost_limit=1.0, lagrange_learning_rate=0.01,
                    lagrange_update_interval=20, cost_window_episodes=4, **SMALL)
