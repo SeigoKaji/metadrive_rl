@@ -159,10 +159,10 @@ class SACLag(SAC):
             raise ValueError("lagrange_update_interval must be a multiple of the number of environments")
         # Use a separate random stream so the SAC networks and samples stay unchanged.
         seed = (0 if self.seed is None else int(self.seed)) + COST_CRITIC_SEED_OFFSET
-        # th.manual_seed also reseeds every CUDA device, so fork and restore all of them.
-        devices = list(range(th.cuda.device_count())) if th.cuda.is_available() else []
-        with th.random.fork_rng(devices=devices):
-            th.manual_seed(seed)
+        # SB3 builds critics on the CPU and then moves them, so only the CPU generator draws the
+        # initial weights. Seed that generator alone; th.manual_seed would also touch CUDA.
+        with th.random.fork_rng(devices=[]):
+            th.default_generator.manual_seed(seed)
             self.cost_critic = self.policy.make_critic(features_extractor=None)
             self.cost_critic_target = self.policy.make_critic(features_extractor=None)
         self.cost_critic_target.load_state_dict(self.cost_critic.state_dict())
