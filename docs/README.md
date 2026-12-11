@@ -8,6 +8,7 @@
 
 - [指定経路に沿った進捗報酬の定義と計算例](route_progress_reward/reward_explanation.md)
 - [静止した道路参加者の配置と実験結果](other_participants/README.md)
+- [Zhangらの回避経路生成と方針BのPPO学習](other_participants/zhang_planning.md)
 - [交差点の走行実験ダッシュボード](experiment_dashboard.html)
 - [X字交差点の右左折学習](X字交差点の右左折学習.md)（Round 13まで）
 - [Round 12 総括](round12_report.html)

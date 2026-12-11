@@ -8,4 +8,6 @@ stable-baselines3[extra]
 Pillow
 opencv-python
 openpyxl
+osqp>=1,<2
 pytest
+scipy

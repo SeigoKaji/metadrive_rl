@@ -7,7 +7,7 @@ import pytest
 from experiments.scs_transfer import run_round13
 from experiments.scs_transfer.run_policy_a import (
     DEFAULT_OUTPUT, ENVIRONMENT_OPTIONS, PLAN, RECIPE, RECIPE_5S, RECIPE_OVER1, RECIPE_TRIAL_A, RECIPE_TRIAL_D,
-    RECIPE_TRIAL_D_OVER1, RECIPES, SCENES, Scene, _check_config, _profile, _train, default_output, environment_options,
+    RECIPE_TRIAL_D_OVER1, RECIPE_ZHANG, RECIPES, SCENES, Scene, _check_config, _profile, _train, default_output, environment_options,
     run_directory, scene_spec,
 )
 
@@ -161,3 +161,11 @@ def test_policy_a_uses_exact_scenes_and_distinct_runs(tmp_path):
     assert default_output(RECIPE_TRIAL_D_OVER1).name == "policy_a_current_lane_5s_p002_D_over1"
     assert len({default_output(recipe) for recipe in RECIPES}) == len(RECIPES)
     assert run_directory(tmp_path, "X-R", smoke=False) == tmp_path / "full" / RECIPE / "X-R"
+
+
+def test_zhang_recipe_only_changes_the_reference_for_training_and_evaluation():
+    scene = {"participant_scene": "07", "participant_collision_penalty": 20}
+    for smoke in (True, False):
+        assert _profile(smoke, RECIPE_ZHANG, **scene) == _profile(smoke, RECIPE_TRIAL_D, **scene)
+    assert environment_options(RECIPE_ZHANG) == {**environment_options(RECIPE_TRIAL_D), "avoidance_reference": "zhang"}
+    assert RECIPES[RECIPE_ZHANG] == RECIPES[RECIPE_TRIAL_D]

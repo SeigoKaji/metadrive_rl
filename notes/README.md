@@ -6,7 +6,7 @@
 
 | 次に知りたいこと | 記録と現在地 |
 | --- | --- |
-| 方針Bで、どの手法で回避軌道を作るか | [Zhangらを選んだ理由と再計画の条件](other_participants/2026-12-10_policy_b_planning.md)。初回は静止配置をすべて知る条件で、01・02・07の経路生成と追従を調べる。MetaDriveでの回避走行は未検証。 |
+| 方針Bで、どの手法で回避軌道を作るか | [Zhangらを選んだ理由と再計画の条件](other_participants/2026-12-10_policy_b_planning.md)。地図 `S` の静止3シーンで古典制御が完走した。[図解と走行結果](../docs/other_participants/zhang_planning.md) |
 | 方針Aで、固定した経路上の障害物を方策がよけられるか | [固定経路を使った研究と衝突時の減点を変えた理由](other_participants/2026-12-10_policy_a_obstacle_literature.md)。その後の追試では、最終評価の3シーンとも最初の参加者に衝突した。[追試の条件と結果](../docs/other_participants/policy_a_records/static_collision20_010207/README.md) |
 
 ## ノートの書き方

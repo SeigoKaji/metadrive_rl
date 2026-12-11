@@ -23,8 +23,8 @@ from project_paths import OUTPUT_DIR
 from .report_assets import write_csv
 from .round8_settings import REQUESTED_TIMESTEPS
 from .run_policy_a import (
-    DEFAULT_STATIC_MAP, PARTICIPANT_COLLISION_KEYS, RECIPE, RECIPE_TRIAL_D, RECIPES, STATIC_GIF_NAME, STATIC_MAPS,
-    _profile, current_lane_progress, default_output, run_directory, scene_spec,
+    DEFAULT_STATIC_MAP, PARTICIPANT_COLLISION_KEYS, RECIPE, RECIPE_TRIAL_D, RECIPE_ZHANG, RECIPES, STATIC_GIF_NAME,
+    STATIC_MAPS, _profile, current_lane_progress, default_output, environment_options, run_directory, scene_spec,
 )
 
 
@@ -80,6 +80,7 @@ def _result(root: Path, scene: str, *, recipe: str = RECIPE, smoke: bool = False
         or actual_scene != (spec.map_name, spec.map_seed, spec.participant_scene)
         or result["actual_training_transitions"] != plan.checkpoints(smoke)[-1]
         or result["evaluation_episodes"] != 1 or result["deterministic"] is not True
+        or environment.get("avoidance_reference") != environment_options(recipe).get("avoidance_reference")
         or not current_lane_progress(environment)
     ):
         raise ValueError(f"{path}: evaluation does not match the current-lane run plan for {recipe}")
@@ -273,6 +274,9 @@ def _participant_row(result: dict, summary: Path, evaluation_directory: Path) ->
     row["return_distance_from_spawn_m"] = lane_return and lane_return["route_distance_from_spawn_m"]
     row["returned_before_second_participant"] = lane_return and lane_return["before_second_participant"]
     row["passed_in_start_lane"] = result.get("passed_in_start_lane")
+    if result["recipe"] == RECIPE_ZHANG:
+        row["planned_minimum_clearance_m"] = result["planned_minimum_clearance_m"]
+        row["avoidance_task_success"] = result["avoidance_task_success"]
     pass_lane_index = result["participants"][0].get("pass_lane_index") if result["scene_id"] == "02" else None
     row["pass_lane"] = pass_lane_index[-1] if pass_lane_index else None
     if result.get("gif") == STATIC_GIF_NAME:
@@ -340,10 +344,9 @@ section{{margin:2rem 0}}img{{display:block;max-width:100%;height:auto;border:1px
 """)
 
 
-def run_static_study(root: Path, *, smoke: bool, jobs: int = DEFAULT_JOBS,
+def run_static_study(root: Path, *, smoke: bool, jobs: int = DEFAULT_JOBS, recipe: str = RECIPE_TRIAL_D,
                      participant_collision_penalty: float | None = None, static_map: str = DEFAULT_STATIC_MAP,
                      evaluate_only: bool = False) -> Path:
-    recipe = RECIPE_TRIAL_D
     penalty_options = {} if participant_collision_penalty is None else {
         "participant_collision_penalty": participant_collision_penalty,
     }
@@ -392,12 +395,16 @@ def main() -> None:
         parser.error("--evaluate-only requires --static-study")
     if args.static_map is not None and args.stage == 1:
         parser.error("--static-map requires --static-study or --stage 2")
-    if args.static_study and args.recipe not in (None, RECIPE_TRIAL_D):
-        parser.error(f"--static-study requires {RECIPE_TRIAL_D}")
-    recipe = RECIPE_TRIAL_D if args.static_study else args.recipe or RECIPE
+    if args.static_study and args.recipe not in (None, RECIPE_TRIAL_D, RECIPE_ZHANG):
+        parser.error(f"--static-study requires {RECIPE_TRIAL_D} or {RECIPE_ZHANG}")
+    if args.recipe == RECIPE_ZHANG and not args.static_study:
+        parser.error(f"{RECIPE_ZHANG} requires --static-study")
+    recipe = args.recipe or (RECIPE_TRIAL_D if args.static_study else RECIPE)
     static_map = args.static_map or DEFAULT_STATIC_MAP
     default_root = default_output(recipe)
-    if args.static_study:
+    if recipe == RECIPE_ZHANG:
+        default_root /= f"static_{static_map.lower()}"
+    elif args.static_study:
         default_root = STATIC_STUDY_OUTPUT if static_map == DEFAULT_STATIC_MAP else LEGACY_STATIC_STUDY_OUTPUT
     if args.participant_collision_penalty is not None:
         default_root /= f"participant_collision_penalty_{args.participant_collision_penalty!r}"
@@ -408,7 +415,7 @@ def main() -> None:
         with (full / ".stages.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             if args.static_study:
-                summary = run_static_study(root, smoke=args.smoke, jobs=args.jobs,
+                summary = run_static_study(root, smoke=args.smoke, jobs=args.jobs, recipe=recipe,
                                            participant_collision_penalty=args.participant_collision_penalty,
                                            static_map=static_map, evaluate_only=args.evaluate_only)
                 print(f"Completed static study with {recipe}. See {summary.with_name('index.html')}.", flush=True)

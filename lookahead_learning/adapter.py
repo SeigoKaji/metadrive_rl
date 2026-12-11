@@ -35,7 +35,9 @@ from .prediction import MotionState, PredictionReference, time_lookahead_distanc
 
 if TYPE_CHECKING:
     from .env import LookaheadEnv
-    from .geometry import PreviewResult, ReferencePath, RouteBuildResult, RouteCurvatureProfile
+    from .geometry import (
+        ContinuousReferencePath, PreviewPath, PreviewResult, ReferencePath, RouteBuildResult, RouteCurvatureProfile,
+    )
 
 
 PREVIEW_FEATURE_DIM: Final[int] = 3
@@ -1225,7 +1227,7 @@ def _read_vehicle_geometry(env: object) -> dict[str, float]:
 
 
 class MetaDrivePreviewProvider:
-    """Build one fixed Navigation route and compute preview features per state.
+    """Build a fixed route and episode reference, then compute previews per state.
 
     This provider is part of the host adapter used by both ordinary
     ``train.py`` and ``evaluate.py`` paths.  The wrapper remains independent
@@ -1244,6 +1246,7 @@ class MetaDrivePreviewProvider:
         route_points_enabled: bool = False,
         route_point_distances_m: Sequence[float] | None = None,
         radius_reader: Callable[[object], float] | None = None,
+        reference_path_builder: Callable[[object, ReferencePath], ContinuousReferencePath] | None = None,
     ) -> None:
         value = _finite_number(lookahead_m, name="lookahead_m")
         if value < 0.0:
@@ -1271,7 +1274,9 @@ class MetaDrivePreviewProvider:
         )
         self._invalid_route_points = invalid_route_point_features(len(self.route_point_distances_m))
         self._radius_reader = radius_reader
-        self._curvature_profile: RouteCurvatureProfile | None = None
+        self._reference_path_builder = reference_path_builder
+        self._continuous_path: ContinuousReferencePath | None = None
+        self._curvature_profile: RouteCurvatureProfile | ContinuousReferencePath | None = None
         self._route: RouteBuildResult | None = None
         self._episode_key: object = None
         self._target_ordinal: int | None = None
@@ -1280,8 +1285,14 @@ class MetaDrivePreviewProvider:
         self._reference_projection = None
 
     @property
-    def reference_path(self) -> ReferencePath | None:
+    def reference_path(self) -> PreviewPath | None:
         """Return the validated geometry used by this episode's previews."""
+
+        return self._continuous_path if self._continuous_path is not None else self.navigation_path
+
+    @property
+    def navigation_path(self) -> ReferencePath | None:
+        """Return the reset-lane route used for road and navigation diagnostics."""
 
         return None if self._route is None else self._route.path
 
@@ -1289,6 +1300,7 @@ class MetaDrivePreviewProvider:
         """Rebuild route state exactly once after the raw environment reset."""
 
         self._route = None
+        self._continuous_path = None
         self._curvature_profile = None
         self._episode_key = None
         self._target_ordinal = None
@@ -1304,6 +1316,8 @@ class MetaDrivePreviewProvider:
             "nonfinite_lane_geometry", "connection_geometry_error", "missing_lane_metadata"
         }:
             raise HostContractError(f"invalid time preview route contract: {self._route.diagnostics.as_dict()}")
+        if self._reference_path_builder is not None:
+            self._continuous_path = self._reference_path_builder(env, self._route.path)
         if self.include_lateral_accel:
             from .geometry import RouteCurvatureProfile
 
@@ -1313,8 +1327,9 @@ class MetaDrivePreviewProvider:
                 raise HostContractError(
                     f"invalid lateral route contract: {self._route.diagnostics.as_dict()}"
                 )
-            self._curvature_profile = RouteCurvatureProfile.from_path(
-                self._route.path, radius_reader=self._radius_reader
+            self._curvature_profile = (
+                self._continuous_path if self._continuous_path is not None else
+                RouteCurvatureProfile.from_path(self._route.path, radius_reader=self._radius_reader)
             )
         state = read_vehicle_state(env)
         self._episode_key = tuple(state.get("checkpoints", ()))
@@ -1364,10 +1379,11 @@ class MetaDrivePreviewProvider:
         details = preview["details"]
         if (tuple(details["p_xy"]) != post.position_xy or details["psi_rad"] != post.heading_rad):
             raise HostContractError("reward reference and cached preview must share the same post state")
-        if self._route is None or self._reference_projection is None:
+        path = self.reference_path
+        if path is None or self._reference_projection is None:
             raise HostContractError("reward reference requires the saved route and post projection")
         result = compute_preview(
-            self._route.path, post.position_xy, post.heading_rad,
+            path, post.position_xy, post.heading_rad,
             lookahead_m=distance, forward_speed_mps=post.forward_speed_mps,
             projection=self._reference_projection,
         )
@@ -1468,8 +1484,10 @@ class MetaDrivePreviewProvider:
         if point is None or psi is None:
             return self._invalid("vehicle_geometry_unavailable", **preview_settings)
         route = self._route
+        path = self.reference_path
+        assert path is not None
         result = compute_preview(
-            route.path,
+            path,
             point,
             psi,
             lookahead_m=distance,
@@ -1488,7 +1506,7 @@ class MetaDrivePreviewProvider:
                 return time_results[time]
             time_distance = time_lookahead_distance(state["speed_m_s"], time)
             time_result = compute_preview(
-                route.path, point, psi,
+                path, point, psi,
                 lookahead_m=time_distance,
                 forward_speed_mps=speed,
                 start_lane_valid=start_lane_valid,
@@ -1549,9 +1567,9 @@ class MetaDrivePreviewProvider:
             # projecting. Its reward cache keeps that result, while the fixed
             # geometry still describes the path ahead of the ego projection.
             if result.reason == "reverse_motion" and start_lane_valid:
-                projection = project_to_path(route.path, point)
+                projection = project_to_path(path, point)
             preview["route_points"] = sample_route_points(
-                route.path, point, psi, projection, distances_m=self.route_point_distances_m,
+                path, point, psi, projection, distances_m=self.route_point_distances_m,
             )
         return preview
 
@@ -1677,6 +1695,7 @@ def wrap_lookahead_env(
     lateral_accel_weight: float = LOOKAHEAD_DEFAULTS["lateral_accel_weight"],
     route_points_enabled: bool = False,
     route_point_distances_m: Sequence[float] | None = None,
+    reference_path_builder: Callable[[object, ReferencePath], ContinuousReferencePath] | None = None,
 ) -> LookaheadEnv:
     """Wrap a raw host environment using ordinary TOML-resolved parameters.
 
@@ -1724,6 +1743,7 @@ def wrap_lookahead_env(
         ),
         route_points_enabled=route_points_enabled,
         route_point_distances_m=config.get("route_point_distances_m"),
+        reference_path_builder=reference_path_builder,
     )
     weight = config["pp_weight"]
     return LookaheadEnv(

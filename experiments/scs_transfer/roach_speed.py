@@ -1,4 +1,4 @@
-"""Roach speed target on the fixed, piecewise-curved reference route."""
+"""Roach speed target along the episode's tracking reference."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import math
 import numpy as np
 
 from lookahead_learning.adapter import HostContractError
-from lookahead_learning.geometry import ReferencePath, RouteCurvatureProfile, project_to_path
+from lookahead_learning.geometry import ContinuousReferencePath, PreviewPath, RouteCurvatureProfile, project_to_path
 
 
 TARGET_DECELERATION_MPS2 = 2.0
@@ -26,21 +26,25 @@ def roach_speed_quality(
 
 
 class RoachSpeedProfile:
-    def __init__(self, path: ReferencePath, max_speed_mps: float, max_lateral_accel_mps2: float):
+    def __init__(self, path: PreviewPath, max_speed_mps: float, max_lateral_accel_mps2: float):
         if not math.isfinite(max_speed_mps) or max_speed_mps <= 0.0:
             raise ValueError(f"max_speed_mps must be positive and finite: {max_speed_mps}")
         self.path = path
         self.max_speed_mps = max_speed_mps
         self._max_speed_squared = max_speed_mps**2
-        curvature = RouteCurvatureProfile.from_path(path)
-        self._curvature = np.abs(curvature.curvatures_inv_m)
-        self._lane_starts = np.asarray(path.lane_starts)
+        self._max_lateral_accel_mps2 = max_lateral_accel_mps2
+        if not isinstance(path, ContinuousReferencePath):
+            curvature = RouteCurvatureProfile.from_path(path)
+            self._curvature = np.abs(curvature.curvatures_inv_m)
+            self._lane_starts = np.asarray(path.lane_starts)
+            self._curve_speed_squared = self._allowed_speed_squared(self._curvature)
 
+    def _allowed_speed_squared(self, curvature: np.ndarray) -> np.ndarray:
         # Straight and near-straight lanes retain the exact speed ceiling.
-        minimum_curvature = max_lateral_accel_mps2 / self._max_speed_squared
-        self._curve_speed_squared = np.full_like(self._curvature, self._max_speed_squared)
-        np.divide(max_lateral_accel_mps2, self._curvature, out=self._curve_speed_squared,
-                  where=self._curvature > minimum_curvature)
+        minimum_curvature = self._max_lateral_accel_mps2 / self._max_speed_squared
+        allowed = np.full_like(curvature, self._max_speed_squared)
+        np.divide(self._max_lateral_accel_mps2, curvature, out=allowed, where=curvature > minimum_curvature)
+        return allowed
 
     def target_at(self, s_m: float) -> tuple[float, float | None, float | None, int]:
         """Return desired speed, limiting distance/curvature, and sample count."""
@@ -58,16 +62,22 @@ class RoachSpeedProfile:
             else:
                 positions[-1] = self.path.total_length
 
-        # A shared endpoint takes the following lane's curvature, as in ReferencePath.
-        lanes = np.searchsorted(self._lane_starts, positions, side="right") - 1
-        allowed_squared = self._curve_speed_squared[lanes] + 2.0 * TARGET_DECELERATION_MPS2 * offsets
+        if isinstance(self.path, ContinuousReferencePath):
+            curvature = np.abs(self.path.curvatures_at(positions))
+            curve_speed_squared = self._allowed_speed_squared(curvature)
+        else:
+            # A shared endpoint takes the following lane's curvature, as in ReferencePath.
+            lanes = np.searchsorted(self._lane_starts, positions, side="right") - 1
+            curvature = self._curvature[lanes]
+            curve_speed_squared = self._curve_speed_squared[lanes]
+        allowed_squared = curve_speed_squared + 2.0 * TARGET_DECELERATION_MPS2 * offsets
         limiting = int(allowed_squared.argmin())
         if allowed_squared[limiting] >= self._max_speed_squared:
             return self.max_speed_mps, None, None, len(offsets)
         return (
             math.sqrt(allowed_squared[limiting]),
             float(offsets[limiting]),
-            float(self._curvature[lanes[limiting]]),
+            float(curvature[limiting]),
             len(offsets),
         )
 

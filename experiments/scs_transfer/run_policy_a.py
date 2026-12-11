@@ -1,4 +1,4 @@
-"""Train fresh PPO and evaluate its final policy on the same Policy A scene."""
+"""Train fresh PPO and evaluate it on the same scene with a fixed or Zhang reference."""
 
 from __future__ import annotations
 
@@ -36,6 +36,7 @@ RECIPE_OVER1 = "round13-base-5s-p002-over1"
 RECIPE_TRIAL_A = "round13-A-5s-p002"
 RECIPE_TRIAL_D = "round13-D-5s-p002"
 RECIPE_TRIAL_D_OVER1 = "round13-D-5s-p002-over1"
+RECIPE_ZHANG = "zhang-D-5s-p002"
 PLAN = round13.PLAN
 _PLAN_5S = replace(
     PLAN, condition="single_5s_w002", observation_dim=310, prediction_horizons_s=(5.0,), prediction_weight=0.02,
@@ -59,12 +60,14 @@ RECIPES = {
     RECIPE_TRIAL_A: _trial_plan("A"),
     RECIPE_TRIAL_D: _PLAN_TRIAL_D,
     RECIPE_TRIAL_D_OVER1: replace(_PLAN_TRIAL_D, speed_reward_lambda_over=1.0),
+    RECIPE_ZHANG: _PLAN_TRIAL_D,
 }
 
 
 def environment_options(recipe: str = RECIPE) -> dict:
     return {
         **RECIPES[recipe].environment_options, "progress_reward_mode": "current_lane", "use_lateral_reward": True,
+        **({"avoidance_reference": "zhang"} if recipe == RECIPE_ZHANG else {}),
     }
 
 
@@ -112,6 +115,7 @@ def default_output(recipe: str = RECIPE) -> Path:
         RECIPE_TRIAL_A: OUTPUT_DIR / "policy_a_current_lane_5s_p002_A",
         RECIPE_TRIAL_D: OUTPUT_DIR / "policy_a_current_lane_5s_p002_D",
         RECIPE_TRIAL_D_OVER1: OUTPUT_DIR / "policy_a_current_lane_5s_p002_D_over1",
+        RECIPE_ZHANG: OUTPUT_DIR / "policy_b_zhang",
     }[recipe]
 
 
@@ -217,6 +221,7 @@ def _check_config(config: dict, condition: Condition, smoke: bool, profile_sha25
         environment["source"]["sha256"] != profile_sha256 or environment["lookahead"] != profile.lookahead_config
         or environment["map_name"] != scene.map_name or environment["scenario_seeds"] != [scene.map_seed]
         or environment.get("participant_scene") != scene.participant_scene
+        or environment.get("avoidance_reference") != environment_options(recipe).get("avoidance_reference")
         or environment["spawn_speed_kmh"] != SPAWN_SPEED_KMH
         or environment["observation_space"]["shape"] != [plan.observation_dim]
         or environment["heading_reward"] != {"enabled": True, "weight": plan.heading_weight}
@@ -247,7 +252,7 @@ def _train(
     class PolicyARun(TrainingRun):
         def _create_model(self, env, source):
             if source is not None:
-                raise RuntimeError("Policy A always starts with independent initialization")
+                raise RuntimeError("These scene-specific runs require independent initialization")
             model = super()._create_model(env, source)
             if model.device.type != plan.device or model.rollout_buffer.device.type != plan.device:
                 raise RuntimeError(f"{recipe} requires PPO and its rollout buffer on {plan.device}, got {model.device}")
@@ -399,6 +404,8 @@ def main() -> None:
     parser.add_argument("--evaluate-only", action="store_true", help="Evaluate a completed run without training")
     args = parser.parse_args()
     scene = scene_spec(args.scene, args.static_map or DEFAULT_STATIC_MAP)
+    if args.recipe == RECIPE_ZHANG and scene.participant_scene is None:
+        parser.error(f"{RECIPE_ZHANG} requires a static participant scene (01, 02 or 07)")
     if args.static_map is not None and scene.participant_scene is None:
         parser.error("--static-map requires a static participant scene")
     try:
@@ -412,8 +419,8 @@ def main() -> None:
     output_root = args.output_root
     if output_root is None:
         output_root = default_output(args.recipe)
-        if scene.participant_scene is not None and scene.map_name == DEFAULT_STATIC_MAP:
-            output_root /= "static_s"
+        if args.recipe == RECIPE_ZHANG or (scene.participant_scene is not None and scene.map_name == DEFAULT_STATIC_MAP):
+            output_root /= f"static_{scene.map_name.lower()}"
         if args.participant_collision_penalty is not None:
             output_root /= f"participant_collision_penalty_{args.participant_collision_penalty!r}"
     root = run_directory(output_root, args.scene, args.smoke, args.recipe)

@@ -129,6 +129,7 @@ def _sample(raw, info, *, step, dt, reward=None, action=None, terminated=False, 
         "action": None if action is None else np.asarray(action).tolist(), "reward": reward,
         "speed_kmh": float(measured["speed_kmh"]), "target_speed_kmh": None if target is None else 3.6 * target,
         "route_s_m": measured["reference_s_m"], "lateral_offset_m": measured["lateral_offset_m"],
+        **{key: measured[key] for key in ("tracking_s_m", "tracking_lateral_offset_m") if key in measured},
         "acceleration_mps2": measured["acceleration_mps2"],
         "measured_lateral_accel_mps2": measured["measured_lateral_accel_mps2"],
         "in_target_lane": measured["in_target_lane"], "on_route_road": measured["on_route_road"],
@@ -282,6 +283,11 @@ def evaluate_policy_a(model, env, *, seed: int, max_steps: int | None = None, gi
     if int(info["env_seed"]) != seed:
         raise ValueError(f"policy A requested map seed {seed}, got {info['env_seed']}")
     geometry = env.geometry
+    avoidance_path = getattr(env, "avoidance_path", None)
+    if avoidance_path is not None:
+        from .zhang_metrics import avoidance_task_success, planned_path_clearance
+
+        planned = planned_path_clearance(env)
     pedestrian_manager = getattr(raw.engine, "static_pedestrian_manager", None)
     vehicle_manager = getattr(raw.engine, "lead_vehicle_manager", None)
     participants = None
@@ -314,7 +320,7 @@ def evaluate_policy_a(model, env, *, seed: int, max_steps: int | None = None, gi
     if gif_path is not None:
         from .policy_a_visuals import record_policy_a
 
-        recording = record_policy_a(raw, geometry, rows[0], gif_path)
+        recording = record_policy_a(raw, geometry, rows[0], gif_path, avoidance_path=avoidance_path)
     with recording as frames, physics_observer:
         while True:
             action, _ = model.predict(observation, deterministic=True)
@@ -363,7 +369,7 @@ def evaluate_policy_a(model, env, *, seed: int, max_steps: int | None = None, gi
     elif stopped_before:
         outcome = "stopped_before_participant_timeout"
 
-    return {
+    result = {
         "map_name": raw.config["map"], "map_seed": seed, "participant_scene": raw.participant_scene,
         "deterministic": True, "evaluation_episodes": 1,
         "episode_length": final["step"], "episode_time_s": final["time_s"], "control_dt_s": dt,
@@ -409,3 +415,9 @@ def evaluate_policy_a(model, env, *, seed: int, max_steps: int | None = None, gi
         },
         **curve, **static, **_motion_metrics(rows, dt), "step_trace": rows, **media,
     }
+    if avoidance_path is not None:
+        result.update(planned)
+        result["avoidance_task_success"] = avoidance_task_success(result)
+        result["tracking_error_abs_p95_m"] = _p95_absolute(row["tracking_lateral_offset_m"] for row in rows[1:])
+        result["measurement_definitions"]["speed_error"] = "Absolute deviation from the avoidance path's Roach target."
+    return result

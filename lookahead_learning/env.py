@@ -42,7 +42,7 @@ from .adapter import (
 )
 from .checkpoint import LOOKAHEAD_DEFAULTS, resolve_lookahead_config
 from .geometry import (
-    NORMALIZATION_DISTANCE_M, ROUTE_POINT_DISTANCES_M, ReferencePath, RoutePointFeatures,
+    NORMALIZATION_DISTANCE_M, ROUTE_POINT_DISTANCES_M, PreviewPath, ReferencePath, RoutePointFeatures,
     normalize_preview_value, pp_penalty_result,
 )
 from .prediction import MotionState, PredictionEpisodeMetrics, PredictionResult, prediction_penalty
@@ -864,10 +864,16 @@ class LookaheadEnv(gym.Wrapper):
         return self._contract
 
     @property
-    def reference_path(self) -> ReferencePath | None:
+    def reference_path(self) -> PreviewPath | None:
         """Expose the current episode's path when the preview provider supplies it."""
 
         return getattr(self._preview_provider, "reference_path", None)
+
+    @property
+    def navigation_path(self) -> ReferencePath | None:
+        """Expose fixed road geometry independently of the tracking reference."""
+
+        return getattr(self._preview_provider, "navigation_path", None)
 
     @property
     def last_snapshot(self) -> PreviewSnapshot | None:

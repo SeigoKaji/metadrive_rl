@@ -17,6 +17,7 @@ end of a route.
 
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from bisect import bisect_right
 from dataclasses import dataclass
 import math
@@ -406,6 +407,47 @@ class ProjectionResult:
         }
 
 
+class ContinuousReferencePath(ABC):
+    """Finite continuous reference indexed by arc length independently of host lanes."""
+
+    boundary_reason = "route_end"
+
+    @property
+    @abstractmethod
+    def total_length(self) -> float:
+        ...
+
+    @abstractmethod
+    def position_at(self, s: float) -> Point2:
+        ...
+
+    @abstractmethod
+    def heading_at(self, s: float) -> float:
+        ...
+
+    @abstractmethod
+    def project(self, point: Point2) -> ProjectionResult:
+        ...
+
+    @abstractmethod
+    def curvature_at(self, s: float) -> float:
+        ...
+
+    def curvatures_at(self, distances: Sequence[float]) -> Sequence[float]:
+        return tuple(self.curvature_at(distance) for distance in distances)
+
+    @abstractmethod
+    def max_abs_curvature(self, s_proj_m: float, s_goal_m: float) -> float:
+        ...
+
+    def lane_index_at_s(self, s: float) -> None:
+        # The curve can run across several lanes and has no lane index.
+        return None
+
+
+PreviewPath = ReferencePath | ContinuousReferencePath
+
+
 @dataclass(frozen=True, slots=True)
 class RoutePointFeatures:
     observation: tuple[float, ...]
@@ -420,7 +462,7 @@ INVALID_ROUTE_POINT_FEATURES = invalid_route_point_features(len(ROUTE_POINT_DIST
 
 
 def sample_route_points(
-    path: ReferencePath,
+    path: PreviewPath,
     point: Point2,
     heading_rad: float,
     projection: ProjectionResult | None,
@@ -1167,13 +1209,13 @@ def _distance(a: Point2, b: Point2) -> float:
 
 
 def project_to_path(
-    path: ReferencePath,
+    path: PreviewPath,
     point: Sequence[float],
     *,
     endpoint_tolerance_m: float = DEFAULT_ENDPOINT_TOLERANCE_M,
     ambiguity_tolerance_m: float = DEFAULT_AMBIGUITY_TOLERANCE_M,
 ) -> ProjectionResult:
-    """Project a point onto finite lane intervals of ``path``.
+    """Project a point onto a finite reference.
 
     Candidates are obtained from every lane's ``local_coordinates`` and are
     retained only when the longitudinal coordinate lies in that lane's finite
@@ -1183,8 +1225,8 @@ def project_to_path(
     rejected as ambiguous.
     """
 
-    if not isinstance(path, ReferencePath):
-        raise TypeError("path must be a ReferencePath")
+    if not isinstance(path, (ReferencePath, ContinuousReferencePath)):
+        raise TypeError("path must be a ReferencePath or ContinuousReferencePath")
     point2, nonfinite = _point2_state(point)
     if nonfinite:
         return ProjectionResult(False, None, None, None, None, "nonfinite_point")
@@ -1193,6 +1235,8 @@ def project_to_path(
     ambiguity_tol = _finite_float(ambiguity_tolerance_m, "ambiguity_tolerance_m")
     if endpoint_tol < 0.0 or ambiguity_tol < 0.0:
         raise ValueError("projection tolerances must be non-negative")
+    if isinstance(path, ContinuousReferencePath):
+        return path.project(point2)
     candidates: list[ProjectionCandidate] = []
     for segment in path._segments:
         try:
@@ -1358,7 +1402,7 @@ def _invalid_preview(
 
 
 def compute_preview(
-    path: ReferencePath,
+    path: PreviewPath,
     point: Sequence[float],
     psi_rad: float,
     *,
@@ -1376,8 +1420,8 @@ def compute_preview(
     may reuse it to read a second distance without changing the input preview.
     """
 
-    if not isinstance(path, ReferencePath):
-        raise TypeError("path must be a ReferencePath")
+    if not isinstance(path, (ReferencePath, ContinuousReferencePath)):
+        raise TypeError("path must be a ReferencePath or ContinuousReferencePath")
     point2, nonfinite_point = _point2_state(point)
     if nonfinite_point:
         return _invalid_preview(
@@ -1428,7 +1472,7 @@ def compute_preview(
             reason="start_lane_unavailable",
             forward_speed_mps=speed,
         )
-    if not path._segments:
+    if path.total_length <= 0.0:
         return _invalid_preview(
             p=point2,
             psi_rad=psi,
@@ -1855,6 +1899,8 @@ __all__ = [
     "RouteConnection",
     "RouteBuildResult",
     "ReferencePath",
+    "ContinuousReferencePath",
+    "PreviewPath",
     "RouteCurvatureProfile",
     "ProjectionCandidate",
     "ProjectionResult",

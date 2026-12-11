@@ -41,8 +41,11 @@ _TERMINAL_CAPTIONS = {
 
 
 class _PolicyAFrames(EpisodeFrames):
-    def __init__(self, host, route, directory, initial):
+    def __init__(self, host, route, directory, initial, *, avoidance_path=None):
         super().__init__(host, route, directory)
+        if avoidance_path is not None:
+            distances = np.linspace(0, avoidance_path.total_length, math.ceil(avoidance_path.total_length) + 1)
+            self.route_xy = np.asarray([avoidance_path.position_at(s) for s in distances])
         x_min, x_max, y_min, y_max = host.current_map.road_network.get_bounding_box()
         span = max(x_max - x_min, y_max - y_min, 1.0) + 25
         self.view["scaling"] = min(self.view["screen_size"]) / span
@@ -76,7 +79,8 @@ class _PolicyAFrames(EpisodeFrames):
         if host.config["map"] == "X" and route.turn_index is not None:
             lane = route.path.lanes[route.turn_index]
             scene = "X-L" if lane.direction * lane.angle > 0 else "X-R"
-        self.title = f"{scene}  |  POLICY A"
+        label = "POLICY B / ZHANG" if avoidance_path is not None else "POLICY A"
+        self.title = f"{scene}  |  {label}"
         if host.speed_reward_mode == "roach_asymmetric":
             self.title += f"  |  OVERSPEED COEFF. {host.speed_reward_lambda_over}"
         self.capture(_reset_panel(initial, self.timing, self.horizon), ())
@@ -178,8 +182,8 @@ class _PolicyAFrames(EpisodeFrames):
 
 
 @contextmanager
-def record_policy_a(host, route, initial, gif_path: Path):
+def record_policy_a(host, route, initial, gif_path: Path, *, avoidance_path=None):
     """Stage any intermediate frames beside the final GIF for atomic publication."""
     gif_path.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".policy-a-gif-", dir=gif_path.parent) as directory:
-        yield _PolicyAFrames(host, route, Path(directory), initial)
+        yield _PolicyAFrames(host, route, Path(directory), initial, avoidance_path=avoidance_path)

@@ -195,6 +195,7 @@ def _training_env(
     heading_weight: float = 0.0,
     start_lane_center_coef: float = 0.0,
     participant_scene: str | None = None,
+    avoidance_reference: str | None = None,
 ) -> Monitor:
     env = make_env(
         condition.map_name, condition.map_seeds, condition.speed_kmh,
@@ -210,6 +211,7 @@ def _training_env(
         heading_weight=heading_weight,
         start_lane_center_coef=start_lane_center_coef,
         participant_scene=participant_scene,
+        avoidance_reference=avoidance_reference,
     )
     env.action_space.seed(seed + rank)
     env.observation_space.seed(seed + rank)
@@ -366,6 +368,7 @@ class TrainingRun:
         start_lane_center_coef: float = 0.0,
         expected_prediction_reward_weight: float = 0.6,
         participant_scene: str | None = None,
+        avoidance_reference: str | None = None,
     ):
         self.condition = condition
         self.root = root
@@ -391,6 +394,7 @@ class TrainingRun:
         self.heading_weight = heading_weight
         self.start_lane_center_coef = start_lane_center_coef
         self.participant_scene = participant_scene
+        self.avoidance_reference = avoidance_reference
         profile = base_selection().profile
         self.training = profile.training_config
         self.eval_config = profile.evaluation_defaults
@@ -782,6 +786,7 @@ class TrainingRun:
             heading_weight=self.heading_weight,
             start_lane_center_coef=self.start_lane_center_coef,
             participant_scene=self.participant_scene,
+            avoidance_reference=self.avoidance_reference,
         )
         set_random_seed(self.seed)
         usage = self.history[-1]["seed_usage"] if self.history else []
@@ -803,6 +808,7 @@ class TrainingRun:
                 heading_weight=self.heading_weight,
                 start_lane_center_coef=self.start_lane_center_coef,
                 participant_scene=self.participant_scene,
+                avoidance_reference=self.avoidance_reference,
             ))
         # Use anonymous pipes on Linux, where the workspace sandbox blocks
         # forkserver's local socket. Each child initializes its own physics engine.

@@ -18,7 +18,9 @@ from configs.experiment_config import load_experiment_config, validate_scenario_
 from lead_vehicle_env import LeadVehicleManager
 from lookahead_learning.adapter import HostContractError, wrap_lookahead_env
 from lookahead_learning.checkpoint import route_points_spec
-from lookahead_learning.geometry import NonFiniteGeometryError, ROUTE_POINT_DISTANCES_M, angle_difference
+from lookahead_learning.geometry import (
+    ContinuousReferencePath, NonFiniteGeometryError, ROUTE_POINT_DISTANCES_M, angle_difference, project_to_path,
+)
 from project_paths import PROJECT_ROOT
 from start_lane_env import StartLaneMetaDriveEnv, _lane_ordinal, start_lane_observation_values
 
@@ -27,7 +29,7 @@ from .roach_speed import RoachSpeedProfile
 from .static_pedestrian import STATIC_PEDESTRIAN_CONFIG, StaticPedestrianManager
 
 if TYPE_CHECKING:
-    from lookahead_learning.geometry import ReferencePath
+    from lookahead_learning.geometry import PreviewPath
 
     from .geometry import RouteGeometry, RouteProjection
 
@@ -105,14 +107,14 @@ def target_route_progress_reward(
 
 
 def _heading_reward_details(
-    path: ReferencePath,
-    reference_s_m: float,
+    path: PreviewPath,
+    reference_s_m: float | None,
     ego_heading_rad: float,
     weight: float,
     skip_reason: str | None,
 ) -> dict:
     details = {
-        "reference_s_m": reference_s_m if math.isfinite(reference_s_m) else None,
+        "reference_s_m": reference_s_m if reference_s_m is not None and math.isfinite(reference_s_m) else None,
         "heading_ref_rad": None,
         "ego_heading_rad": ego_heading_rad if math.isfinite(ego_heading_rad) else None,
         "heading_error_rad": None,
@@ -124,6 +126,9 @@ def _heading_reward_details(
         return details
     if not math.isfinite(ego_heading_rad):
         details["skip_reason"] = "nonfinite_ego_heading"
+        return details
+    if reference_s_m is None:
+        details["skip_reason"] = "invalid_projection"
         return details
     try:
         heading_ref_rad = path.heading_at(reference_s_m)
@@ -431,6 +436,11 @@ class _ExperimentEnv(gym.Wrapper):
         self._scenario_seed = None
         self._compact_training_info = False
 
+    @property
+    def avoidance_path(self) -> ContinuousReferencePath | None:
+        path = self.env.reference_path
+        return path if isinstance(path, ContinuousReferencePath) else None
+
     def set_compact_training_info(self, enabled: bool):
         self._compact_training_info = enabled
 
@@ -465,12 +475,12 @@ class _ExperimentEnv(gym.Wrapper):
             raise RuntimeError(f"requested map seed {scenario}, got {actual}")
         self._scenario_seed = actual
         self.scenario_reset_counts[actual] += 1
-        self.geometry = RouteGeometry.from_env(self, reference_path=self.env.reference_path)
+        self.geometry = RouteGeometry.from_env(self, reference_path=self.env.navigation_path)
         if self.unwrapped.progress_reward_mode == "target_route":
             self.unwrapped.progress_geometry = self.geometry
         if self.unwrapped.speed_reward_mode in ROACH_SPEED_REWARD_MODES:
             self.unwrapped.roach_speed_profile = RoachSpeedProfile(
-                self.geometry.path,
+                self.avoidance_path or self.geometry.path,
                 SPEED_REWARD_REFERENCE_KMH / 3.6,
                 base_selection().profile.lookahead_config["max_lateral_accel"],
             )
@@ -530,6 +540,8 @@ class _ExperimentEnv(gym.Wrapper):
         progress_details = info.pop("scs_transfer_progress_reward", None)
         projection = None if progress_details is None else self.unwrapped.project_for_progress(position)
         measurement = self.geometry.measure(position, projection=projection)
+        avoidance_path = self.avoidance_path
+        tracking = project_to_path(avoidance_path, position) if avoidance_path is not None else None
         lateral_accel = lookahead["lateral_accel"]
         prediction = lookahead["prediction"]
         terms = {
@@ -547,9 +559,10 @@ class _ExperimentEnv(gym.Wrapper):
                 skip_reason = "terminal"
             elif truncated:
                 skip_reason = "truncated"
-            # The lane measurement already shares the fixed progress projection.
             heading_details = _heading_reward_details(
-                self.geometry.path, measurement.route_s_m, state["heading_theta"], self.heading_weight, skip_reason,
+                avoidance_path or self.geometry.path,
+                tracking.s_proj if tracking is not None else measurement.route_s_m,
+                state["heading_theta"], self.heading_weight, skip_reason,
             )
             terms["heading"] = heading_details["weighted_reward"]
             reward += terms["heading"]
@@ -574,6 +587,8 @@ class _ExperimentEnv(gym.Wrapper):
             "turn_end_s_m": self.geometry.turn_end_m,
             "rewards": terms,
             "speed_reward_details": speed_details,
+            **({"tracking_s_m": tracking.s_proj, "tracking_lateral_offset_m": tracking.lateral_m}
+               if tracking is not None else {}),
             **({"progress_reward_details": progress_details} if progress_details is not None else {}),
             **({"heading_reward_details": heading_details} if heading_details is not None else {}),
         }
@@ -600,6 +615,7 @@ def make_env(
     heading_weight: float = 0.0,
     start_lane_center_coef: float = 0.0,
     participant_scene: str | None = None,
+    avoidance_reference: str | None = None,
 ):
     """Return a single Gymnasium environment using only the supplied exact map seeds."""
     if rank < 0:
@@ -640,6 +656,15 @@ def make_env(
             raise ValueError(f"unsupported participant scene: {participant_scene!r}")
         if map_name not in STRAIGHT_MAPS or seeds != (0,):
             raise ValueError(f"participant scene {participant_scene} requires S or SSS at road seed 0")
+    if avoidance_reference not in (None, "zhang"):
+        raise ValueError(f"unsupported avoidance reference: {avoidance_reference!r}")
+    reference_path_builder = None
+    if avoidance_reference == "zhang":
+        if participant_scene is None:
+            raise ValueError("Zhang avoidance requires a stationary participant scene")
+        from .zhang_reference import build_zhang_reference
+
+        reference_path_builder = build_zhang_reference
     config = _environment_config(
         map_name, seeds, speed_kmh, vehicle_max_speed_kmh=vehicle_max_speed_kmh,
         start_lane_center_coef=float(start_lane_center_coef),
@@ -657,7 +682,9 @@ def make_env(
                      progress_reward_mode=progress_reward_mode, arrival_reward_enabled=arrival_reward_enabled,
                      arrival_reward_mode=arrival_reward_mode, participant_scene=participant_scene)
     try:
-        lookahead = wrap_lookahead_env(host, **base_selection().profile.lookahead_config)
+        lookahead = wrap_lookahead_env(
+            host, reference_path_builder=reference_path_builder, **base_selection().profile.lookahead_config,
+        )
         return _ExperimentEnv(
             lookahead, seeds, rank, target_speed_observation=target_speed_observation,
             heading_reward_enabled=heading_reward_enabled, heading_weight=float(heading_weight),
@@ -703,6 +730,7 @@ def env_description(
     heading_weight: float = 0.0,
     start_lane_center_coef: float = 0.0,
     participant_scene: str | None = None,
+    avoidance_reference: str | None = None,
 ) -> dict:
     """Serialize resolved host and wrapper settings without starting the physics engine."""
     env = make_env(map_name, seeds, speed_kmh, vehicle_max_speed_kmh=vehicle_max_speed_kmh,
@@ -714,17 +742,23 @@ def env_description(
                    arrival_reward_enabled=arrival_reward_enabled,
                    arrival_reward_mode=arrival_reward_mode, heading_reward_enabled=heading_reward_enabled,
                    heading_weight=heading_weight, start_lane_center_coef=start_lane_center_coef,
-                   participant_scene=participant_scene)
+                   participant_scene=participant_scene, avoidance_reference=avoidance_reference)
     try:
         config = env.unwrapped.config
         obs = env.observation_space
         action = env.action_space
         lookahead = dict(base_selection().profile.lookahead_config)
+        avoidance = {}
+        if avoidance_reference == "zhang":
+            from .zhang_reference import zhang_planner_description
+
+            avoidance = {"avoidance_reference": avoidance_reference, "avoidance_planner": zhang_planner_description()}
         return {
             "source": base_selection().source_metadata(),
             "map_name": map_name,
             "scenario_seeds": list(seeds),
             **({"participant_scene": participant_scene} if participant_scene is not None else {}),
+            **avoidance,
             "spawn_speed_kmh": speed_kmh,
             "speed_reward_reference_kmh": SPEED_REWARD_REFERENCE_KMH,
             **({"speed_reward_mode": speed_reward_mode} if speed_reward_mode is not None else {}),
