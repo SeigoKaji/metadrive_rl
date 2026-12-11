@@ -2,15 +2,16 @@
 
 ## 静止3シーンの評価と走行GIF
 
-今後の01・02・07は直線1本の地図 `S`（2車線、地図seed 0）を使う。各シーンで個別に学習したモデルを、同じ地図・同じ配置で決定論的に評価する。下記の過去の試験は直線3本の地図 `SSS` で実施した。
+今後の01・02・07は直線1本の地図 `S`（2車線、地図seed 0）を使う。各シーンで個別に学習したモデルを、同じ地図・同じ配置で決定論的に評価する。下記の過去の試験は直線3本の地図 `SSS` で実施した。道路外−200点・別車線到着−200点で学習した参考記録である。[現在の学習設定](sac_lag_stage_differences.md)
 
 評価プログラムは1回の走行から数値とGIFを同時に記録する。交差点・カーブのGIFと同じく、左に道路全体、開始位置、ゴール、参照経路、注視点を描き、右に速度、操舵、加減速、報酬、終了状態を表示する。停止車・歩行者の位置には目印が付く。緑の `GOAL` 線は道路の終端を示す。直線ではその5 m手前からゴール判定が始まる。開始時と各操作後の画面を記録し、実時間の1倍速（毎秒10コマ）で再生する。
 
-本学習済みの3モデルの評価とGIF一覧を生成する例を示す。衝突の終端報酬が−20点の学習に対応する。出力先を指定して学習した場合は、`--output-root` にそのディレクトリを指定する。
+現行設定で学習済みの3モデルの評価とGIF一覧を生成する例を示す。衝突の終端報酬が−20点の学習に対応する。出力先を指定して学習した場合は、`--output-root` にそのディレクトリを指定する。
 
 ```bash
 .venv/bin/python -B -m experiments.scs_transfer.policy_a_stages \
-  --static-study --static-map S --participant-collision-penalty 20 --evaluate-only --jobs 4
+  --static-study --static-map S --participant-collision-penalty 20 --evaluate-only --jobs 1 \
+  --output-root outputs/policy_a_static_s_trial_d_oob5
 ```
 
 出力先の `full/round13-D-5s-p002/index.html` を開くと、01・02・07の走行GIFと評価記録を一覧で見られる。各シーンの `episode.gif` と `evaluation.json` は同じディレクトリにある。[今回の3シーンの走行GIF一覧](policy_a_gifs/static/README.md)
@@ -35,7 +36,7 @@
 
 02では歩行者を車線外側の端に置いた。制御ステップごとに記録した自車中心の位置は、2.7秒に車線中心から内側へ0.60 m、5.4秒の歩行者接触時には外側へ0.22 mだった。3シーンとも道路外フラグは立たず、衝突時の最小外形間隔は0 mだった。ゴールに達していないため到達車線は空欄である。[3シーンの結果CSV](policy_a_records/static_d_010207/summary.csv)
 
-この過去の試験を再現するときは、地図 `SSS` を指定する。短い学習と本学習は別の出力先に保存する。会社PCが独自に実装を進めている場合の対応箇所を参考プロンプトにまとめた。[会社PC向けの参考プロンプト](company_pc_static_scenes_prompt.md)
+この過去の試験を再現するときは、当時の実装（コミット `37ca1f1`）で地図 `SSS` を指定する。短い学習と本学習は別の出力先に保存する。会社PCが独自に実装を進めている場合の対応箇所を参考プロンプトにまとめた。[会社PC向けの参考プロンプト](company_pc_static_scenes_prompt.md)
 
 ```bash
 .venv/bin/python -B -m experiments.scs_transfer.policy_a_stages --static-study --static-map SSS --smoke --jobs 4

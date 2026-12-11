@@ -1,8 +1,7 @@
 """Train SAC or SAC-Lag on one static participant scene, then evaluate it on the same scene.
 
-Stage 1 of docs/other_participants/sac_lag_design.md.  The environment is the
-policy A static study with trial-D rewards and a terminal collision penalty of
-20 points.  Only the learner differs from the PPO comparison.
+Stage 1 uses the policy A static study with trial-D rewards. Stage 2 uses the
+standard MetaDrive reward and observation with nonterminal contacts and PID SAC-Lag.
 """
 
 from __future__ import annotations
@@ -35,6 +34,8 @@ from .sac_lag import SACLag
 SCENES = ("01", "02", "07")
 ARMS = ("sac", "sac-lag")
 DEFAULT_OUTPUT = OUTPUT_DIR / "sac_lag_static_s"
+STAGE2_OUTPUT = OUTPUT_DIR / "sac_lag_static_s_stage2"
+STAGES = (1, 2)
 COLLISION_PENALTY = 20.0
 RL_SEED = 0
 N_ENVS = 4
@@ -51,7 +52,7 @@ class Budget:
     total: int
     checkpoint: int
     learning_starts: int
-    lagrange_update_interval: int
+    lagrange_update_interval: int | None = None
 
     @property
     def checkpoints(self) -> list[int]:
@@ -61,6 +62,42 @@ class Budget:
 # 19 checkpoints of 32,768 transitions match the 19 PPO trial-D rollouts.
 FULL = Budget(total=622_592, checkpoint=32_768, learning_starts=10_000, lagrange_update_interval=2_048)
 SMOKE = Budget(total=8_192, checkpoint=4_096, learning_starts=1_024, lagrange_update_interval=512)
+STAGE2_FULL = Budget(total=500_000, checkpoint=25_000, learning_starts=10_000)
+STAGE2_SMOKE = Budget(total=SMOKE.total, checkpoint=SMOKE.checkpoint, learning_starts=SMOKE.learning_starts)
+
+
+def stage_arms(stage: int) -> tuple[str, ...]:
+    return ARMS if stage == 1 else ("sac-lag",)
+
+
+def stage_output(stage: int) -> Path:
+    return DEFAULT_OUTPUT if stage == 1 else STAGE2_OUTPUT
+
+
+def stage_environment(stage: int, participant_scene: str) -> tuple[bytes, dict]:
+    if stage == 1:
+        return (
+            _profile(False, RECIPE_TRIAL_D, participant_scene=participant_scene,
+                     participant_collision_penalty=COLLISION_PENALTY),
+            {**environment_options(RECIPE_TRIAL_D), "participant_scene": participant_scene},
+        )
+    content = _profile(False, RECIPE_TRIAL_D, participant_scene=participant_scene)
+    before, lookahead, rest = content.partition(b"[lookahead]\n")
+    _, training, after = rest.partition(b"[training]\n")
+    if not lookahead or not training:
+        raise ValueError("Expected lookahead and training tables in the trial-D profile")
+    content = before + training + after
+    content = content.replace(b"horizon = 500\n", b"horizon = 1500\n", 1)
+    content = content.replace(b"use_lateral_reward = true\n", b"use_lateral_reward = false\n", 1)
+    content = content.replace(
+        b"[environment.common]\n",
+        b"[environment.common]\n"
+        b"driving_reward = 1.0\nspeed_reward = 0.1\nsuccess_reward = 10.0\n"
+        b"crash_vehicle_penalty = 5.0\ncrash_object_penalty = 5.0\n"
+        b"crash_vehicle_done = false\ncrash_object_done = false\ncrash_human_done = false\n",
+        1,
+    )
+    return content, {"speed_reward_mode": "metadrive", "participant_scene": participant_scene}
 
 
 class RecordedSACLag(SACLag):
@@ -77,8 +114,8 @@ class RecordedSACLag(SACLag):
             self.recorder(self)
 
 
-def sac_parameters(arm: str, budget: Budget) -> dict:
-    return {
+def sac_parameters(arm: str, budget: Budget, stage: int = 1) -> dict:
+    parameters = {
         "learning_rate": 0.0003, "gamma": 0.99, "batch_size": 256, "tau": 0.005,
         "buffer_size": budget.total, "learning_starts": budget.learning_starts,
         "train_freq": (1, "step"), "gradient_steps": 1, "ent_coef": "auto", "target_entropy": "auto",
@@ -88,6 +125,14 @@ def sac_parameters(arm: str, budget: Budget) -> dict:
         "lagrange_update_interval": budget.lagrange_update_interval, "cost_window_episodes": 50,
         "lagrange_fixed": arm == "sac",
     }
+    if stage == 2:
+        parameters.update(
+            learning_rate=0.0001, buffer_size=STAGE2_FULL.total, ent_coef="auto_1.0", cost_limit=1.0,
+            lagrange_multiplier_init=1e-8, lagrange_multiplier_max=300.0, cost_window_episodes=5,
+            lagrange_pid=(5.0, 0.01, 0.1), normalize_actor_loss=True,
+        )
+        del parameters["lagrange_update_interval"], parameters["lagrange_learning_rate"]
+    return parameters
 
 
 def run_directory(output: Path, arm: str, scene: str, smoke: bool) -> Path:
@@ -117,18 +162,20 @@ def _cost_training_env(*args, **kwargs):
 
 
 class Trainer:
-    def __init__(self, root: Path, scene: str, arm: str, smoke: bool, options: dict, profile_sha256: str):
+    def __init__(self, root: Path, scene: str, arm: str, smoke: bool, options: dict, profile_sha256: str, stage: int):
         from .environment import base_selection
         from .train import Condition
 
         self.root = root
         self.scene = scene_spec(scene)
         self.arm = arm
+        self.stage = stage
         self.smoke = smoke
         self.options = options
         self.profile_sha256 = profile_sha256
-        self.budget = SMOKE if smoke else FULL
-        self.parameters = sac_parameters(arm, self.budget)
+        full_budget, smoke_budget = (FULL, SMOKE) if stage == 1 else (STAGE2_FULL, STAGE2_SMOKE)
+        self.budget = smoke_budget if smoke else full_budget
+        self.parameters = sac_parameters(arm, self.budget, stage)
         self.condition = Condition(scene, self.scene.map_name, (self.scene.map_seed,), SPAWN_SPEED_KMH, self.budget.total)
         self.profile = base_selection().profile
         self.checkpoints = root / "checkpoints"
@@ -152,7 +199,7 @@ class Trainer:
         from train import _runtime_versions
 
         return {
-            "algorithm": "SACLag", "arm": self.arm, "scene_id": self.condition.id, **asdict(self.scene),
+            "algorithm": "SACLag", "stage": self.stage, "arm": self.arm, "scene_id": self.condition.id, **asdict(self.scene),
             "smoke": self.smoke, "condition": asdict(self.condition), "environment": environment,
             "profile_sha256": self.profile_sha256, "versions": _runtime_versions(),
             "budget": asdict(self.budget), "checkpoints": self.budget.checkpoints,
@@ -162,7 +209,7 @@ class Trainer:
                 "activation_fn": "Tanh", "n_critics": 2, "cost_critics": 2, "replay_buffer": "CostReplayBuffer",
                 "cost": "safety_cost: crash_vehicle, crash_object, crash_human or out_of_road in the step",
             },
-            "participant_collision_penalty": COLLISION_PENALTY,
+            **({"participant_collision_penalty": COLLISION_PENALTY} if self.stage == 1 else {}),
         }
 
     def _write_summary(self, status: str, **extra) -> None:
@@ -170,7 +217,7 @@ class Trainer:
 
         last = self.history[-1]["update"] if self.history else {}
         _write_json(self.summary_path, {
-            "scene_id": self.condition.id, "arm": self.arm, "status": status, "smoke": self.smoke,
+            "scene_id": self.condition.id, "stage": self.stage, "arm": self.arm, "status": status, "smoke": self.smoke,
             "requested_total_timesteps": self.budget.total, "actual_stage_timesteps": self.last_step,
             "gradient_updates": last.get("gradient_updates", 0),
             "lagrange_multiplier": last.get("lagrange_multiplier"),
@@ -237,10 +284,11 @@ class Trainer:
             "episodes": len(episodes), "completed_episodes_total": model.completed_episodes,
             "lagrange_updates": model.lagrange_updates,
         }
-        for name, key in (("success_rate", "goal_reached"), ("mean_episode_reward", "episode_reward"),
+        for name, key in (("success_rate", "success"), ("mean_episode_reward", "episode_reward"),
                           ("mean_episode_cost", "episode_cost"),
                           ("approach_rate", "approached_participant_10m"),
-                          ("pass_rate", "passed_all_participants")):
+                          ("pass_rate", "passed_all_participants"), ("contact_rate", "ever_contact"),
+                          ("acceptance_rate", "acceptance_passed")):
             update[name] = fmean(float(row[key]) for row in episodes) if episodes else None
         for reason in sorted({row["termination_reason"] for row in episodes}):
             update[f"end_{reason}"] = sum(row["termination_reason"] == reason for row in episodes)
@@ -281,6 +329,7 @@ class Trainer:
 
         from .train import _weights_sha256
         from .train_sac import _restore_rng
+        from .safety_cost import CONTACT_FLAGS
 
         usage = self.history[-1]["seed_usage"] if self.history else []
         workers = [partial(_cost_training_env, self.condition, RL_SEED, rank,
@@ -303,8 +352,13 @@ class Trainer:
                 )
                 set_lookahead_model_metadata(model, self.profile.lookahead_config)
             validate_lookahead_model_metadata(model, self.profile.lookahead_config)
-            self.ledger = CostLedger(self.condition, N_ENVS, float(environment["control_dt"]), usage,
-                                     heading_reward_enabled=self.options["heading_reward_enabled"])
+            host_config = environment["host"]
+            self.ledger = CostLedger(
+                self.condition, N_ENVS, float(environment["control_dt"]), usage,
+                heading_reward_enabled=self.options.get("heading_reward_enabled", False),
+                nonterminal_contacts=tuple(flag for flag in CONTACT_FLAGS if not host_config[f"{flag}_done"]),
+                truncate_as_terminate=host_config["truncate_as_terminate"],
+            )
             remaining = self.budget.total - self.last_step
             if remaining > 0:
                 logger = configure(str(self.root / "logs" / f"from_{self.last_step:08d}_{time.time_ns()}"),
@@ -438,7 +492,7 @@ def evaluate(root: Path, scene_id: str, arm: str, smoke: bool, options: dict) ->
             raise ValueError(f"{root}: model and evaluation environment use different spaces")
         result = evaluate_policy_a(model, env, seed=scene.map_seed, gif_path=root / STATIC_GIF_NAME)
     return {
-        **result, **asdict(scene), "scene_id": scene_id, "arm": arm, "smoke": smoke,
+        **result, **asdict(scene), "scene_id": scene_id, "stage": config["stage"], "arm": arm, "smoke": smoke,
         "evaluation_rl_seed": EVALUATION_SEED, "environment": config["environment"],
         "model_sha256": summary["model_sha256"], "training_transitions": summary["actual_stage_timesteps"],
         "final_lagrange_multiplier": model.lagrange_multiplier,
@@ -451,17 +505,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scene", choices=SCENES, required=True)
     parser.add_argument("--arm", choices=ARMS, required=True)
-    parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--stage", type=int, choices=STAGES, default=1)
+    parser.add_argument("--output-root", type=Path)
     parser.add_argument("--smoke", action="store_true", help="Train 8,192 transitions, then evaluate one episode")
     parser.add_argument("--evaluate-only", action="store_true")
     args = parser.parse_args(argv)
+    if args.arm not in stage_arms(args.stage):
+        parser.error(f"Stage {args.stage} supports only {', '.join(stage_arms(args.stage))}")
     scene = scene_spec(args.scene)
-    # The environment sections do not depend on the PPO smoke budget, so both use the full profile.
-    content = _profile(False, RECIPE_TRIAL_D, participant_scene=scene.participant_scene,
-                       participant_collision_penalty=COLLISION_PENALTY)
-    root = run_directory(args.output_root, args.arm, args.scene, args.smoke)
+    content, options = stage_environment(args.stage, scene.participant_scene)
+    root = run_directory(args.output_root or stage_output(args.stage), args.arm, args.scene, args.smoke)
     root.mkdir(parents=True, exist_ok=True)
-    options = {**environment_options(RECIPE_TRIAL_D), "participant_scene": scene.participant_scene}
     with (root / ".run.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         profile = _freeze_profile(root, content)
@@ -479,7 +533,7 @@ def main(argv: list[str] | None = None) -> int:
         if BASE_PROFILE != profile:
             raise RuntimeError("Load the frozen experiment profile before importing the training environment")
         torch.set_num_threads(1)
-        trainer = Trainer(root, args.scene, args.arm, args.smoke, options, sha256(content).hexdigest())
+        trainer = Trainer(root, args.scene, args.arm, args.smoke, options, sha256(content).hexdigest(), args.stage)
         try:
             if not args.evaluate_only:
                 trainer.run()

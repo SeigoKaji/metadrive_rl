@@ -6,13 +6,14 @@ import gymnasium as gym
 import numpy as np
 
 from .policy_a_evaluate import _StaticParticipants, _can_record_pass, _observe_physics_ticks
+from .safety_cost import CONTACT_FLAGS, COST_COMPONENTS
 
 
 APPROACH_DISTANCE_M = 10.0
 PARTICIPANT_EPISODE_FIELDS = (
     "approached_participant_10m", "minimum_clearance_m", "passed_all_participants",
     "maximum_route_progress_m", "clearance_physics_ticks", "crash_vehicle",
-    "crash_human", "out_of_road", "participants",
+    "crash_human", "crash_object", "out_of_road", "ever_contact", "success", "acceptance_passed", "participants",
 )
 
 
@@ -29,6 +30,7 @@ class ParticipantTrainingMetrics(gym.Wrapper):
         self._clearances = self._footprints.clearances(raw.agent.bounding_box)
         self._physics_ticks = 0
         self._step = 0
+        self._episode_flags = dict.fromkeys(COST_COMPONENTS, False)
         self._spawn_s = self._max_s = info["scs_transfer"]["reference_s_m"]
         self._record_positions(info)
         return observation, info
@@ -53,23 +55,23 @@ class ParticipantTrainingMetrics(gym.Wrapper):
         with _observe_physics_ticks(self.unwrapped.engine, self._observe_tick):
             observation, reward, terminated, truncated, info = self.env.step(action)
         self._step += 1
+        for flag in self._episode_flags:
+            self._episode_flags[flag] |= bool(info.get(flag, False))
         self._record_positions(info)
         if terminated or truncated:
             # MetaDrive flags the participant type. In 07, it does not say which
             # stopped vehicle caused the flag. The per-participant fields retain
             # physical samples; a contact sets the overall clearance to zero.
-            contact = bool(info.get(self._footprints.contact_flag, False))
+            contact = any(self._episode_flags[flag] for flag in CONTACT_FLAGS)
             for record, clearance in zip(self._records, self._clearances, strict=True):
                 record["minimum_physics_sampled_clearance_m"] = clearance
             info["training_participant_metrics"] = {
                 "approached_participant_10m": any(record["approach_step"] is not None for record in self._records),
                 "minimum_clearance_m": 0.0 if contact else min(self._clearances),
-                "passed_all_participants": all(record["pass_step"] is not None for record in self._records),
+                "passed_all_participants": not contact and all(record["pass_step"] is not None for record in self._records),
                 "maximum_route_progress_m": self._max_s - self._spawn_s,
                 "clearance_physics_ticks": self._physics_ticks,
-                "crash_vehicle": bool(info.get("crash_vehicle", False)),
-                "crash_human": bool(info.get("crash_human", False)),
-                "out_of_road": bool(info.get("out_of_road", False)),
+                **self._episode_flags, "ever_contact": contact,
                 "participants": self._records,
             }
         return observation, reward, terminated, truncated, info

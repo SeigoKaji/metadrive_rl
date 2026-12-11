@@ -240,12 +240,15 @@ class TransitionLedger(BaseCallback):
     def __init__(
         self, condition: Condition, n_envs: int, control_dt: float, usage: list[dict],
         *, heading_reward_enabled: bool = False, start_lane_center_enabled: bool = False,
+        nonterminal_contacts: tuple[str, ...] = (), truncate_as_terminate: bool = False,
     ):
         super().__init__()
         self.condition = condition
         self.control_dt = control_dt
         self.heading_reward_enabled = heading_reward_enabled
         self.start_lane_center_enabled = start_lane_center_enabled
+        self.nonterminal_contacts = nonterminal_contacts
+        self.truncate_as_terminate = truncate_as_terminate
         self.stop_region = "intersection_footprint" if condition.map_name == "SXS" else "turn_footprint"
         self.episodes = [EpisodeCounter() for _ in range(n_envs)]
         self.finished: list[dict] = []
@@ -295,8 +298,26 @@ class TransitionLedger(BaseCallback):
             truncated = bool(info.get("TimeLimit.truncated", False))
             reason = _termination_reason(terminated=not truncated, truncated=truncated, flags=info)
             participant_metrics = info.get("training_participant_metrics", {})
-            if participant_metrics.get("crash_human") and reason == "crash":
+            if self.nonterminal_contacts:
+                from .policy_a_evaluate import TERMINAL_FLAGS, _termination_reason as policy_a_termination
+
+                final = {flag: bool(info.get(flag, False)) for flag in TERMINAL_FLAGS}
+                reason = policy_a_termination(
+                    {**final, "terminated": not truncated, "truncated": truncated},
+                    truncate_as_terminate=self.truncate_as_terminate, nonterminal_contacts=self.nonterminal_contacts,
+                )
+            elif info.get("crash_human") and reason == "crash":
                 reason = "crash_human"
+            goal_reached = reason == "success"
+            if participant_metrics:
+                goal_reached = goal_reached or bool(info.get("arrive_dest", False))
+                success = reason == "success" and not (
+                    participant_metrics.get("ever_contact") or participant_metrics.get("out_of_road")
+                )
+                participant_metrics = {
+                    **participant_metrics, "success": success,
+                    "acceptance_passed": success and participant_metrics["passed_all_participants"],
+                }
             episode_reward = info["episode"]["r"]
             if episode.rewards and not math.isclose(math.fsum(episode.rewards.values()), episode_reward, abs_tol=1e-6):
                 raise RuntimeError(f"{self.condition.id} worker {rank}: reward terms differ from the episode return")
@@ -307,7 +328,7 @@ class TransitionLedger(BaseCallback):
                 "env_seed": seed,
                 "episode_length": episode.steps,
                 "episode_reward": episode_reward,
-                "goal_reached": reason == "success",
+                "goal_reached": goal_reached,
                 "turn_stopped": episode.turn_stopped,
                 "lane_maintained": episode.lane_steps == episode.steps,
                 "lane_step_rate": episode.lane_steps / episode.steps,

@@ -260,7 +260,11 @@ def first_failed_turn(root: Path, *, train: bool, jobs: int = DEFAULT_JOBS, reci
 
 
 def _participants_passed(result: dict) -> bool:
-    return result["outcome"] == "passed_and_reached_goal"
+    if "acceptance_passed" in result:
+        return bool(result["acceptance_passed"])
+    return result["outcome"] == "passed_and_reached_goal" and not any(
+        result.get(flag, False) for flag in ("crash_vehicle", "crash_object", "crash_human", "out_of_road")
+    )
 
 
 def _participant_row(result: dict, summary: Path, evaluation_directory: Path) -> dict:
@@ -270,6 +274,9 @@ def _participant_row(result: dict, summary: Path, evaluation_directory: Path) ->
         "minimum_clearance_m", "stopped_before_participant_timeout", "stop_duration_s",
         "crash_vehicle", "crash_human", "out_of_road", "episode_length", "actual_training_transitions", "source",
     )}
+    row["acceptance_passed"] = _participants_passed(result)
+    row["ever_contact"] = result.get("ever_contact", bool(row["crash_vehicle"] or row["crash_human"]))
+    row["crash_object"] = result.get("crash_object")
     lane_return = result["return_to_start_lane"]
     row["return_distance_from_spawn_m"] = lane_return and lane_return["route_distance_from_spawn_m"]
     row["returned_before_second_participant"] = lane_return and lane_return["before_second_participant"]

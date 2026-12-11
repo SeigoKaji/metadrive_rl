@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import gymnasium as gym
 from metadrive.constants import DEFAULT_AGENT
+from metadrive.envs.metadrive_env import MetaDriveEnv
 import numpy as np
 
 from configs.experiment_config import load_experiment_config, validate_scenario_seeds
@@ -41,7 +42,7 @@ MAX_SPEED_KMH = 80.0
 SPEED_REWARD_REFERENCE_KMH = 60.0
 ASYMMETRIC_SPEED_REWARD_MODE = "roach_asymmetric"
 ROACH_SPEED_REWARD_MODES = ("roach", ASYMMETRIC_SPEED_REWARD_MODE)
-SPEED_REWARD_MODES = ("legacy", *ROACH_SPEED_REWARD_MODES)
+SPEED_REWARD_MODES = ("legacy", "metadrive", *ROACH_SPEED_REWARD_MODES)
 PROGRESS_REWARD_MODES = ("current_lane", "target_route")
 REWARD_KEYS = ("progress", "speed", "lateral_accel", "prediction", "terminal")
 X_RIGHT_TURN_SEEDS = frozenset({0, 2, 7})
@@ -76,7 +77,7 @@ def _environment_config(
         map=map_name,
         start_seed=min(seeds),
         num_scenarios=max(seeds) - min(seeds) + 1,
-        # Preserve return-mode termination and allow only its center penalty.
+        # Of the start-lane shaping terms, only the optional center penalty is used.
         start_lane_center_coef=start_lane_center_coef,
         start_lane_wrong_coef=0.0,
         low_speed_penalty_rate=0.0,
@@ -212,8 +213,8 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
         elif self.participant_scene == "02":
             config.update({"static_pedestrian": STATIC_PEDESTRIAN_CONFIG})
         if self.crash_human_penalty is not None:
-            if not config["crash_human_done"] or config["start_lane_objective"] == "off":
-                raise ValueError("crash_human_penalty requires terminal human collisions and a start-lane objective")
+            if not config["crash_human_done"]:
+                raise ValueError("crash_human_penalty requires terminal human collisions")
             config.update({"crash_human_penalty": float(self.crash_human_penalty)})
         return config
 
@@ -251,6 +252,8 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
         return projection
 
     def reward_function(self, vehicle_id: str):
+        if self.speed_reward_mode == "metadrive":
+            return MetaDriveEnv.reward_function(self, vehicle_id)
         base, info = super().reward_function(vehicle_id)
         vehicle = self.agents[vehicle_id]
         navigation = vehicle.navigation
@@ -307,10 +310,12 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
         # Explicit branch checks also identify replacements numerically equal to dense reward.
         upstream_failure = self._has_upstream_terminal_failure(vehicle)
         arrive_destination = self._is_arrive_destination(vehicle)
+        wrong_lane_arrival = info.get("wrong_lane_arrival", False)
+        start_lane_departure = info.get("start_lane_departure", False)
         terminal_override = (
             upstream_failure
-            or info["wrong_lane_arrival"]
-            or info["start_lane_departure"]
+            or wrong_lane_arrival
+            or start_lane_departure
             or arrive_destination
             or self._is_out_of_road(vehicle)
             or vehicle.crash_vehicle
@@ -323,7 +328,10 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
                 progress_details["skip_reason"] = "terminal"
             # Building/human failure can clamp a dense scalar to zero. Apply the
             # original terminal calculation to both modes.
-            if (
+            if self._start_lane_objective == "off" and self.crash_human_penalty is not None and vehicle.crash_human:
+                # In off mode StartLaneMetaDriveEnv delegates directly to MetaDrive's reward.
+                base = self._upstream_terminal_reward(vehicle)
+            elif (
                 upstream_failure
                 and self._upstream_terminal_reward(vehicle) is None
                 and not arrive_destination
@@ -332,13 +340,13 @@ class _MeasuredHost(StartLaneMetaDriveEnv):
             ):
                 base = min(info["step_reward"], 0.0)
             elif (not self.arrival_reward_enabled and arrive_destination
-                  and not upstream_failure and not info["start_lane_departure"]):
+                  and not upstream_failure and not start_lane_departure):
                 base = 0.0
-            elif self.arrival_reward_mode == "metadrive" and info["wrong_lane_arrival"]:
+            elif self.arrival_reward_mode == "metadrive" and wrong_lane_arrival:
                 # The parent marks a wrong-lane arrival after checking for terminal failures.
                 base = self.config["success_reward"]
             elif (lane_center_enabled and arrive_destination and not upstream_failure
-                  and not (info["start_lane_departure"] or info["wrong_lane_arrival"])):
+                  and not (start_lane_departure or wrong_lane_arrival)):
                 # StartLane retains its center cost on arrival. Restore the
                 # unshaped MetaDrive success reward for these experiments.
                 base = self.config["success_reward"]
@@ -435,10 +443,12 @@ class _ExperimentEnv(gym.Wrapper):
         self.geometry = None
         self._scenario_seed = None
         self._compact_training_info = False
+        self.control_dt = self.unwrapped.config["physics_world_step_size"] * self.unwrapped.config["decision_repeat"]
+        self._previous_speed_mps = 0.0
 
     @property
     def avoidance_path(self) -> ContinuousReferencePath | None:
-        path = self.env.reference_path
+        path = getattr(self.env, "reference_path", None)
         return path if isinstance(path, ContinuousReferencePath) else None
 
     def set_compact_training_info(self, enabled: bool):
@@ -475,7 +485,7 @@ class _ExperimentEnv(gym.Wrapper):
             raise RuntimeError(f"requested map seed {scenario}, got {actual}")
         self._scenario_seed = actual
         self.scenario_reset_counts[actual] += 1
-        self.geometry = RouteGeometry.from_env(self, reference_path=self.env.navigation_path)
+        self.geometry = RouteGeometry.from_env(self, reference_path=getattr(self.env, "navigation_path", None))
         if self.unwrapped.progress_reward_mode == "target_route":
             self.unwrapped.progress_geometry = self.geometry
         if self.unwrapped.speed_reward_mode in ROACH_SPEED_REWARD_MODES:
@@ -484,7 +494,7 @@ class _ExperimentEnv(gym.Wrapper):
                 SPEED_REWARD_REFERENCE_KMH / 3.6,
                 base_selection().profile.lookahead_config["max_lateral_accel"],
             )
-        self._add_measurements(info, 0.0)
+        self._add_measurements(info, 0.0, reset=True)
         if self.target_speed_observation:
             observation = self._with_target_speed(observation, info)
         return observation, info
@@ -500,7 +510,7 @@ class _ExperimentEnv(gym.Wrapper):
         if self.target_speed_observation:
             observation = self._with_target_speed(observation, info)
         if self._compact_training_info:
-            del info["lookahead_learning"]
+            info.pop("lookahead_learning", None)
         return observation, reward, terminated, truncated, info
 
     def _with_target_speed(self, observation: np.ndarray, info: dict) -> np.ndarray:
@@ -523,18 +533,35 @@ class _ExperimentEnv(gym.Wrapper):
             measured["target_speed_observation_skip_reason"] = details["skip_reason"]
         return np.concatenate((observation, target))
 
-    def _add_measurements(self, info: dict, reward: float, *, terminated: bool = False, truncated: bool = False) -> float:
-        lookahead = info["lookahead_learning"]
-        dt = lookahead["dt_seconds"]
+    def _add_measurements(
+        self, info: dict, reward: float, *, reset: bool = False, terminated: bool = False, truncated: bool = False,
+    ) -> float:
+        lookahead = info.get("lookahead_learning")
+        dt = self.control_dt
         vehicle = self.unwrapped.agent
-        state = lookahead["state_after"]
-        before = lookahead["state_before"]
-        position = state["position_xy"]
-        speed = state["speed_m_s"]
-        previous_speed = speed if before is None else before["speed_m_s"]
-        measured_lateral = None
-        if before is not None:
+        if lookahead is None:
+            position = vehicle.position
+            heading = vehicle.heading_theta
+            speed = math.hypot(*vehicle.velocity)
+            previous_speed = speed if reset else self._previous_speed_mps
+            self._previous_speed_mps = speed
+            terms = {"metadrive": reward}
+            speed_details = {}
+        else:
+            state = lookahead["state_after"]
+            before = lookahead["state_before"]
+            position = state["position_xy"]
             heading = state["heading_theta"]
+            speed = state["speed_m_s"]
+            previous_speed = speed if before is None else before["speed_m_s"]
+            terms = {
+                **info["scs_transfer_host"],
+                "lateral_accel": lookahead["r_lateral_accel"],
+                "prediction": lookahead["r_prediction"],
+            }
+            speed_details = info.pop("scs_transfer_speed_reward")
+        measured_lateral = None
+        if not reset:
             vx, vy = vehicle.velocity - vehicle.last_velocity
             measured_lateral = float((-math.sin(heading) * vx + math.cos(heading) * vy) / dt)
         progress_details = info.pop("scs_transfer_progress_reward", None)
@@ -542,18 +569,10 @@ class _ExperimentEnv(gym.Wrapper):
         measurement = self.geometry.measure(position, projection=projection)
         avoidance_path = self.avoidance_path
         tracking = project_to_path(avoidance_path, position) if avoidance_path is not None else None
-        lateral_accel = lookahead["lateral_accel"]
-        prediction = lookahead["prediction"]
-        terms = {
-            **info["scs_transfer_host"],
-            "lateral_accel": lookahead["r_lateral_accel"],
-            "prediction": lookahead["r_prediction"],
-        }
-        speed_details = info.pop("scs_transfer_speed_reward")
         heading_details = None
         if self.heading_reward_enabled:
             skip_reason = None
-            if before is None:
+            if reset:
                 skip_reason = "reset"
             elif terminated or speed_details["skip_reason"] == "terminal":
                 skip_reason = "terminal"
@@ -562,20 +581,21 @@ class _ExperimentEnv(gym.Wrapper):
             heading_details = _heading_reward_details(
                 avoidance_path or self.geometry.path,
                 tracking.s_proj if tracking is not None else measurement.route_s_m,
-                state["heading_theta"], self.heading_weight, skip_reason,
+                heading, self.heading_weight, skip_reason,
             )
             terms["heading"] = heading_details["weighted_reward"]
             reward += terms["heading"]
         total = math.fsum(terms.values())
-        if not math.isclose(total, reward, rel_tol=1e-8, abs_tol=1e-8) or lookahead["r_pp"] != 0.0:
+        if (not math.isclose(total, reward, rel_tol=1e-8, abs_tol=1e-8)
+                or (lookahead is not None and lookahead["r_pp"] != 0.0)):
             raise RuntimeError(f"effective rewards do not reconcile: {terms} vs {reward}")
         info["scs_transfer"] = {
             "speed_kmh": speed * 3.6,
             "previous_speed_kmh": previous_speed * 3.6,
             "acceleration_mps2": (speed - previous_speed) / dt,
             "measured_lateral_accel_mps2": measured_lateral,
-            "required_lateral_accel_mps2": lateral_accel["required_lateral_accel_mps2"],
-            "prediction_error_m": prediction["error_m"],
+            "required_lateral_accel_mps2": None if lookahead is None else lookahead["lateral_accel"]["required_lateral_accel_mps2"],
+            "prediction_error_m": None if lookahead is None else lookahead["prediction"]["error_m"],
             "reference_s_m": measurement.route_s_m,
             "lateral_offset_m": measurement.lateral_offset_m,
             "in_target_lane": measurement.in_target_lane,
@@ -676,17 +696,24 @@ def make_env(
             f"X seed {seeds[0]} selects a straight route, which is available in the preview. "
             "Use road seed 0, 2, 5, or 7 for a turn experiment."
         )
+    lookahead = base_selection().profile.lookahead_config
+    if speed_reward_mode == "metadrive":
+        if (lookahead is not None or config["start_lane_objective"] != "off" or start_lane_observation
+                or heading_reward_enabled or avoidance_reference is not None or "crash_human_penalty" in config):
+            raise ValueError("MetaDrive rewards require an unshaped profile with standard observations")
+    elif lookahead is None:
+        raise ValueError("The shaped environment requires a lookahead profile")
     host_type = _StartLaneObservationHost if start_lane_observation else _MeasuredHost
     host = host_type(config, speed_reward_mode=speed_reward_mode,
                      speed_reward_lambda_over=float(speed_reward_lambda_over), road_speed_limit_kmh=road_speed_limit_kmh,
                      progress_reward_mode=progress_reward_mode, arrival_reward_enabled=arrival_reward_enabled,
                      arrival_reward_mode=arrival_reward_mode, participant_scene=participant_scene)
     try:
-        lookahead = wrap_lookahead_env(
-            host, reference_path_builder=reference_path_builder, **base_selection().profile.lookahead_config,
+        env = host if lookahead is None else wrap_lookahead_env(
+            host, reference_path_builder=reference_path_builder, **lookahead,
         )
         return _ExperimentEnv(
-            lookahead, seeds, rank, target_speed_observation=target_speed_observation,
+            env, seeds, rank, target_speed_observation=target_speed_observation,
             heading_reward_enabled=heading_reward_enabled, heading_weight=float(heading_weight),
         )
     except Exception:
@@ -747,7 +774,7 @@ def env_description(
         config = env.unwrapped.config
         obs = env.observation_space
         action = env.action_space
-        lookahead = dict(base_selection().profile.lookahead_config)
+        lookahead = base_selection().profile.lookahead_config
         avoidance = {}
         if avoidance_reference == "zhang":
             from .zhang_reference import zhang_planner_description
@@ -760,7 +787,8 @@ def env_description(
             **({"participant_scene": participant_scene} if participant_scene is not None else {}),
             **avoidance,
             "spawn_speed_kmh": speed_kmh,
-            "speed_reward_reference_kmh": SPEED_REWARD_REFERENCE_KMH,
+            "speed_reward_reference_kmh": (vehicle_max_speed_kmh if speed_reward_mode == "metadrive"
+                                           else SPEED_REWARD_REFERENCE_KMH),
             **({"speed_reward_mode": speed_reward_mode} if speed_reward_mode is not None else {}),
             **({"speed_reward_lambda_over": float(speed_reward_lambda_over)}
                if speed_reward_mode == ASYMMETRIC_SPEED_REWARD_MODE else {}),
@@ -777,7 +805,7 @@ def env_description(
             "physical_dt": config["physics_world_step_size"],
             "lookahead": lookahead,
             **({"route_points": route_points_spec(lookahead.get("route_point_distances_m", ROUTE_POINT_DISTANCES_M))}
-               if lookahead.get("route_points_enabled") else {}),
+               if lookahead and lookahead.get("route_points_enabled") else {}),
             "host": _json_config(config.get_serializable_dict()),
             "observation_space": _box_description(obs),
             "action_space": (_box_description(action) if isinstance(action, gym.spaces.Box)

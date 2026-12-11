@@ -18,7 +18,8 @@ import gymnasium as gym
 
 COST_KEY = "safety_cost"
 COMPONENTS_KEY = "safety_cost_components"
-COST_COMPONENTS = ("crash_vehicle", "crash_object", "crash_human", "out_of_road")
+CONTACT_FLAGS = ("crash_vehicle", "crash_object", "crash_human")
+COST_COMPONENTS = (*CONTACT_FLAGS, "out_of_road")
 
 
 def safety_cost(info: dict[str, Any]) -> tuple[float, dict[str, bool]]:

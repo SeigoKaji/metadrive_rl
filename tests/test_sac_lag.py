@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import gymnasium as gym
 import numpy as np
 import pytest
@@ -49,6 +51,54 @@ def test_multiplier_moves_toward_the_constraint_and_stays_in_range():
     assert updated_multiplier(1.0, 0.0, 0.1, 0.1, 100.0) == pytest.approx(0.99)
     assert updated_multiplier(0.005, 0.0, 0.1, 0.1, 100.0) == 0.0
     assert updated_multiplier(99.99, 1.0, 0.1, 0.1, 100.0) == 100.0
+
+
+def test_multiplier_waits_for_warmup_but_collects_episode_costs():
+    env = _vec_env(cost=1.0, horizon=4)
+    try:
+        model = SACLag("MlpPolicy", env, lagrange_update_interval=8, **SMALL)
+        model.learn(32)
+        assert model.lagrange_multiplier == model.lagrange_updates == 0
+        assert model.recent_episode_costs == [4.0] * 8
+        model.learn(8, reset_num_timesteps=False)
+        assert model.lagrange_updates == 1
+        assert model.lagrange_multiplier == pytest.approx(0.39)
+    finally:
+        env.close()
+
+
+def test_pid_updates_each_completed_episode_in_order_and_survives_reload(tmp_path):
+    env = DummyVecEnv([lambda: ConstantCost(0, 2), lambda: ConstantCost(1, 2)])
+    try:
+        model = SACLag(
+            "MlpPolicy", env, **{**SMALL, "learning_starts": 8},
+            cost_limit=1.0, cost_window_episodes=5, lagrange_multiplier_init=1e-8,
+            lagrange_pid=(5.0, 0.01, 0.1), normalize_actor_loss=True,
+        )
+        model.learn(4)
+        assert model.recent_episode_costs == [0.0, 2.0]
+        assert model.lagrange_multiplier == 1e-8
+        assert model.lagrange_pid_integral == model.lagrange_pid_error == model.lagrange_updates == 0
+        model.learn(4, reset_num_timesteps=False)
+        assert model.recent_episode_costs == [0.0, 2.0, 0.0, 2.0]
+        assert model.lagrange_updates == 2
+        assert model.lagrange_pid_integral == pytest.approx(-1 / 3)
+        assert model.lagrange_pid_error == 0
+        assert model.lagrange_multiplier == pytest.approx(math.log1p(math.exp((0.1 - 0.01) / 3)))
+        model.save(tmp_path / "pid.zip")
+        restored = SACLag.load(tmp_path / "pid.zip", env=env)
+        assert restored.lagrange_pid_integral == model.lagrange_pid_integral
+        assert restored.lagrange_pid_error == model.lagrange_pid_error
+        assert restored.lagrange_multiplier == model.lagrange_multiplier
+        assert restored.lagrange_updates == model.lagrange_updates
+        assert restored.recent_episode_costs == model.recent_episode_costs
+        assert restored.normalize_actor_loss
+        restored.learn(4, reset_num_timesteps=False)
+        assert restored.lagrange_updates == 4
+        assert restored.recent_episode_costs == [2.0, 0.0, 2.0, 0.0, 2.0]
+        assert restored.lagrange_pid_error == pytest.approx(0.2)
+    finally:
+        env.close()
 
 
 def test_read_costs_rejects_missing_negative_and_nonfinite_costs():
@@ -115,14 +165,14 @@ def test_multiplier_rises_with_episode_cost_above_the_limit():
     # Both environments finish an episode every 20 transitions, at steps 20, 40, ..., 100.
     assert model.completed_episodes == 10
     assert model.recent_episode_costs == [10.0] * 4
-    assert model.lagrange_updates == 5
-    assert model.lagrange_multiplier == pytest.approx(5 * 0.01 * (10.0 - 1.0))
+    assert model.lagrange_updates == 4  # The finish at step 20 is during warmup.
+    assert model.lagrange_multiplier == pytest.approx(4 * 0.01 * (10.0 - 1.0))
 
 
 def test_multiplier_falls_to_zero_without_cost():
     model = SACLag("MlpPolicy", _vec_env(cost=0.0, horizon=10), cost_limit=0.1, lagrange_multiplier_init=0.025,
                    lagrange_learning_rate=0.1, lagrange_update_interval=20, **SMALL)
-    model.learn(60)
+    model.learn(80)
     assert model.lagrange_multiplier == 0.0
 
 

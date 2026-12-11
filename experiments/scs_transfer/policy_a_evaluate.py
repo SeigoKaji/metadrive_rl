@@ -12,6 +12,7 @@ import numpy as np
 from shapely.geometry import Point, Polygon
 
 from .round11_followup1_metrics import turn_crossing_indices
+from .safety_cost import CONTACT_FLAGS
 from .telemetry import STOP_SECONDS, STOP_SPEED_KMH
 
 
@@ -34,7 +35,6 @@ class _StaticParticipants:
         self.lateral = np.array([-self.forward[1], self.forward[0]])
         self.half_lane_width = lane.width_at(0.0) / 2
         self.pedestrian = pedestrian
-        self.contact_flag = "crash_human" if pedestrian else "crash_vehicle"
         self.footprints: list[tuple[Point | Polygon, float]] = []
         self.records = []
         actors = manager.pedestrians if pedestrian else manager.vehicles
@@ -140,9 +140,10 @@ def _sample(raw, info, *, step, dt, reward=None, action=None, terminated=False, 
     }
 
 
-def _termination_reason(final: Row, *, truncate_as_terminate: bool) -> str:
+def _termination_reason(final: Row, *, truncate_as_terminate: bool, nonterminal_contacts: tuple[str, ...] = ()) -> str:
+    ignore_aggregate_crash = any(final[flag] for flag in nonterminal_contacts)
     for flag in FAILURE_FLAGS:
-        if final[flag]:
+        if final[flag] and flag not in nonterminal_contacts and not (flag == "crash" and ignore_aggregate_crash):
             return flag
     if final["arrive_dest"]:
         return "success"
@@ -184,7 +185,7 @@ def _curve_metrics(geometry, rows: list[Row]) -> Row:
 
 def _can_record_pass(on_route_road: bool, flags: Row) -> bool:
     return on_route_road and not any(flags.get(flag, False)
-                                     for flag in ("out_of_road", "crash_vehicle", "crash_human"))
+                                     for flag in ("out_of_road", *CONTACT_FLAGS))
 
 
 def _participant_metrics(participants: _StaticParticipants | None, rows: list[Row]) -> Row:
@@ -223,9 +224,9 @@ def _participant_metrics(participants: _StaticParticipants | None, rows: list[Ro
                 }
                 break
     physics_minimum = min(record["minimum_physics_sampled_clearance_m"] for record in records)
-    passed = all(record["pass_step"] is not None for record in records)
     # Bullet can resolve a contact during the tick before its final sample.
-    contact = any(row[participants.contact_flag] for row in rows[1:])
+    contact = any(row[flag] for row in rows[1:] for flag in CONTACT_FLAGS)
+    passed = not contact and all(record["pass_step"] is not None for record in records)
     metrics = {
         "participants": records, "passed_all_participants": passed,
         "minimum_clearance_m": 0.0 if contact else physics_minimum,
@@ -297,7 +298,8 @@ def evaluate_policy_a(model, env, *, seed: int, max_steps: int | None = None, gi
         participants = _StaticParticipants(vehicle_manager, geometry)
     if raw.participant_scene == "02" and pedestrian_manager is None:
         raise RuntimeError("scene 02 requires the static pedestrian manager")
-    dt = float(info["lookahead_learning"]["dt_seconds"])
+    dt = float(raw.config["physics_world_step_size"] * raw.config["decision_repeat"])
+    nonterminal_contacts = tuple(flag for flag in CONTACT_FLAGS if not raw.config[f"{flag}_done"])
     rows = [_sample(raw, info, step=0, dt=dt)]
     samples_this_step = []
     full_lane_this_step = []
@@ -341,7 +343,8 @@ def evaluate_policy_a(model, env, *, seed: int, max_steps: int | None = None, gi
             ended = terminated or truncated or row["step"] == max_steps
             if frames is not None:
                 terminal_reason = (
-                    _termination_reason(row, truncate_as_terminate=bool(raw.config["truncate_as_terminate"]))
+                    _termination_reason(row, truncate_as_terminate=bool(raw.config["truncate_as_terminate"]),
+                                        nonterminal_contacts=nonterminal_contacts)
                     if ended else None
                 )
                 frames.capture_step(row, action, info, terminal_reason=terminal_reason)
@@ -350,7 +353,8 @@ def evaluate_policy_a(model, env, *, seed: int, max_steps: int | None = None, gi
         media = frames.publish(gif_path, dt) if frames is not None else {}
 
     final = rows[-1]
-    reason = _termination_reason(final, truncate_as_terminate=bool(raw.config["truncate_as_terminate"]))
+    reason = _termination_reason(final, truncate_as_terminate=bool(raw.config["truncate_as_terminate"]),
+                                 nonterminal_contacts=nonterminal_contacts)
     arrival_lane = _arrival_lane(raw)
     goal_reached = arrival_lane is not None
     stops = _stop_runs(rows, dt)
@@ -358,13 +362,19 @@ def evaluate_policy_a(model, env, *, seed: int, max_steps: int | None = None, gi
     terminal_stop = stops[-1] if timeout and stops and stops[-1]["end_step"] == final["step"] else None
     curve = _curve_metrics(geometry, rows)
     static = _participant_metrics(participants, rows)
+    contact_flags = {flag: any(row[flag] for row in rows[1:]) for flag in CONTACT_FLAGS}
+    ever_contact = any(contact_flags.values())
+    out_of_road = any(row["out_of_road"] for row in rows[1:])
+    success = reason == "success" and (participants is None or (not ever_contact and not out_of_road))
     stopped_before = False
     if terminal_stop is not None and participants is not None:
         stop_front = max(row["ego_front_s_m"] for row in rows[terminal_stop["start_step"]:])
         stopped_before = any(record["pass_step"] is None and stop_front <= record["rear_s_m"]
                              for record in static["participants"])
     outcome = reason
-    if goal_reached and reason in {"success", "wrong_lane_arrival"} and participants is not None:
+    if goal_reached and ever_contact and participants is not None:
+        outcome = "goal_after_contact"
+    elif goal_reached and reason in {"success", "wrong_lane_arrival"} and participants is not None:
         outcome = "passed_and_reached_goal" if static["passed_all_participants"] else "goal_without_passing"
     elif stopped_before:
         outcome = "stopped_before_participant_timeout"
@@ -381,12 +391,12 @@ def evaluate_policy_a(model, env, *, seed: int, max_steps: int | None = None, gi
         "terminated": final["terminated"], "truncated": final["truncated"], "timeout": timeout,
         "terminal_flags": {flag: final[flag] for flag in TERMINAL_FLAGS},
         "passed": static["passed_all_participants"] if participants is not None else curve["turn_passed_in_target_lane"],
-        "goal_reached": goal_reached, "success": reason == "success", "wrong_lane_arrival": final["wrong_lane_arrival"],
+        "goal_reached": goal_reached, "success": success, "wrong_lane_arrival": final["wrong_lane_arrival"],
+        "acceptance_passed": bool(goal_reached and success and static["passed_all_participants"])
+        if participants is not None else None,
         "arrival_lane": arrival_lane[-1] if arrival_lane else None, "arrival_lane_index": arrival_lane,
         "start_lane_index": rows[0]["vehicle_lane_index"],
-        "crash_vehicle": any(row["crash_vehicle"] for row in rows[1:]),
-        "crash_human": any(row["crash_human"] for row in rows[1:]),
-        "out_of_road": any(row["out_of_road"] for row in rows[1:]),
+        **contact_flags, "ever_contact": ever_contact, "out_of_road": out_of_road,
         "lane_departure": any(not row["in_target_lane"] for row in rows[1:]),
         "maximum_route_progress_m": max(row["route_s_m"] for row in rows) - rows[0]["route_s_m"],
         "stop_runs": stops, "stop_duration_s": math.fsum(stop["duration_s"] for stop in stops),

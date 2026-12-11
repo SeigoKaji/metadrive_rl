@@ -154,7 +154,10 @@ def test_policy_a_collision_penalty_replaces_only_the_relevant_terminal_reward(
     profile = _profile(True, RECIPE_TRIAL_D, participant_scene=scene, participant_collision_penalty=20)
     original = tomllib.loads(_profile(True, RECIPE_TRIAL_D).decode())
     penalty_key = f"{collision}_penalty"
-    original["environment"]["common"][penalty_key] = 20.0
+    common = original["environment"]["common"]
+    assert common["out_of_road_penalty"] == 200.0
+    assert common["start_lane_objective"] == "return"
+    common.update(out_of_road_penalty=5.0, start_lane_objective="off", **{penalty_key: 20.0})
     assert tomllib.loads(profile.decode()) == original
     path = tmp_path / "input_profile.toml"
     path.write_bytes(profile)

@@ -18,7 +18,8 @@ with a Lagrange multiplier ``lagrange_multiplier`` (lambda):
 * Multiplier: every ``lagrange_update_interval`` transitions,
   ``lambda <- min(lambda_max, max(0, lambda + lr * (J_c - cost_limit)))``.
   ``J_c`` is the mean cost of the most recently completed ``cost_window_episodes``
-  training episodes.
+  training episodes. With ``lagrange_pid=(Kp, Ki, Kd)``, update on each completed episode
+  using PID and softplus instead. Both modes collect costs during warmup and defer multiplier updates.
 
 With ``lagrange_fixed=True`` and ``lagrange_multiplier_init=0`` the policy, reward
 critics and entropy coefficient follow SB3 SAC exactly: the cost critics use the
@@ -30,6 +31,7 @@ changes later samples.
 
 from __future__ import annotations
 
+from math import exp, log1p
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -117,6 +119,8 @@ class SACLag(SAC):
         lagrange_update_interval: int = 2048,
         cost_window_episodes: int = 50,
         lagrange_fixed: bool = False,
+        lagrange_pid: tuple[float, float, float] | None = None,
+        normalize_actor_loss: bool = False,
         cost_key: str = DEFAULT_COST_KEY,
         **kwargs,
     ):
@@ -132,6 +136,10 @@ class SACLag(SAC):
             raise ValueError("lagrange_multiplier_init must lie between 0 and lagrange_multiplier_max")
         if lagrange_update_interval <= 0 or cost_window_episodes <= 0:
             raise ValueError("lagrange_update_interval and cost_window_episodes must be positive")
+        if lagrange_pid is not None and (
+            len(lagrange_pid) != 3 or any(not np.isfinite(gain) or gain < 0.0 for gain in lagrange_pid)
+        ):
+            raise ValueError("lagrange_pid requires three finite non-negative gains (Kp, Ki, Kd)")
         kwargs["replay_buffer_class"] = CostReplayBuffer
         kwargs["replay_buffer_kwargs"] = {**(kwargs.get("replay_buffer_kwargs") or {}), "cost_key": cost_key}
         self.cost_limit = float(cost_limit)
@@ -142,6 +150,10 @@ class SACLag(SAC):
         self.lagrange_update_interval = int(lagrange_update_interval)
         self.cost_window_episodes = int(cost_window_episodes)
         self.lagrange_fixed = bool(lagrange_fixed)
+        self.lagrange_pid = lagrange_pid
+        self.normalize_actor_loss = normalize_actor_loss
+        self.lagrange_pid_integral = 0.0
+        self.lagrange_pid_error = 0.0
         self.cost_key = cost_key
         self.lagrange_updates = 0
         self.completed_episodes = 0
@@ -155,7 +167,7 @@ class SACLag(SAC):
         super()._setup_model()
         if self.cost_gamma is None:
             self.cost_gamma = self.gamma
-        if self.lagrange_update_interval % self.n_envs:
+        if self.lagrange_pid is None and self.lagrange_update_interval % self.n_envs:
             raise ValueError("lagrange_update_interval must be a multiple of the number of environments")
         # Use a separate random stream so the SAC networks and samples stay unchanged.
         seed = (0 if self.seed is None else int(self.seed)) + COST_CRITIC_SEED_OFFSET
@@ -200,16 +212,33 @@ class SACLag(SAC):
                 self.recent_episode_costs.append(float(self._running_episode_costs[index]))
                 self._running_episode_costs[index] = 0.0
                 self.completed_episodes += 1
-        del self.recent_episode_costs[:-self.cost_window_episodes]
+                del self.recent_episode_costs[:-self.cost_window_episodes]
+                if self.lagrange_pid is not None and self._can_update_multiplier():
+                    self._update_pid_multiplier()
         super()._store_transition(replay_buffer, buffer_action, new_obs, reward, dones, infos)
 
     @property
     def recent_episode_cost(self) -> float | None:
         return float(np.mean(self.recent_episode_costs)) if self.recent_episode_costs else None
 
+    def _can_update_multiplier(self) -> bool:
+        return not self.lagrange_fixed and self.num_timesteps >= self.learning_starts
+
+    def _update_pid_multiplier(self) -> None:
+        kp, ki, kd = self.lagrange_pid
+        error = self.recent_episode_cost - self.cost_limit
+        self.lagrange_pid_integral += error
+        derivative = error - self.lagrange_pid_error
+        self.lagrange_pid_error = error
+        output = -(kp * error + ki * self.lagrange_pid_integral + kd * derivative)
+        output = min(300.0, max(-300.0, output))
+        self.lagrange_multiplier = log1p(exp(-output))
+        self.lagrange_updates += 1
+
     def _on_step(self) -> None:
         super()._on_step()
-        if self.lagrange_fixed or self.num_timesteps % self.lagrange_update_interval:
+        if (self.lagrange_pid is not None or not self._can_update_multiplier()
+                or self.num_timesteps % self.lagrange_update_interval):
             return
         episode_cost = self.recent_episode_cost
         if episode_cost is None:
@@ -293,6 +322,8 @@ class SACLag(SAC):
             actor_objective = ent_coef * log_prob - min_qf_pi
             if multiplier != 0.0:
                 actor_objective = actor_objective + multiplier * cost_q_pi
+            if self.normalize_actor_loss:
+                actor_objective = actor_objective / (1.0 + multiplier)
             actor_loss = actor_objective.mean()
             actor_losses.append(actor_loss.item())
             self.actor.optimizer.zero_grad()

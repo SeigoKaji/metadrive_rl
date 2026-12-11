@@ -51,6 +51,31 @@ def _goal_pose(lane_number):
     return pose
 
 
+@pytest.mark.parametrize("early_contact", [False, True])
+def test_standard_environment_accepts_another_arrival_lane_only_for_a_clean_drive(tmp_path, monkeypatch, early_contact):
+    from configs.experiment_config import load_experiment_config
+    from experiments.scs_transfer import environment
+    from experiments.scs_transfer.train_sac_lag import stage_environment
+
+    content, options = stage_environment(2, "01")
+    path = tmp_path / "profile.toml"
+    path.write_bytes(content)
+    selection = load_experiment_config(path, allow_continuous_actions=True)
+    monkeypatch.setattr(environment, "base_selection", lambda: selection)
+    poses = (_straight_pose(35.0, 0 if early_contact else 1), _straight_pose(42.0, 1), _goal_pose(1))
+    with closing(make_env("S", (0,), 0, **options)) as env:
+        result = evaluate_policy_a(_PoseProbe(env, poses), env, seed=0, max_steps=3)
+    assert result["episode_length"] == 3
+    assert result["goal_reached"] and result["arrival_lane"] == 1
+    assert result["termination_reason"] == "success"
+    assert result["step_trace"][1]["crash_vehicle"] is early_contact
+    assert not result["terminal_flags"]["crash_vehicle"]
+    assert result["ever_contact"] is early_contact
+    assert result["passed_all_participants"] is not early_contact
+    assert result["success"] is not early_contact
+    assert result["acceptance_passed"] is not early_contact
+
+
 @pytest.mark.parametrize(("seed", "direction"), [(1, "right"), (5, "left"), (10, "left")])
 def test_c_routes_have_physical_exits_before_arrival(seed, direction):
     def entry(env):

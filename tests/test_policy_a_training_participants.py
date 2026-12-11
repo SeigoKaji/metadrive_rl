@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from experiments.scs_transfer.train import Condition, TrainingRun, TransitionLedger, _training_env
+from experiments.scs_transfer.safety_cost import CONTACT_FLAGS
 
 
 @pytest.mark.parametrize(("scene", "poses", "passed", "valid_clearance"), [
@@ -76,5 +77,44 @@ def test_colliding_training_row_keeps_raw_flag_and_zero_clearance():
         result = info["training_participant_metrics"]
         assert result["crash_vehicle"] and not result["crash_human"]
         assert not result["passed_all_participants"] and result["minimum_clearance_m"] == 0.0
+    finally:
+        env.close()
+
+
+def test_training_remembers_contact_before_a_clean_goal_step(tmp_path, monkeypatch):
+    from configs.experiment_config import load_experiment_config
+    from experiments.scs_transfer import environment
+    from experiments.scs_transfer.train_sac_lag import stage_environment
+
+    content, options = stage_environment(2, "01")
+    path = tmp_path / "profile.toml"
+    path.write_bytes(content)
+    selection = load_experiment_config(path, allow_continuous_actions=True)
+    monkeypatch.setattr(environment, "base_selection", lambda: selection)
+    condition = Condition("01", "S", (0,), 0, 3)
+    env = _training_env(condition, 0, 0, {}, **options)
+    ledger = TransitionLedger(condition, 1, 0.1, [], nonterminal_contacts=CONTACT_FLAGS)
+    try:
+        env.reset()
+        path = env.env.env.geometry.path
+        ego = env.unwrapped.agent
+        graph = env.unwrapped.current_map.road_network.graph
+        first, final = path.lanes[0], path.lanes[-1]
+        adjacent = graph[first.index[0]][first.index[1]][1]
+        goal = graph[final.index[0]][final.index[1]][1]
+        action = np.zeros(env.action_space.shape, dtype=env.action_space.dtype)
+        for step, (lane, s) in enumerate(((first, 35.0), (adjacent, 42.0), (goal, goal.length - 1.0)), 1):
+            ego.set_position(lane.position(s, 0.0))
+            ego.set_heading_theta(lane.heading_theta_at(s))
+            _, reward, terminated, truncated, info = env.step(action)
+            assert info["crash_vehicle"] is (step == 1)
+            assert terminated is (step == 3) and not truncated
+            ledger.num_timesteps = step
+            ledger.locals = {"infos": [info], "dones": [terminated], "rewards": [reward]}
+            assert ledger._on_step()
+        episode, = ledger.finished
+        assert episode["crash_vehicle"] and episode["ever_contact"] and episode["minimum_clearance_m"] == 0.0
+        assert episode["termination_reason"] == "success" and episode["goal_reached"]
+        assert not episode["passed_all_participants"] and not episode["success"] and not episode["acceptance_passed"]
     finally:
         env.close()

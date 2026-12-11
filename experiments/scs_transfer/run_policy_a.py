@@ -158,6 +158,9 @@ def _profile(
     profile = profile.replace(
         previous, b"# Scale progress by the lateral offset from the current lane center.\nuse_lateral_reward = true\n",
     )
+    if participant_scene in PARTICIPANT_COLLISION_KEYS:
+        profile = profile.replace(b"out_of_road_penalty = 200.0\n", b"out_of_road_penalty = 5.0\n", 1)
+        profile = profile.replace(b'start_lane_objective = "return"\n', b'start_lane_objective = "off"\n', 1)
     if participant_collision_penalty is not None:
         if participant_scene not in PARTICIPANT_COLLISION_KEYS:
             raise ValueError("A participant collision penalty requires scene 01, 02 or 07")

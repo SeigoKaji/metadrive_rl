@@ -103,9 +103,9 @@ class _PolicyAFrames(EpisodeFrames):
             telemetry["status"] = "CRASH_HUMAN"
         elif terminal_reason == "evaluation_step_limit":
             telemetry["status"] = "EVAL_LIMIT"
-        preview = info["lookahead_learning"]["pre_step"]["preview"]
+        preview = info.get("lookahead_learning", {}).get("pre_step", {}).get("preview")
         self.history.append(decoded)
-        self.capture(telemetry, self.history, preview["q_xy"] if preview["preview_valid"] else None)
+        self.capture(telemetry, self.history, preview["q_xy"] if preview and preview["preview_valid"] else None)
 
     def decorate_map(self, frame):
         image = Image.fromarray(frame)
