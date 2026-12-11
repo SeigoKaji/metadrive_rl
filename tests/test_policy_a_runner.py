@@ -40,6 +40,58 @@ def test_policy_a_profile_preserves_base_except_native_progress(smoke, n_steps, 
     assert len(lookahead["route_point_distances_m"]) == 15
 
 
+@pytest.mark.parametrize("scene", ["01", "02", "07"])
+def test_participant_profile_only_overrides_common_termination_settings(scene):
+    reference = tomllib.loads(_profile(False, RECIPE_TRIAL_D).decode())
+    common = reference["environment"]["common"]
+    assert (common["out_of_road_penalty"], common["start_lane_objective"]) == (200.0, "return")
+    assert common["out_of_road_done"] is True
+    common.update(out_of_road_penalty=5.0, start_lane_objective="off")
+    assert tomllib.loads(_profile(False, RECIPE_TRIAL_D, participant_scene=scene).decode()) == reference
+
+
+@pytest.mark.parametrize("assignment", [
+    b"out_of_road_penalty = 200.0\n",
+    b'start_lane_objective = "return"\n',
+])
+@pytest.mark.parametrize("problem", ["missing", "duplicate", "moved"])
+def test_participant_profile_rejects_settings_missing_or_duplicated_in_common(monkeypatch, assignment, problem):
+    source = run_round13._profile(False)
+    if problem == "duplicate":
+        source = source.replace(assignment, assignment * 2)
+    else:
+        source = source.replace(assignment, b"")
+        if problem == "moved":
+            source = source.replace(b"[environment.train]\n", b"[environment.train]\n" + assignment)
+    monkeypatch.setattr(run_round13, "_profile", lambda *args, **kwargs: source)
+
+    key = assignment.decode().split(" = ")[0]
+    with pytest.raises(ValueError, match=rf"\[environment\.common\]\.{key}\b"):
+        _profile(False, participant_scene="01")
+
+
+def test_participant_profile_overwrites_valid_changes_to_common_values(monkeypatch):
+    source = run_round13._profile(False).replace(
+        b"out_of_road_penalty = 200.0\n", b"out_of_road_penalty\t= 40  # road boundary\n",
+    ).replace(
+        b'start_lane_objective = "return"\n', b"start_lane_objective = 'strict'\n",
+    )
+    monkeypatch.setattr(run_round13, "_profile", lambda *args, **kwargs: source)
+    generated = _profile(False, participant_scene="02")
+    assert b"out_of_road_penalty\t= 5.0  # road boundary\n" in generated
+    assert b'start_lane_objective = "off"\n' in generated
+
+
+@pytest.mark.parametrize("section", ["train", "evaluation"])
+def test_participant_profile_rejects_stage_overrides(monkeypatch, section):
+    header = f"[environment.{section}]\n".encode()
+    source = run_round13._profile(False).replace(header, header + b"out_of_road_penalty = 200.0\n")
+    monkeypatch.setattr(run_round13, "_profile", lambda *args, **kwargs: source)
+
+    with pytest.raises(ValueError, match=rf"\[environment\.{section}\] overrides .*out_of_road_penalty"):
+        _profile(False, participant_scene="07")
+
+
 @pytest.mark.parametrize("smoke", [False, True])
 def test_policy_a_single_prediction_preserves_other_settings(smoke):
     single = tomllib.loads(_profile(smoke, RECIPE_5S).decode())

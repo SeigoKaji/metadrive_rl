@@ -7,11 +7,13 @@ from contextlib import closing
 from dataclasses import asdict, dataclass, replace
 import fcntl
 from hashlib import sha256
+import json
 import math
 import os
 from pathlib import Path
 import re
 import time
+import tomllib
 from typing import TYPE_CHECKING
 
 from configs.experiment_config import PPO_COMMON_SCALAR_KEYS
@@ -119,6 +121,40 @@ def default_output(recipe: str = RECIPE) -> Path:
     }[recipe]
 
 
+def _update_common_environment(profile: bytes, updates: dict, *, additions: dict | None = None) -> bytes:
+    """Edit the generated TOML while preserving the frozen profile's bytes elsewhere."""
+    additions = additions or {}
+    sections = list(re.finditer(rb"(?m)^\[environment\.common\]\n", profile))
+    if len(sections) != 1:
+        raise ValueError("Expected one [environment.common] section in the Round 13 profile")
+    section, = sections
+    before, tail = profile[:section.start()], profile[section.end():]
+    common, *following = re.split(rb"(?m)(?=^[ \t]*\[)", tail, maxsplit=1)
+    for key, value in updates.items():
+        assignment = rb"(?m)^([ \t]*" + key.encode("ascii") + rb"[ \t]*=[ \t]*)[^#\r\n]*?([ \t]*(?:#[^\r\n]*)?)$"
+        literal = json.dumps(value).encode("ascii")
+        common, count = re.subn(assignment, rb"\g<1>" + literal + rb"\g<2>", common)
+        if count != 1:
+            raise ValueError(f"Expected one assignment for [environment.common].{key} in the Round 13 profile")
+
+    expected = tomllib.loads(profile.decode("utf-8"))
+    environment = expected["environment"]
+    duplicates = additions.keys() & environment["common"].keys()
+    if duplicates:
+        raise ValueError(f"[environment.common] already defines settings to add: {', '.join(sorted(duplicates))}")
+    settings = {**updates, **additions}
+    for stage in ("train", "evaluation"):
+        overrides = settings.keys() & environment.get(stage, {}).keys()
+        if overrides:
+            raise ValueError(f"[environment.{stage}] overrides common settings: {', '.join(sorted(overrides))}")
+    environment["common"].update(settings)
+    added = "".join(f"{key} = {json.dumps(value)}\n" for key, value in additions.items()).encode("ascii")
+    result = before + section.group() + added + common + b"".join(following)
+    if tomllib.loads(result.decode("utf-8")) != expected:
+        raise ValueError("Participant settings must update only [environment.common]")
+    return result
+
+
 def _profile(
     smoke: bool, recipe: str = RECIPE, *,
     participant_scene: str | None = None, participant_collision_penalty: float | None = None,
@@ -159,8 +195,7 @@ def _profile(
         previous, b"# Scale progress by the lateral offset from the current lane center.\nuse_lateral_reward = true\n",
     )
     if participant_scene in PARTICIPANT_COLLISION_KEYS:
-        profile = profile.replace(b"out_of_road_penalty = 200.0\n", b"out_of_road_penalty = 5.0\n", 1)
-        profile = profile.replace(b'start_lane_objective = "return"\n', b'start_lane_objective = "off"\n', 1)
+        profile = _update_common_environment(profile, {"out_of_road_penalty": 5.0, "start_lane_objective": "off"})
     if participant_collision_penalty is not None:
         if participant_scene not in PARTICIPANT_COLLISION_KEYS:
             raise ValueError("A participant collision penalty requires scene 01, 02 or 07")

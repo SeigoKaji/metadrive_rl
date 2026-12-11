@@ -131,3 +131,5 @@ c_t = 0  （それ以外）
 .venv/bin/python -B -m experiments.scs_transfer.run_sac_lag --stage 1 --smoke --jobs 2
 .venv/bin/python -B -m experiments.scs_transfer.run_sac_lag --stage 2 --smoke --jobs 1
 ```
+
+自宅版の本学習は、設計書の第13節にある一括コマンドで起動する。[本学習の一括起動](sac_lag_design.md#13-本学習の一括起動)

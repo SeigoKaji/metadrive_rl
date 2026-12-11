@@ -25,7 +25,8 @@ import numpy as np
 from project_paths import OUTPUT_DIR
 
 from .run_policy_a import (
-    EVALUATION_SEED, RECIPE_TRIAL_D, STATIC_GIF_NAME, _profile, environment_options, scene_spec,
+    EVALUATION_SEED, RECIPE_TRIAL_D, STATIC_GIF_NAME, _profile, _update_common_environment,
+    environment_options, scene_spec,
 )
 from .run_round9 import SPAWN_SPEED_KMH, _freeze_profile
 from .sac_lag import SACLag
@@ -86,16 +87,14 @@ def stage_environment(stage: int, participant_scene: str) -> tuple[bytes, dict]:
     _, training, after = rest.partition(b"[training]\n")
     if not lookahead or not training:
         raise ValueError("Expected lookahead and training tables in the trial-D profile")
-    content = before + training + after
-    content = content.replace(b"horizon = 500\n", b"horizon = 1500\n", 1)
-    content = content.replace(b"use_lateral_reward = true\n", b"use_lateral_reward = false\n", 1)
-    content = content.replace(
-        b"[environment.common]\n",
-        b"[environment.common]\n"
-        b"driving_reward = 1.0\nspeed_reward = 0.1\nsuccess_reward = 10.0\n"
-        b"crash_vehicle_penalty = 5.0\ncrash_object_penalty = 5.0\n"
-        b"crash_vehicle_done = false\ncrash_object_done = false\ncrash_human_done = false\n",
-        1,
+    content = _update_common_environment(
+        before + training + after,
+        {"horizon": 1500, "use_lateral_reward": False},
+        additions={
+            "driving_reward": 1.0, "speed_reward": 0.1, "success_reward": 10.0,
+            "crash_vehicle_penalty": 5.0, "crash_object_penalty": 5.0,
+            "crash_vehicle_done": False, "crash_object_done": False, "crash_human_done": False,
+        },
     )
     return content, {"speed_reward_mode": "metadrive", "participant_scene": participant_scene}
 

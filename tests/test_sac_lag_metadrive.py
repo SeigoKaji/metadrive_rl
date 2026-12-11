@@ -1,11 +1,64 @@
 """Live MetaDrive checks that participant collisions reach the SAC-Lag replay buffer as cost 1."""
 
 from contextlib import closing
+import tomllib
 
 import gymnasium as gym
 from metadrive.envs.metadrive_env import MetaDriveEnv
 import numpy as np
 import pytest
+
+
+def test_stage2_profile_changes_only_lookahead_and_common_environment():
+    from experiments.scs_transfer.run_policy_a import RECIPE_TRIAL_D, _profile
+    from experiments.scs_transfer.train_sac_lag import stage_environment
+
+    reference = tomllib.loads(_profile(False, RECIPE_TRIAL_D, participant_scene="02").decode())
+    del reference["lookahead"]
+    reference["environment"]["common"].update(
+        horizon=1500, use_lateral_reward=False, driving_reward=1.0, speed_reward=0.1, success_reward=10.0,
+        crash_vehicle_penalty=5.0, crash_object_penalty=5.0,
+        crash_vehicle_done=False, crash_object_done=False, crash_human_done=False,
+    )
+    profile, options = stage_environment(2, "02")
+    assert tomllib.loads(profile.decode()) == reference
+    assert options == {"speed_reward_mode": "metadrive", "participant_scene": "02"}
+
+
+@pytest.mark.parametrize(("assignment", "message"), [
+    (b"[environment.common]\n", r"one \[environment\.common\] section"),
+    (b"horizon = 500\n", r"\[environment\.common\]\.horizon"),
+    (b"use_lateral_reward = true\n", r"\[environment\.common\]\.use_lateral_reward"),
+])
+@pytest.mark.parametrize("count", [0, 2])
+def test_stage2_profile_rejects_missing_or_duplicate_inputs(monkeypatch, assignment, message, count):
+    from experiments.scs_transfer import train_sac_lag
+    from experiments.scs_transfer.run_policy_a import RECIPE_TRIAL_D, _profile
+
+    source = _profile(False, RECIPE_TRIAL_D, participant_scene="02")
+    source = source.replace(assignment, assignment * count)
+    monkeypatch.setattr(train_sac_lag, "_profile", lambda *args, **kwargs: source)
+
+    with pytest.raises(ValueError, match=message):
+        train_sac_lag.stage_environment(2, "02")
+
+
+@pytest.mark.parametrize(("section", "assignment", "message"), [
+    ("common", b"speed_reward = 0.1\n", r"already defines settings to add: speed_reward"),
+    ("train", b"horizon = 500\n", r"\[environment\.train\] overrides common settings: horizon"),
+    ("evaluation", b"crash_human_done = true\n", r"\[environment\.evaluation\] overrides common settings: crash_human_done"),
+])
+def test_stage2_profile_rejects_conflicting_settings(monkeypatch, section, assignment, message):
+    from experiments.scs_transfer import train_sac_lag
+    from experiments.scs_transfer.run_policy_a import RECIPE_TRIAL_D, _profile
+
+    source = _profile(False, RECIPE_TRIAL_D, participant_scene="02")
+    header = f"[environment.{section}]\n".encode()
+    source = source.replace(header, header + assignment)
+    monkeypatch.setattr(train_sac_lag, "_profile", lambda *args, **kwargs: source)
+
+    with pytest.raises(ValueError, match=message):
+        train_sac_lag.stage_environment(2, "02")
 
 
 @pytest.mark.parametrize("stage", [1, 2])
