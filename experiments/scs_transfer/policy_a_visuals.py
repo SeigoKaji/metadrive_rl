@@ -79,7 +79,7 @@ class _PolicyAFrames(EpisodeFrames):
         if host.config["map"] == "X" and route.turn_index is not None:
             lane = route.path.lanes[route.turn_index]
             scene = "X-L" if lane.direction * lane.angle > 0 else "X-R"
-        label = "POLICY B / ZHANG" if avoidance_path is not None else "POLICY A"
+        label = "POLICY B / ZHANG" if avoidance_path is not None else getattr(host, "evaluation_label", "POLICY A")
         self.title = f"{scene}  |  {label}"
         if host.speed_reward_mode == "roach_asymmetric":
             self.title += f"  |  OVERSPEED COEFF. {host.speed_reward_lambda_over}"
