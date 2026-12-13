@@ -97,6 +97,9 @@ def test_official_generator_and_live_static_reset(assets, tmp_path, scene):
             assert row["generated"] and row["initial_speed_kmh"] == 0
             positions = validate_positions(scene, row)
             np.testing.assert_allclose(positions, row["actual_positions"], atol=1e-5, rtol=0)
+            if scene == "02":
+                assert positions[0][1] in (1.0, 1.25)
+                assert row["actual_positions"][0][1] in (1.0, 1.25)
             for xy, sample, fixed in zip(positions, row["agent_state_samples"], FIXED[scene], strict=True):
                 assert abs(fixed[0] - xy[0]) <= 15.00001
                 assert abs(fixed[1] - xy[1]) <= 0.5

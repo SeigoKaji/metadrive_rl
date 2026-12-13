@@ -145,7 +145,7 @@ class Curriculum:
         self.rollouts = deque(maxlen=ROLLOUTS)
         self.placements = deque(maxlen=EVENTS)
         self.events = deque(maxlen=EVENTS)
-        self.first_review = max(1, min(steps // 16, 5000))
+        self.first_review = learning_starts + 5000
         self.interval = max(1, min(steps // 3, max(5000, steps // 16)))
         self.last_analysis = 0
         self.analyses = 0
@@ -167,7 +167,8 @@ class Curriculum:
             "adaptations": [
                 "Local Qwen2-VL-2B instead of GPT-4o for visual reports, joint review and sector choice.",
                 "Exclude episodes starting before learning_starts from both analysis and scoring, "
-                "including episodes spanning the end of random exploration. Keep the global training clock.",
+                "including episodes spanning the end of random exploration. The first review waits for "
+                "20 failures or at least two failures and 5,000 steps after learning_starts.",
                 "Three poses per incident from training telemetry. Include departures and timeouts. "
                 "Use up to 20 recent failures per review, throttled to limit GPU work.",
                 "Single static scene. Empirical Gaussian kernel prior for stationary poses replaces "

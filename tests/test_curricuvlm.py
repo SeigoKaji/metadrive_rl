@@ -5,12 +5,14 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from hashlib import sha256
 import json
+from threading import Event
 import time
 
 import numpy as np
 import pytest
 
 from experiments.scs_transfer import curricuvlm as curriculum
+from experiments.scs_transfer import curricuvlm_server
 from experiments.scs_transfer.curricuvlm_server import query, serve, write_json
 from experiments.scs_transfer.static_td3 import FIXED, validate_positions
 
@@ -69,10 +71,10 @@ def test_generator_only_adapts_after_real_completed_training_events(scene, tmp_p
 
     monkeypatch.setattr(curriculum, "query", analyse)
     output = tmp_path / "generator"
-    generator = curriculum.build_generator(scene=scene, seed=7, assets=tmp_path, output_dir=output, steps=1000)
+    generator = curriculum.build_generator(scene=scene, seed=7, assets=tmp_path, output_dir=output, steps=10_000)
     assert generator.description()["regular_positions"] == FIXED[scene]
     for episode in range(4):
-        step = 30 * episode
+        step = 4900 + 30 * episode
         original = generator.generate(episode=episode, step=step)
         assert not original["generated"] and validate_positions(scene, original) == FIXED[scene]
         generator.observe(episode=episode, step=step+30, trace=_trace(scene, contact=episode != 0),
@@ -84,7 +86,7 @@ def test_generator_only_adapts_after_real_completed_training_events(scene, tmp_p
         png = (output / "analysis-0001" / event["image"]).read_bytes()
         assert sha256(png).hexdigest() == event["sha256"]
     for episode in range(4, 16):
-        position = generator.generate(episode=episode, step=500 + 30 * episode)
+        position = generator.generate(episode=episode, step=9000 + 30 * episode)
         validate_positions(scene, position)
         assert position["trigger_probability"] == 0.9
         if position["generated"]:
@@ -105,7 +107,7 @@ def test_generator_only_adapts_after_real_completed_training_events(scene, tmp_p
             )
             np.testing.assert_array_equal(replay, position["scores"])
             assert reason == position["selection"]
-        generator.observe(episode=episode, step=530 + 30 * episode, trace=_trace(scene),
+        generator.observe(episode=episode, step=9030 + 30 * episode, trace=_trace(scene),
                           terminated=True, truncated=False)
     assert len(generator.rollouts) == 5
     generator.close()
@@ -121,7 +123,7 @@ def test_warmup_and_boundary_crossing_episodes_never_enter_curriculum(tmp_path, 
     write_json(queue / "ready.json", {"server_id": "warmup-test"})
     output = tmp_path / "generator"
     generator = curriculum.build_generator(scene="01", seed=4, assets=tmp_path, output_dir=output,
-                                          steps=300, learning_starts=learning_starts)
+                                          steps=12_000, learning_starts=learning_starts)
     assert generator.description()["learning_starts"] == learning_starts
     calls = []
 
@@ -139,18 +141,68 @@ def test_warmup_and_boundary_crossing_episodes_never_enter_curriculum(tmp_path, 
             if start + i < learning_starts:
                 row["action_log_prob"] = 0.0
         generator.observe(episode=episode, step=start + 26, trace=rows, terminated=True, truncated=False)
+    assert not calls
+    step = learning_starts + 5000
+    generator.observe(episode=first+2, step=step, trace=_trace("01", contact=False), terminated=True, truncated=False)
     assert calls == [2]
     expected = [first, first + 1]
     audit = json.loads((output / "analysis-0001" / "analysis.json").read_text())
     assert [event["episode"] for event in audit["events"]] == expected
-    assert len(generator.placements) == 2
-    assert sorted(int(p.stem) for p in (output / "rollouts").glob("*.npz")) == expected
-    step = 26 * (first + 2)
-    proposal = generator.generate(episode=first + 2, step=step)
-    assert proposal["source_rollouts"] == expected
-    assert proposal["trigger_probability"] == pytest.approx(0.9 * 2 * step / 300)
+    assert len(generator.placements) == 3
+    assert sorted(int(p.stem) for p in (output / "rollouts").glob("*.npz")) == [*expected, first + 2]
+    proposal = generator.generate(episode=first + 3, step=step)
+    assert proposal["source_rollouts"] == [*expected, first + 2]
+    assert proposal["trigger_probability"] == pytest.approx(0.9 * 2 * step / 12_000)
     generator.close()
     assert json.loads((output / "summary.json").read_text())["excluded_warmup_episodes"] == first
+
+
+@pytest.mark.parametrize("failures", [1, 2, 20])
+def test_full_budget_first_review_clock_and_later_intervals(tmp_path, monkeypatch, failures):
+    queue = tmp_path / "vlm_queue"
+    queue.mkdir()
+    write_json(queue / "ready.json", {"server_id": "clock-test"})
+    generator = curriculum.build_generator(scene="01", seed=0, assets=tmp_path, output_dir=tmp_path / "generator",
+                                          steps=100_000, learning_starts=10_000)
+    assert generator.description()["first_review_at_full_batch_or_step"] == 15_000
+    assert generator.description()["analysis_interval_steps"] == 6250
+    calls = []
+
+    def analyse(path, key, events):
+        calls.append(len(events))
+        return {"reports": ["contact"] * len(events), "review": "risk", "critical_area": "front"}
+
+    monkeypatch.setattr(curriculum, "query", analyse)
+    episode = 0
+
+    def observe(step, failed=True):
+        nonlocal episode
+        generator.observe(episode=episode, step=step, trace=_trace("01", contact=failed),
+                          terminated=True, truncated=False)
+        episode += 1
+
+    for i in range(failures):
+        assert not calls
+        observe(10_000 + (i + 1) * 26)
+    if failures == 20:
+        assert calls == [20] and generator.last_analysis == 10_520
+        return
+    observe(14_999, failed=False)
+    assert not calls
+    observe(15_000, failed=False)
+    if failures == 1:
+        assert not calls
+        observe(15_026)
+        assert calls == [2] and generator.last_analysis == 15_026
+        return
+    assert calls == [2] and generator.last_analysis == 15_000
+    assert generator.generate(episode=episode, step=15_000)["trigger_probability"] == pytest.approx(.27)
+    observe(15_026)
+    observe(15_052)
+    observe(21_249, failed=False)
+    assert calls == [2]
+    observe(21_250, failed=False)
+    assert calls == [2, 2] and generator.last_analysis == 21_250
 
 
 def test_failed_vlm_request_does_not_publish_a_review_or_enable_generation(tmp_path, monkeypatch):
@@ -158,18 +210,18 @@ def test_failed_vlm_request_does_not_publish_a_review_or_enable_generation(tmp_p
     queue.mkdir()
     write_json(queue / "ready.json", {"server_id": "failed-test"})
     output = tmp_path / "generator"
-    generator = curriculum.build_generator(scene="02", seed=0, assets=tmp_path, output_dir=output, steps=300)
+    generator = curriculum.build_generator(scene="02", seed=0, assets=tmp_path, output_dir=output, steps=10_000)
 
     def fail(*args):
         raise OSError("request failed")
 
     monkeypatch.setattr(curriculum, "query", fail)
-    generator.observe(episode=0, step=26, trace=_trace("02"), terminated=True, truncated=False)
+    generator.observe(episode=0, step=4974, trace=_trace("02"), terminated=True, truncated=False)
     with pytest.raises(OSError, match="request failed"):
-        generator.observe(episode=1, step=52, trace=_trace("02"), terminated=True, truncated=False)
+        generator.observe(episode=1, step=5000, trace=_trace("02"), terminated=True, truncated=False)
     assert not list(output.glob("*/analysis.json"))
     assert generator.analyses == 0 and generator.area is None
-    assert not generator.generate(episode=2, step=52)["generated"]
+    assert not generator.generate(episode=2, step=5000)["generated"]
 
 
 @contextmanager
@@ -234,3 +286,60 @@ def test_query_cancels_on_timeout_or_stop(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="server stopped"):
         query(tmp_path, "idle", [{"kind": "contact"}], timeout=5)
     assert not list(tmp_path.glob("request-*.json"))
+
+
+def test_interrupted_client_removes_both_files(tmp_path, monkeypatch):
+    write_json(tmp_path / "ready.json", {"server_id": "idle"})
+
+    def interrupt(_):
+        request, = tmp_path.glob("request-*.json")
+        write_json(tmp_path / request.name.replace("request-", "reply-"), {})
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(time, "sleep", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        query(tmp_path, "idle", [{"kind": "contact"}], timeout=5)
+    assert not list(tmp_path.glob("*-*.json"))
+
+
+def test_interrupted_server_releases_waiting_client(tmp_path):
+    class Interrupted:
+        metadata = {}
+
+        def analyse(self, events):
+            raise KeyboardInterrupt
+
+    client_released = False
+    with pytest.raises(KeyboardInterrupt):
+        with _server(tmp_path, Interrupted()) as key:
+            with pytest.raises(RuntimeError, match="server stopped"):
+                query(tmp_path, key, [{"kind": "contact"}], timeout=5)
+            client_released = True
+    assert client_released
+    assert not list(tmp_path.glob("*.json"))
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_server_discards_late_reply_if_client_cancels_during_publication(tmp_path, monkeypatch):
+    class Echo:
+        metadata = {}
+
+        def analyse(self, events):
+            return {"reports": ["contact"], "review": "risk", "critical_area": "front"}
+
+    published = Event()
+    request = tmp_path / "request-late.json"
+
+    def publish(path, data):
+        if path.name == "reply-late.json":
+            request.unlink()  # Client times out after the server checked for this request.
+            write_json(path, data)
+            published.set()
+        else:
+            write_json(path, data)
+
+    monkeypatch.setattr(curricuvlm_server, "write_json", publish)
+    with _server(tmp_path, Echo()) as key:
+        write_json(request, {"request_id": "late", "server_id": key, "events": [{"kind": "contact"}]})
+        assert published.wait(5)
+    assert not list(tmp_path.glob("*.tmp"))

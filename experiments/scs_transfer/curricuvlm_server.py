@@ -41,8 +41,11 @@ AREA_PROMPT = (
 
 def write_json(path: Path, data: dict) -> None:
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, allow_nan=False, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    try:
+        tmp.write_text(json.dumps(data, allow_nan=False, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _read(path: Path) -> dict:
@@ -59,19 +62,18 @@ def query(queue: Path, server_id: str, events: list[dict], *, timeout: float = 6
     key = uuid4().hex
     request = queue / f"request-{key}.json"
     reply = queue / f"reply-{key}.json"
-    write_json(request, {"server_id": server_id, "request_id": key, "events": events})
-    deadline = time.monotonic() + timeout
     try:
+        write_json(request, {"server_id": server_id, "request_id": key, "events": events})
+        deadline = time.monotonic() + timeout
         while not reply.is_file():
             check_server()
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"CurricuVLM inference timed out: {key}")
             time.sleep(0.1)
-    except (RuntimeError, TimeoutError):
+        result = _read(reply)
+    finally:
         request.unlink(missing_ok=True)
-        raise
-    result = _read(reply)
-    reply.unlink()
+        reply.unlink(missing_ok=True)
     if not isinstance(result, dict) or result.get("request_id") != key or result.get("server_id") != server_id:
         raise RuntimeError("Mismatched CurricuVLM response")
     if "error" in result:
@@ -171,8 +173,8 @@ def _digest(path: Path) -> str:
 def serve(queue: Path, model: LocalVLM) -> None:
     server_id = uuid4().hex
     ready = queue / "ready.json"
-    write_json(ready, {"server_id": server_id, **model.metadata})
     try:
+        write_json(ready, {"server_id": server_id, **model.metadata})
         while not (queue / "STOP").exists():
             try:
                 requests = sorted(queue.glob("request-*.json"), key=lambda p: p.stat().st_mtime_ns)
@@ -195,8 +197,13 @@ def serve(queue: Path, model: LocalVLM) -> None:
                     response["error"] = f"{type(error).__name__}: {error}"
                 response["elapsed_seconds"] = time.monotonic() - start
                 if request.exists():
-                    write_json(queue / f"reply-{key}.json", response)
-                    request.unlink(missing_ok=True)
+                    reply = queue / f"reply-{key}.json"
+                    write_json(reply, response)
+                    # A cancellation can race the atomic publication of this reply.
+                    try:
+                        request.unlink()
+                    except FileNotFoundError:
+                        reply.unlink(missing_ok=True)
     finally:
         ready.unlink(missing_ok=True)
 
