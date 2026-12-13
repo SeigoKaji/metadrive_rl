@@ -2,6 +2,7 @@
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from hashlib import sha256
 import json
 import time
@@ -113,6 +114,81 @@ def test_generator_only_adapts_after_real_completed_training_events(scene, tmp_p
     assert summary["generated_by_area"]["front"] and summary["generated_by_area"]["left"]
 
 
+@pytest.mark.parametrize(("learning_starts", "first"), [(52, 2), (53, 3)])
+def test_warmup_and_boundary_crossing_episodes_never_enter_curriculum(tmp_path, monkeypatch, learning_starts, first):
+    queue = tmp_path / "vlm_queue"
+    queue.mkdir()
+    write_json(queue / "ready.json", {"server_id": "warmup-test"})
+    output = tmp_path / "generator"
+    generator = curriculum.build_generator(scene="01", seed=4, assets=tmp_path, output_dir=output,
+                                          steps=300, learning_starts=learning_starts)
+    assert generator.description()["learning_starts"] == learning_starts
+    calls = []
+
+    def analyse(path, key, events):
+        calls.append(len(events))
+        return {"reports": ["contact"] * len(events), "review": "risk", "critical_area": "front"}
+
+    monkeypatch.setattr(curriculum, "query", analyse)
+    for episode in range(first + 2):
+        assert not calls
+        start = episode * 26
+        assert not generator.generate(episode=episode, step=start)["generated"]
+        rows = _trace("01")
+        for i, row in enumerate(rows[1:]):
+            if start + i < learning_starts:
+                row["action_log_prob"] = 0.0
+        generator.observe(episode=episode, step=start + 26, trace=rows, terminated=True, truncated=False)
+    assert calls == [2]
+    expected = [first, first + 1]
+    audit = json.loads((output / "analysis-0001" / "analysis.json").read_text())
+    assert [event["episode"] for event in audit["events"]] == expected
+    assert len(generator.placements) == 2
+    assert sorted(int(p.stem) for p in (output / "rollouts").glob("*.npz")) == expected
+    step = 26 * (first + 2)
+    proposal = generator.generate(episode=first + 2, step=step)
+    assert proposal["source_rollouts"] == expected
+    assert proposal["trigger_probability"] == pytest.approx(0.9 * 2 * step / 300)
+    generator.close()
+    assert json.loads((output / "summary.json").read_text())["excluded_warmup_episodes"] == first
+
+
+def test_failed_vlm_request_does_not_publish_a_review_or_enable_generation(tmp_path, monkeypatch):
+    queue = tmp_path / "vlm_queue"
+    queue.mkdir()
+    write_json(queue / "ready.json", {"server_id": "failed-test"})
+    output = tmp_path / "generator"
+    generator = curriculum.build_generator(scene="02", seed=0, assets=tmp_path, output_dir=output, steps=300)
+
+    def fail(*args):
+        raise OSError("request failed")
+
+    monkeypatch.setattr(curriculum, "query", fail)
+    generator.observe(episode=0, step=26, trace=_trace("02"), terminated=True, truncated=False)
+    with pytest.raises(OSError, match="request failed"):
+        generator.observe(episode=1, step=52, trace=_trace("02"), terminated=True, truncated=False)
+    assert not list(output.glob("*/analysis.json"))
+    assert generator.analyses == 0 and generator.area is None
+    assert not generator.generate(episode=2, step=52)["generated"]
+
+
+@contextmanager
+def _server(tmp_path, model):
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        server = pool.submit(serve, tmp_path, model)
+        try:
+            for _ in range(100):
+                if (tmp_path / "ready.json").exists():
+                    break
+                time.sleep(.01)
+            yield json.loads((tmp_path / "ready.json").read_text())["server_id"]
+        finally:
+            (tmp_path / "STOP").touch()
+            server.result(timeout=5)
+    assert not (tmp_path / "ready.json").exists()
+    assert not list(tmp_path.glob("*-*.json"))
+
+
 def test_shared_server_matches_concurrent_requests_and_rejects_stale_clients(tmp_path):
     class Echo:
         metadata = {}
@@ -120,22 +196,41 @@ def test_shared_server_matches_concurrent_requests_and_rejects_stale_clients(tmp
         def analyse(self, events):
             return {"reports": [e["kind"] for e in events], "review": "risk", "critical_area": "front"}
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        server = pool.submit(serve, tmp_path, Echo())
-        try:
-            for _ in range(100):
-                if (tmp_path / "ready.json").exists():
-                    break
-                time.sleep(.01)
-            key = json.loads((tmp_path / "ready.json").read_text())["server_id"]
-            jobs = [pool.submit(query, tmp_path, key, [{"kind": scene}], timeout=5) for scene in ["01", "07"]]
-            responses = [job.result() for job in jobs]
-            assert [reply["reports"] for reply in responses] == [["01"], ["07"]]
-            assert responses[0]["request_id"] != responses[1]["request_id"]
-            with pytest.raises(RuntimeError, match="Mismatched"):
-                query(tmp_path, "stale", [{"kind": "02"}], timeout=5)
-        finally:
-            (tmp_path / "STOP").touch()
-            server.result(timeout=5)
-    assert not (tmp_path / "ready.json").exists()
-    assert not list(tmp_path.glob("*-*.json"))
+    with _server(tmp_path, Echo()) as key, ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(query, tmp_path, key, [{"kind": scene}], timeout=5) for scene in ["01", "07"]]
+        responses = [job.result() for job in jobs]
+        assert [reply["reports"] for reply in responses] == [["01"], ["07"]]
+        assert responses[0]["request_id"] != responses[1]["request_id"]
+        with pytest.raises(RuntimeError, match="Mismatched"):
+            query(tmp_path, "stale", [{"kind": "02"}], timeout=5)
+
+
+def test_query_rejects_model_failure_or_incomplete_reports(tmp_path):
+    class Broken:
+        metadata = {}
+
+        def analyse(self, events):
+            missing = events[0]["kind"]
+            if missing == "error":
+                raise RuntimeError("inference failed")
+            reply = {"reports": ["contact"], "review": "risk", "critical_area": "front"}
+            del reply[missing]
+            return reply
+
+    with _server(tmp_path, Broken()) as key:
+        with pytest.raises(RuntimeError, match="inference failed"):
+            query(tmp_path, key, [{"kind": "error"}], timeout=5)
+        for field in ("critical_area", "reports", "review"):
+            with pytest.raises(ValueError, match="Incomplete"):
+                query(tmp_path, key, [{"kind": field}], timeout=5)
+
+
+def test_query_cancels_on_timeout_or_stop(tmp_path, monkeypatch):
+    write_json(tmp_path / "ready.json", {"server_id": "idle"})
+    with pytest.raises(TimeoutError, match="timed out"):
+        query(tmp_path, "idle", [{"kind": "contact"}], timeout=0)
+    assert not list(tmp_path.glob("request-*.json"))
+    monkeypatch.setattr(time, "sleep", lambda _: (tmp_path / "STOP").touch())
+    with pytest.raises(RuntimeError, match="server stopped"):
+        query(tmp_path, "idle", [{"kind": "contact"}], timeout=5)
+    assert not list(tmp_path.glob("request-*.json"))

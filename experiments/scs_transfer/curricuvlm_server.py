@@ -51,25 +51,36 @@ def _read(path: Path) -> dict:
 
 def query(queue: Path, server_id: str, events: list[dict], *, timeout: float = 600.0) -> dict:
     """Match a reply to this request and this server instance. Never reuse an analysis."""
+    def check_server():
+        if (queue / "STOP").exists() or not (queue / "ready.json").exists():
+            raise RuntimeError("CurricuVLM server stopped before analysis completed")
+
+    check_server()
     key = uuid4().hex
     request = queue / f"request-{key}.json"
     reply = queue / f"reply-{key}.json"
     write_json(request, {"server_id": server_id, "request_id": key, "events": events})
     deadline = time.monotonic() + timeout
-    while not reply.is_file():
-        if (queue / "STOP").exists() or not (queue / "ready.json").exists():
-            raise RuntimeError("CurricuVLM server stopped before analysis completed")
-        if time.monotonic() >= deadline:
-            raise TimeoutError(f"CurricuVLM inference timed out: {key}")
-        time.sleep(0.1)
+    try:
+        while not reply.is_file():
+            check_server()
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"CurricuVLM inference timed out: {key}")
+            time.sleep(0.1)
+    except (RuntimeError, TimeoutError):
+        request.unlink(missing_ok=True)
+        raise
     result = _read(reply)
     reply.unlink()
-    if result["request_id"] != key or result["server_id"] != server_id:
+    if not isinstance(result, dict) or result.get("request_id") != key or result.get("server_id") != server_id:
         raise RuntimeError("Mismatched CurricuVLM response")
     if "error" in result:
         raise RuntimeError(result["error"])
-    if (len(result["reports"]) != len(events) or not all(result["reports"])
-            or not result["review"] or result["critical_area"] not in AREAS):
+    reports = result.get("reports")
+    review = result.get("review")
+    if (not isinstance(reports, list) or len(reports) != len(events)
+            or not all(isinstance(report, str) and report.strip() for report in reports)
+            or not isinstance(review, str) or not review.strip() or result.get("critical_area") not in AREAS):
         raise ValueError("Incomplete CurricuVLM analysis")
     return result
 
@@ -163,7 +174,11 @@ def serve(queue: Path, model: LocalVLM) -> None:
     write_json(ready, {"server_id": server_id, **model.metadata})
     try:
         while not (queue / "STOP").exists():
-            requests = sorted(queue.glob("request-*.json"), key=lambda p: p.stat().st_mtime_ns)
+            try:
+                requests = sorted(queue.glob("request-*.json"), key=lambda p: p.stat().st_mtime_ns)
+            except FileNotFoundError:
+                # A client cancelled a pending request while the queue was being scanned.
+                continue
             if not requests:
                 time.sleep(0.1)
                 continue
@@ -179,8 +194,9 @@ def serve(queue: Path, model: LocalVLM) -> None:
                 except Exception as error:
                     response["error"] = f"{type(error).__name__}: {error}"
                 response["elapsed_seconds"] = time.monotonic() - start
-                write_json(queue / f"reply-{key}.json", response)
-                request.unlink()
+                if request.exists():
+                    write_json(queue / f"reply-{key}.json", response)
+                    request.unlink(missing_ok=True)
     finally:
         ready.unlink(missing_ok=True)
 

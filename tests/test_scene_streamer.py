@@ -1,6 +1,7 @@
 """Asset integrity, history conditioning and real reset checks for SceneStreamer."""
 
 from contextlib import closing
+from hashlib import sha256
 from io import StringIO
 import json
 import os
@@ -10,6 +11,7 @@ import numpy as np
 import pytest
 import torch
 
+from experiments.scs_transfer import scene_streamer
 from experiments.scs_transfer.scene_streamer import WEIGHTS, build_generator
 from experiments.scs_transfer.static_td3 import FIXED, TrainingEnv, validate_positions
 
@@ -19,6 +21,18 @@ def test_reject_changed_checkpoint_before_import_or_deserialization(tmp_path):
     (tmp_path / "streamer" / WEIGHTS).write_bytes(b"wrong checkpoint")
     with pytest.raises(ValueError, match="checkpoint SHA-256"):
         build_generator(scene="07", seed=0, assets=tmp_path, output_dir=tmp_path, steps=100)
+
+
+def test_reject_changed_official_source_before_import(tmp_path, monkeypatch):
+    root = tmp_path / "streamer"
+    source = root / "official" / "scenestreamer"
+    source.mkdir(parents=True)
+    (source / "__init__.py").write_text("raise AssertionError('unverified source imported')\n")
+    checkpoint = b"fixture checkpoint"
+    (root / WEIGHTS).write_bytes(checkpoint)
+    monkeypatch.setattr(scene_streamer, "WEIGHTS_SHA256", sha256(checkpoint).hexdigest())
+    with pytest.raises(ValueError, match="source or configuration SHA-256"):
+        build_generator(scene="02", seed=0, assets=tmp_path, output_dir=tmp_path, steps=100)
 
 
 @pytest.fixture(scope="module")
@@ -32,6 +46,25 @@ def assets():
         yield Path(path)
     finally:
         torch.set_num_threads(threads)
+
+
+def test_pedestrian_mask_excludes_fixed_evaluation_y(assets, tmp_path):
+    with closing(build_generator(scene="02", seed=0, assets=assets, output_dir=tmp_path, steps=100)) as generator:
+        tokenizer = generator.generator.model.trafficgen_tokenizer
+        # The fifth relative-state token is position_y. Enumerate every possible decoded value.
+        ids = generator.offset_masks[4].nonzero().flatten()
+        offsets = tokenizer.de_bucketize(ids, "position_y")
+        centers = generator.road["encoder/map_position"][0, generator.map_masks[0], 1]
+        options = torch.unique(centers[:, None] + offsets).tolist()
+        assert offsets.tolist() == [-0.75, -0.5]
+        assert centers.tolist() == [1.75] * 3
+        assert options == [1.0, 1.25]
+        fixed_y = FIXED["02"][0][1]
+        assert fixed_y == 1.4 and fixed_y not in options
+        description = generator.description()["pedestrian_y_m"]
+        assert description["training_options"] == options
+        assert description["fixed_evaluation"] == fixed_y
+        assert description["fixed_evaluation_in_training_options"] is False
 
 
 @pytest.mark.parametrize("scene", ["01", "02", "07"])

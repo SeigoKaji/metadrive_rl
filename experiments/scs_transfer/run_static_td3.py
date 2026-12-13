@@ -129,8 +129,9 @@ def _build_generator(root, args):
     output.mkdir()
     with isolated_rng():
         module = import_module(f".{args.method}", __package__)
+        options = {"learning_starts": args.learning_starts} if args.method == "curricuvlm" else {}
         return module.build_generator(scene=args.scene, seed=args.seed, steps=args.steps,
-                                      assets=args.assets.resolve(), output_dir=output)
+                                      assets=args.assets.resolve(), output_dir=output, **options)
 
 
 def _train(root: Path, args: argparse.Namespace) -> None:

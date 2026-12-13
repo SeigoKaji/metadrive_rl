@@ -226,7 +226,7 @@ class _StaticSceneStreamer:
             self.history_episode = episode
 
     def description(self) -> dict:
-        return {
+        settings = {
             "generator": "SceneStreamer Full (static AS generation)", "scene": self.scene, "seed": self.seed,
             "source": "https://github.com/VAIL-UCLA/SceneStreamer", "revision": CODE_REVISION,
             "source_sha256": SOURCE_SHA256, "weights": WEIGHTS, "weights_sha256": WEIGHTS_SHA256,
@@ -234,12 +234,19 @@ class _StaticSceneStreamer:
             "parameters": sum(p.numel() for p in self.generator.model.parameters()), "device": "cpu",
             "history_fields": list(HISTORY_FIELDS), "history_dt_s": 0.1, "history_frames": 11,
             "history_source": "First second of latest complete episode with at least ten transitions, else spawn",
+            "ego_reset": "History conditions placement only. Each new episode starts with the ego at rest at (0, 0) m.",
             "agent_motion": "zero velocity and heading forced by token masks, static throughout MetaDrive episode",
             "sampling": "At every reset, sample a map segment and relative position from masked model logits",
             "anchor_options_m": [self.road["encoder/map_position"][0, mask, :2].tolist() for mask in self.map_masks],
             "relative_x_m": [-4.5, 4.5], "relative_y_m": [-0.75, -0.5] if self.scene == "02" else [-0.5, 0.5],
             "shape_m": list(self.shape), "shape_condition": "nearest model bins, actual MetaDrive dimensions at spawn",
         }
+        if self.scene == "02":
+            settings["pedestrian_y_m"] = {
+                "frame": "left of the ego spawn", "training_options": [1.0, 1.25],
+                "fixed_evaluation": 1.4, "fixed_evaluation_in_training_options": False,
+            }
+        return settings
 
     def close(self) -> None:
         for hook in self.hooks:

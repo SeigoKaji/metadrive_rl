@@ -126,7 +126,8 @@ def _score(candidates: np.ndarray, prior: np.ndarray, history: Sequence[np.ndarr
 
 
 class Curriculum:
-    def __init__(self, *, scene: str, seed: int, assets: Path, output_dir: Path, steps: int):
+    def __init__(self, *, scene: str, seed: int, assets: Path, output_dir: Path, steps: int,
+                 learning_starts: int = 0):
         # The isolated VLM process can render probe images without loading the simulator.
         from .static_td3 import FIXED
 
@@ -134,6 +135,8 @@ class Curriculum:
         self.seed = seed
         self.rng = np.random.default_rng(seed)
         self.steps = steps
+        self.learning_starts = learning_starts
+        self.excluded_warmup_episodes = 0
         self.regular = np.array(FIXED[scene])
         self.queue = assets / "vlm_queue"
         self.server = json.loads((self.queue / "ready.json").read_text(encoding="utf-8"))
@@ -154,7 +157,8 @@ class Curriculum:
         return {
             "method": "CurricuVLM static adaptation", "paper": "https://arxiv.org/html/2502.15119v1",
             "reference": "https://github.com/zihaosheng/CurricuVLM", "scene": self.scene, "seed": self.seed,
-            "steps": self.steps, "regular_positions": self.regular.tolist(), "candidates": CANDIDATES,
+            "steps": self.steps, "learning_starts": self.learning_starts,
+            "regular_positions": self.regular.tolist(), "candidates": CANDIDATES,
             "rollouts": ROLLOUTS, "decay_per_control_step": DECAY, "kappa": KAPPA, "p_max": P_MAX,
             "server": self.server, "event_batch_limit": EVENTS, "analysis_interval_steps": self.interval,
             "first_review_at_full_batch_or_step": self.first_review, "minimum_events": 2,
@@ -162,6 +166,8 @@ class Curriculum:
             "prior_bandwidth_m": BANDWIDTH.tolist(), "prior_history": EVENTS,
             "adaptations": [
                 "Local Qwen2-VL-2B instead of GPT-4o for visual reports, joint review and sector choice.",
+                "Exclude episodes starting before learning_starts from both analysis and scoring, "
+                "including episodes spanning the end of random exploration. Keep the global training clock.",
                 "Three poses per incident from training telemetry. Include departures and timeouts. "
                 "Use up to 20 recent failures per review, throttled to limit GPU work.",
                 "Single static scene. Empirical Gaussian kernel prior for stationary poses replaces "
@@ -209,6 +215,12 @@ class Curriculum:
     def observe(self, *, episode: int, step: int, trace: list[dict], terminated: bool, truncated: bool) -> None:
         if not (terminated or truncated):
             return
+        # trace[0] is the reset pose. SB3 samples the first policy action when
+        # the count *before* that action equals learning_starts.
+        start_step = step - (len(trace) - 1)
+        if start_step < self.learning_starts:
+            self.excluded_warmup_episodes += 1
+            return
         initial = np.array([[actor[key] for key in POSE_FIELDS] for actor in trace[0]["participants"]])
         self.sizes = initial[:, 3:5]
         self.placements.append(initial[:, :2])
@@ -254,10 +266,13 @@ class Curriculum:
     def close(self) -> None:
         write_json(self.output / "summary.json", {
             "analyses": self.analyses, "last_analysis_step": self.last_analysis,
+            "excluded_warmup_episodes": self.excluded_warmup_episodes,
             "generated": self.generated, "generated_by_area": self.generated_by_area,
             "unreviewed_recent_failures": len(self.events),
         })
 
 
-def build_generator(*, scene: str, seed: int, assets: Path, output_dir: Path, steps: int) -> Curriculum:
-    return Curriculum(scene=scene, seed=seed, assets=assets, output_dir=output_dir, steps=steps)
+def build_generator(*, scene: str, seed: int, assets: Path, output_dir: Path, steps: int,
+                    learning_starts: int = 0) -> Curriculum:
+    return Curriculum(scene=scene, seed=seed, assets=assets, output_dir=output_dir, steps=steps,
+                      learning_starts=learning_starts)

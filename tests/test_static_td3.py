@@ -2,14 +2,17 @@
 
 from contextlib import closing
 from hashlib import sha256
+from importlib import import_module
 from io import StringIO
 import json
 import os
 import random
 from types import SimpleNamespace
+from unittest.mock import create_autospec
 
 import numpy as np
 import pytest
+from stable_baselines3 import TD3
 import torch
 
 from experiments.scs_transfer import run_static_td3, sr_crpo_env
@@ -40,12 +43,39 @@ class _Generator:
 @pytest.mark.parametrize("scene,positions", [
     ("01", []), ("07", [[24, 0], [30, -3.5]]), ("07", [[80, 0], [30, -3.5]]),
     ("01", [[float("nan"), 0]]), ("01", [[30, 0.71]]), ("02", [[30, 1.5]]), ("01", [[96, 0]]),
+    ("01", [[9.99, 0]]), ("01", [[30, -4.21]]), ("02", [[30, -4.91]]),
+    ("07", [[10, 0], [19.99, -3.5]]), ("01", [[True, 0]]), ("01", [[30, False]]), ("02", [[30, True]]),
 ])
 def test_invalid_proposals_are_rejected(scene, positions):
     with pytest.raises(ValueError):
         validate_positions(scene, {"generated": True, "positions": positions})
+
+
+@pytest.mark.parametrize("scene,positions", [
+    ("01", [[10, -4.2]]), ("01", [[95, 0.7]]), ("02", [[10, -4.9]]), ("02", [[95, 1.4]]),
+    ("07", [[85, 0.7], [95, -4.2]]),
+])
+def test_exact_placement_boundaries_are_inclusive(scene, positions):
+    assert validate_positions(scene, {"generated": True, "positions": positions}) == positions
+
+
+def test_generation_flag_must_be_boolean_and_match_source_placement():
+    with pytest.raises(ValueError, match="generation flag"):
+        validate_positions("01", {"generated": 1, "positions": FIXED["01"]})
     with pytest.raises(ValueError, match="source"):
         validate_positions("01", {"generated": False, "positions": [[21, 0]]})
+
+
+@pytest.mark.parametrize("method", ["curricuvlm", "scene_streamer"])
+def test_only_curricuvlm_receives_the_actual_warmup(method, tmp_path, monkeypatch):
+    module = import_module(f"experiments.scs_transfer.{method}")
+    build = create_autospec(module.build_generator)
+    monkeypatch.setattr(module, "build_generator", build)
+    args = SimpleNamespace(method=method, scene="01", seed=4, steps=100, assets=tmp_path, learning_starts=17)
+    run_static_td3._build_generator(tmp_path, args)
+    extra = {"learning_starts": 17} if method == "curricuvlm" else {}
+    build.assert_called_once_with(scene="01", seed=4, steps=100, assets=tmp_path,
+                                  output_dir=tmp_path / "generator", **extra)
 
 
 @pytest.mark.parametrize("scene", FIXED)
@@ -113,9 +143,8 @@ def test_exploration_noise_and_generator_rng_isolation():
         assert noise.log_prob == pytest.approx(-0.5 * np.square(value / 0.1).sum())
 
 
-def _drive(policy, scene, *, gif_path=None):
-    # This stub runs only in the evaluator. The saved SB3 checkpoint still has to load on CPU.
-    assert scene == "07" and policy.device.type == "cpu"
+def _drive(policy, scene, *, gif_path=None, expected_scene="07"):
+    assert scene == expected_scene and policy.device.type == "cpu"
     np.random.seed(123)
     action = policy.predict(np.zeros(259, dtype=np.float32), deterministic=True)[0]
     ok = policy.num_timesteps == 4
@@ -132,6 +161,47 @@ def _drive(policy, scene, *, gif_path=None):
         gif_path.write_bytes(f"test {policy.num_timesteps}".encode())
         result["gif_metadata"] = {"sha256": sha256(gif_path.read_bytes()).hexdigest()}
     return result
+
+
+def test_checkpoint_digest_is_checked_before_loading(tmp_path, monkeypatch):
+    metadata = {"scene_id": "07", "model_sha256": sha256(b"original").hexdigest()}
+    (tmp_path / "model.zip").write_bytes(b"corrupt")
+    monkeypatch.setattr(TD3, "load", lambda *a, **kw: pytest.fail("Loaded a mismatched checkpoint"))
+    with pytest.raises(RuntimeError, match="Checkpoint digest mismatch"):
+        run_static_td3._evaluate_checkpoint(tmp_path, metadata, tmp_path / "gif.lock")
+    assert not (tmp_path / "evaluation.json").exists()
+
+
+@pytest.mark.parametrize("scene,change", [
+    ("07", "center"), ("07", "lane"), ("02", "pedestrian"), ("07", "recorded_action"),
+])
+def test_checkpoint_rejects_wrong_fixed_placement_or_changed_recording(tmp_path, monkeypatch, scene, change):
+    (tmp_path / "model.zip").write_bytes(b"checkpoint")
+    metadata = {
+        "scene_id": scene, "method": "curricuvlm", "rl_seed": 3, "actual_training_transitions": 4,
+        "critic_updates": 2, "final": False, "model_sha256": sha256(b"checkpoint").hexdigest(),
+    }
+    policy = SimpleNamespace(device=torch.device("cpu"), seed=3, num_timesteps=4, _n_updates=2,
+                             predict=lambda obs, deterministic: (np.zeros(2), None))
+    monkeypatch.setattr(TD3, "load", lambda path, device: policy)
+
+    def drive(model, scene, *, gif_path=None):
+        result = _drive(model, scene, gif_path=gif_path, expected_scene=metadata["scene_id"])
+        if change == "center":
+            result["participants"][1]["front_s_m"] += 0.1
+        elif change == "lane":
+            result["participants"][1]["lane_index"][2] = 0
+        elif change == "pedestrian":
+            result["participants"][0]["position_xy_m"] = [35, 4.8]
+        elif gif_path:
+            result["step_trace"][1]["action"][0] = 0.25
+        return result
+
+    monkeypatch.setattr(sr_crpo_env, "evaluate", drive)
+    error = "Recording changed" if change == "recorded_action" else "Fixed evaluation placement mismatch"
+    with isolated_rng(), pytest.raises(RuntimeError, match=error):
+        run_static_td3._evaluate_checkpoint(tmp_path, metadata, tmp_path / "gif.lock")
+    assert not (tmp_path / "evaluation.json").exists()
 
 
 def _read(path):
