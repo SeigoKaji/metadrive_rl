@@ -6,7 +6,7 @@
 
 1. リポジトリのルートを開き、下表の対象に対応する [手元の資料](#手元の資料) があるか確かめる。結果・ログ・モデル・GIF は Git 管理外のため、別の PC や作業ツリーに自動では引き継がれない。
 2. Python 3.10 以上、openpyxl 3.1 以上、Pillow を用意する。数式を図にする場合は Matplotlib、印刷ページの確認には LibreOffice と Poppler も使う。
-3. 新しい Copilot セッションで [報告書](../.github/skills/experiment-report/SKILL.md)・[日本語の執筆](../.github/skills/writing-technical-japanese/SKILL.md)・[再現用ファイルの選定](../.github/skills/experiment-delivery/SKILL.md) の各スキルを確認する。VS Code ではチャットの `/` で名前を、Copilot CLI では `/skills get experiment-report` などでこのリポジトリの読み込み元を確認できる。
+3. 新しい Copilot セッションで [報告書](../.github/skills/experiment-report/SKILL.md)・[日本語の執筆](../.github/skills/writing-technical-japanese/SKILL.md)・[再現用ファイルの選定](../.github/skills/experiment-delivery/SKILL.md) の各スキルを確認する。VS Code ではチャットの `/` で名前を確認する。Copilot CLI ではリポジトリ直下の端末で `copilot skill list` を実行し、`Project skills` に 3 件が表示されることを確かめる。
 4. 次の例を依頼する。試作先の `reports/001_開始車線復帰の比較/報告書.xlsx` を残すため、例では番号を 002 にした。002 も使用済みなら、作業先と報告先をともに空いている番号に替える。
 
 ```text
@@ -17,6 +17,8 @@ docs/official_start_lane_return_experiments.md の「採用基準」を比較の
 学習・評価は実行せず、既存ファイルを変更しないでください。
 作業先は .report-work/002/、出力先は reports/002_開始車線復帰の比較/報告書.xlsx です。
 ```
+
+スキルの作例にある報告書の保存先は、`reports/` 配下の未使用のパスに替える。報告書の `plan.json` と、後で再現用ファイルを選ぶときの `delivery.json` は、同じ案件の作業先に置く。上の例では `.report-work/002/`、試作版では `.report-work/` 直下を使う。
 
 GIF を同梱する場合、Copilot は `reports/` を用意してから `build_report.py --bundle` で新しい子フォルダーを作る。Excel からの相対リンクを保つため、`報告書.xlsx` と `assets/` は同じフォルダーに置く。`.report-work/` と `reports/` は Git 管理外とする。
 
@@ -65,4 +67,14 @@ ID は索引用で、実行順とは異なる。全件でマップ `C`、シナ�
 
 E002 と E003 は当時、同じパスの `configs/official_start_lane_return.toml` を別の内容で使った。E003 はモデル名を別途指定したため、保存名と当時の `profile` が異なる。索引作成時の同名 TOML では両ペナルティが 200 なので、E002 に転用しない。
 
-**E002 の設定の復元**　手元の Git 履歴の `configs/` には当時のファイルが見つからなかった。`git show e9f040a93083:configs/official_start_lane_return.toml` の出力から `out_of_road_penalty = 200.0` の行を改行（LF）ごと除き、`start_lane_terminal_penalty = 200.0` を `start_lane_terminal_penalty = 50.0` に替えると、記録の SHA-256 と全桁一致した。道路外ペナルティの実効値はこの設定だけでは分からない。
+**E002 の設定の復元**　手元の Git 履歴の `configs/` には当時のファイルが見つからなかった。次の例では、文字コードと改行を保つために `git show` の出力をバイト列で受け取り、メモリ上だけで設定を復元する。学習・評価記録の `config_source.sha256` と全 64 桁が一致し、`True` を確認した。道路外ペナルティの実効値はこの設定だけでは分からない。
+
+```python
+import hashlib
+import subprocess
+
+data = subprocess.check_output(["git", "show", "e9f040a93083:configs/official_start_lane_return.toml"])
+data = data.replace(b"out_of_road_penalty = 200.0\n", b"")
+data = data.replace(b"start_lane_terminal_penalty = 200.0", b"start_lane_terminal_penalty = 50.0")
+print(hashlib.sha256(data).hexdigest() == "db4802cdf4ac962d947a3cb064b8c17811768eb7b823d0ffe83c3e938e588f51")
+```
