@@ -70,8 +70,9 @@ def test_switches_match_individual_observations_rewards_poses_and_terminations()
             assert max(counts.values()) - min(counts.values()) <= lppo_env.HORIZON
 
 
-@pytest.mark.parametrize("arm, scenes", [("B", ("01", "07")), ("C", ("01", "02", "07")), ("D", ("01", "02", "07"))])
-def test_equal_counts_use_arm_order(arm, scenes):
+@pytest.mark.parametrize("arm", ["B", "C"])
+def test_equal_counts_use_arm_order(arm):
+    scenes = ("01", "02", "07")
     assert lppo_joint_env.TRAIN_SCENES[arm] == scenes
     with closing(lppo_joint_env.make_env(arm)) as env:
         assert env.scene_steps == dict.fromkeys(scenes, 0)
@@ -84,16 +85,18 @@ def test_equal_counts_use_arm_order(arm, scenes):
         assert env.scene_steps == dict.fromkeys(scenes, 2)
 
 
-def test_timeout_sets_the_maximum_gap_and_shorter_episodes_repeat_the_other_scene():
+def test_timeout_sets_the_maximum_gap_and_the_shortest_scene_repeats():
     with closing(lppo_joint_env.make_env("B")) as env:
         env.reset()
         for step in range(1, lppo_env.HORIZON + 1):
             _, _, terminated, truncated, _ = env.step([0, 0])
             assert not terminated and bool(truncated) == (step == lppo_env.HORIZON)
-            assert env.participant_scene == "01" and env.scene_steps == {"01": step, "07": 0}
+            assert env.participant_scene == "01" and env.scene_steps == {"01": step, "02": 0, "07": 0}
+        _drive_straight(env, "02")
         for _ in range(2):
             _drive_straight(env, "07")
-            assert 0 < env.scene_steps["01"] - env.scene_steps["07"] < lppo_env.HORIZON
+            assert 0 < env.scene_steps["07"] < env.scene_steps["02"] < env.scene_steps["01"]
+            assert max(env.scene_steps.values()) - min(env.scene_steps.values()) < lppo_env.HORIZON
 
 
 def test_single_scene_reference_arm_is_not_a_joint_training_arm():

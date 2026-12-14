@@ -4,7 +4,7 @@
 
 - [走行ダッシュボード](lppo_joint_dashboard.html)には最終36本と途中で同時合格した21本の表示用GIFを内蔵した。HTML単体で再生できる。JavaScriptが無効な場合は一覧から走行を開く。
 - [全2,700走行のCSV](lppo_joint_evaluations.csv)で、同じモデルの3走行と各参加者の通過時点を照合できる。
-- 単独9本と合同9本の全18本を最初から再現するには、`static_transfer/lppo_copilot_prompt.txt` の全文をGitHub Copilot（GPT-6 Luna）に貼り付ける。実装・学習・評価の詳細は `static_transfer/lppo_joint_luna_prompt.md` に記載した。
+- 移植先で単独9本と合同6本の計15本を最初から学習するには、`static_transfer/lppo_copilot_prompt.txt` の全文をGitHub Copilot（GPT-6 Luna）に貼り付ける。詳細は `static_transfer/lppo_joint_luna_prompt.md` に記載した。移植先のA・B・Cは本記録のA・C・Dにそれぞれ対応し、本記録のB（01・07）は移植対象に含めない。
 
 ## 何を同時合格と数えたか
 

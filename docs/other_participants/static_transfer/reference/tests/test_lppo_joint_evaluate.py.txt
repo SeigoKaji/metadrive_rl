@@ -192,9 +192,9 @@ def test_live_three_scene_replay_preserves_evaluations_and_checks_frames(tmp_pat
     _model(directory)
     _json(root / "effective_config.json", {"arm": "B"})
     row = {
-        "arm": "B", "training_scenes": ["01", "07"], "rl_seed": 1, "epoch": 1,
+        "arm": "B", "training_scenes": ["01", "02", "07"], "rl_seed": 1, "epoch": 1,
         "actual_training_transitions": 2000, "final": False, "model_sha256": _digest(directory / "model.pt"),
-        "training_config_sha256": _digest(root / "effective_config.json"), "scene_steps": {"01": 1000, "07": 1000},
+        "training_config_sha256": _digest(root / "effective_config.json"), "scene_steps": {"01": 667, "02": 667, "07": 666},
     }
 
     def at_goal(self, observation, *, deterministic):

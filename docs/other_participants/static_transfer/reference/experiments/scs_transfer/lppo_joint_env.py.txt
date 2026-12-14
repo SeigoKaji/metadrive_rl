@@ -8,7 +8,7 @@ from .lppo_env import _LPPOEnv
 from .static_pedestrian import STATIC_PEDESTRIAN_CONFIG, StaticPedestrianManager
 
 
-TRAIN_SCENES = {"B": ("01", "07"), "C": ("01", "02", "07"), "D": ("01", "02", "07")}
+TRAIN_SCENES = {"B": ("01", "02", "07"), "C": ("01", "02", "07")}
 
 
 class _JointVehicles(LeadVehicleManager):

@@ -18,9 +18,10 @@ from experiments.scs_transfer.lppo import LPPO
 @pytest.mark.parametrize("args", [
     ["--arm", "A", "--seed", "0", "--steps", "1"],
     ["--arm", "B", "--seed", "3", "--steps", "2"],
-    ["--arm", "C", "--seed", "0", "--steps", "1000001"],
-    ["--arm", "D", "--seed", "2", "--steps", "0"],
-    ["--arm", "D", "--seed", "2", "--steps", "1", "--eval-every", "0"],
+    ["--arm", "B", "--seed", "0", "--steps", "1000001"],
+    ["--arm", "C", "--seed", "2", "--steps", "0"],
+    ["--arm", "C", "--seed", "2", "--steps", "1", "--eval-every", "0"],
+    ["--arm", "D", "--seed", "0", "--steps", "1"],
 ])
 def test_invalid_args_create_no_output(tmp_path, args):
     with pytest.raises(SystemExit):
@@ -30,7 +31,7 @@ def test_invalid_args_create_no_output(tmp_path, args):
 
 def test_existing_seed_preserved_and_arm_budgets(tmp_path):
     assert run.ROLLOUT_STEPS == 2000
-    assert run.BUDGETS == {"B": 1_000_000, "C": 1_000_000, "D": 3_000_000}
+    assert run.BUDGETS == {"B": 1_000_000, "C": 3_000_000}
     for arm, steps in run.BUDGETS.items():
         saved = tmp_path / arm / "seed2" / "final.pt"
         saved.parent.mkdir(parents=True)
@@ -41,15 +42,15 @@ def test_existing_seed_preserved_and_arm_budgets(tmp_path):
 
 
 @pytest.mark.parametrize("counts", [
-    {"01": 6, "07": 2},  # More than one episode apart.
-    {"01": 4, "07": 3},  # One missing step.
-    {"01": 3, "02": 5},  # Wrong scene.
-    {"01": 3, "07": 5},  # 01 regressed from 4 to 3.
+    {"01": 7, "02": 3, "07": 2},  # More than one episode apart.
+    {"01": 4, "02": 4, "07": 3},  # One missing step.
+    {"01": 4, "02": 4, "03": 4},  # Wrong scene.
+    {"01": 3, "02": 4, "07": 5},  # 01 regressed from 4 to 3.
 ])
 def test_reject_bad_scene_accounting(counts):
     env = SimpleNamespace(scene_steps=counts, participant_scene="01")
     with pytest.raises(RuntimeError, match="scene steps"):
-        run._scene_steps(env, {"01": 4, "07": 1}, step=8, horizon=3)
+        run._scene_steps(env, {"01": 4, "02": 2, "07": 2}, step=12, horizon=3)
 
 
 class _Track(gym.Env):
@@ -85,7 +86,7 @@ def _evaluate(directory, metadata):
     passed = step == 12 or (metadata["arm"] == "C" and metadata["final"])
     evaluations = {}
     for scene in run.SCENES:
-        # Even B must account for the unseen pedestrian scene in the joint pass.
+        # A failure in just the pedestrian scene must prevent a joint pass.
         result = {"acceptance_passed": passed or scene != "02", "evaluator_pid": os.getpid()}
         (directory / scene).mkdir()
         (directory / scene / "evaluation.json").write_text(json.dumps({**metadata, **result, "scene_id": scene}))
@@ -120,7 +121,7 @@ def test_joint_training_and_checkpoint_history(tmp_path, monkeypatch, arm, seed,
         root = tmp_path / arm / f"seed{seed}"
         config = _read(root / "effective_config.json")
         scenes = list(lppo_joint_env.TRAIN_SCENES[arm])
-        assert config["training_scenes"] == scenes
+        assert config["training_scenes"] == scenes == ["01", "02", "07"]
         assert config["evaluation"]["scenes"] == ["01", "02", "07"]
         assert config["training"]["device"] == "cpu" and config["training"]["num_envs"] == 1
         assert "experiments/scs_transfer/run_lppo_joint.py" in config["code_sha256"]
