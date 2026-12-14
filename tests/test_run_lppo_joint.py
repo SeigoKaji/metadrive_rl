@@ -20,6 +20,7 @@ from experiments.scs_transfer.lppo import LPPO
     ["--arm", "B", "--seed", "3", "--steps", "2"],
     ["--arm", "C", "--seed", "0", "--steps", "1000001"],
     ["--arm", "D", "--seed", "2", "--steps", "0"],
+    ["--arm", "D", "--seed", "2", "--steps", "10000001"],
     ["--arm", "D", "--seed", "2", "--steps", "1", "--eval-every", "0"],
 ])
 def test_invalid_args_create_no_output(tmp_path, args):
@@ -28,9 +29,18 @@ def test_invalid_args_create_no_output(tmp_path, args):
     assert not list(tmp_path.iterdir())
 
 
+def test_arm_d_max_budget_reaches_training(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(run, "os", SimpleNamespace(environ={}))
+    monkeypatch.setattr(torch, "set_num_threads", lambda n: None)
+    monkeypatch.setattr(run, "_train", lambda root, args: calls.append((root, args.steps, args.eval_every)))
+    run.main(["--output-root", str(tmp_path), "--arm", "D", "--seed", "2", "--steps", "10000000"])
+    assert calls == [(tmp_path / "D" / "seed2", 10_000_000, 20_000)]
+
+
 def test_existing_seed_preserved_and_arm_budgets(tmp_path):
     assert run.ROLLOUT_STEPS == 2000
-    assert run.BUDGETS == {"B": 1_000_000, "C": 1_000_000, "D": 3_000_000}
+    assert run.BUDGETS == {"B": 1_000_000, "C": 1_000_000, "D": 10_000_000}
     for arm, steps in run.BUDGETS.items():
         saved = tmp_path / arm / "seed2" / "final.pt"
         saved.parent.mkdir(parents=True)

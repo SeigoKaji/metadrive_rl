@@ -17,7 +17,7 @@ from .run_lppo import PAPER, ROLLOUT_STEPS, _versions
 from .run_sr_crpo import EVALUATION_SEED, SCENES
 
 
-BUDGETS = {"B": 1_000_000, "C": 1_000_000, "D": 3_000_000}
+BUDGETS = {"B": 1_000_000, "C": 1_000_000, "D": 10_000_000}
 
 
 def _scene_steps(env, previous: dict, step: int, horizon: int) -> dict:
