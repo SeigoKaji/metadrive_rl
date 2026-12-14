@@ -46,3 +46,7 @@ docs/**/*.gz
 docs/**/*.jsonl
 docs/*_artifacts/**/*.zip
 docs/cpu_metadrive_artifacts/**/*.zip
+
+# Local experiment report drafts and deliverables
+/.report-work/
+/reports/

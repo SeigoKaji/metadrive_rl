@@ -4,6 +4,8 @@ MetaDrive 環境を Stable-Baselines3 の PPO で学習・評価するための�
 
 報酬の定義・実験報告・再現手順は[共有資料](docs/README.md)から、調査中の問い・設計案・判断の経緯は[作業ノート](notes/README.md)から探せます。
 
+GitHub Copilot で既存の評価結果を Excel にまとめるには、[実験索引と報告の依頼例](docs/experiment-index.md)を参照してください。
+
 [方針A・試験Dの走行GIF一覧](docs/other_participants/policy_a_gifs/README.md) で、交差点の右折・左折とカーブ3件を、速度超過の追加係数0.5と1.0で見比べられます。
 
 [交差点の走行実験ダッシュボード](docs/experiment_dashboard.html) はブラウザーで直接開けます。Codexは交差点の学習・評価を終えるたびに、試した条件と結果をこのHTMLに追記します。
