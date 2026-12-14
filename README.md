@@ -4,7 +4,9 @@ MetaDrive 環境を Stable-Baselines3 の PPO で学習・評価するための�
 
 報酬の定義・実験報告・再現手順は[共有資料](docs/README.md)から、調査中の問い・設計案・判断の経緯は[作業ノート](notes/README.md)から探せます。
 
-GitHub Copilot で既存の評価結果を Excel にまとめるには、[実験索引と報告の依頼例](docs/experiment-index.md)を参照してください。
+実験を始める前に、[ファイルの配置](docs/project-structure.md)と[実験の計画・記録手順](docs/experiment-guide.md)を確認してください。[実験索引](docs/experiment-index.md)には既存の結果と、GitHub Copilot に Excel 報告書を依頼する例があります。
+
+会社の PC に実験管理用のスキルを導入する場合は、別途配布する `copilot-experiment-kit.zip` の [導入手順](START_HERE.md)を参照してください。
 
 [方針A・試験Dの走行GIF一覧](docs/other_participants/policy_a_gifs/README.md) で、交差点の右折・左折とカーブ3件を、速度超過の追加係数0.5と1.0で見比べられます。
 

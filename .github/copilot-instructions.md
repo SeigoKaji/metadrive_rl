@@ -1,7 +1,7 @@
 # MetaDrive の実験記録と報告
 
-- 実験を記録するときは [実験索引](../docs/experiment-index.md) と既存の配置に従う。実験 ID、目的、変更点、判定基準、コードと設定の版、seed、結果、根拠の相対パスを追えるようにし、既存資料にない情報だけを補う。計画と実績を区別する。
-- Excel 報告書を依頼されたときは `experiment-report`、日本語の執筆・推敲には同梱の `writing-technical-japanese` を使う。再現用ファイルの選定・コピーは依頼された範囲で `experiment-delivery` を使う。ログや分析記録は納品物に含めない。
-- 報告や納品のために学習・評価を再実行しない。同じ `name` で実行すると既存の出力が更新される。元資料は移動・変更しない。外部に送信しない。
-- スキルの作例にある報告書の保存先は、`reports/` 配下の未使用のパスに替える。分析記録、報告用の `plan.json`、後続の納品用の `delivery.json` は、案件ごとに指定した `.report-work/` 内の同じ作業先に置く。
-- 実行条件は学習・評価の JSON で確認し、`config_source.sha256` とモデルの SHA-256 を照合する。同名の現行 TOML や別試行の値で補わない。別の PC では索引の相対パスを手掛かりに実ファイルを確認し、資料の不足や版の不一致を明記する。
+- 実験の追加・計画・記録・索引更新には [experiment-management](skills/experiment-management/SKILL.md) を使う。学習・評価を依頼された場合も実行前後に記録する。[既存の配置](../docs/project-structure.md)を守り、[実験の手順](../docs/experiment-guide.md)に沿って索引（標準は `docs/experiment-index.md`）に計画と実績を分けて記す。
+- Excel 報告書は `experiment-report`、日本語の執筆・推敲は `writing-technical-japanese`、再現用ファイルの選定・コピーは依頼された範囲で `experiment-delivery` を使う。ログや分析記録は納品物に含めない。
+- 同じ `name` で実行すると既存の出力が更新される。計画・記録・報告・納品のために学習・評価を実行しない。元資料を移動・変更しない。外部に送信しない。
+- スキルに示したパスは案件に合わせる。分析記録、報告用の `plan.json`、納品用の `delivery.json` は同じ `.report-work/<番号>/` に置く。報告書には未使用の `reports/<番号>_<題名>/` を使う。
+- 別の PC では索引の相対パスから実ファイルを確認する。実行条件は手元の記録で確認する。標準の学習・評価 JSON では `config_source.sha256` とモデルの SHA-256 をそれぞれ照合する。資料の不足や版の不一致は明記し、同名の現行 TOML や別試行の値で補わない。

@@ -2,23 +2,28 @@
 
 開始車線への復帰を比べるときは **E002 と E003** を指定する。どちらも未到着だが、E002 は 68 ステップで道路外に出て、E003 はほぼ停止したまま 500 ステップで時間切れになった。各条件の評価は 1 回に限られる。
 
+新しい実験の計画、繰り返しの試行、実行後の記録は [実験の手順](experiment-guide.md) に沿い、末尾の「追加実験・試行」に記す。設定や出力の場所は [プロジェクト構成](project-structure.md) で確認できる。
+
 ## Excel 報告書を作る
 
 1. リポジトリのルートを開き、下表の対象に対応する [手元の資料](#手元の資料) があるか確かめる。結果・ログ・モデル・GIF は Git 管理外のため、別の PC や作業ツリーに自動では引き継がれない。
 2. Python 3.10 以上、openpyxl 3.1 以上、Pillow を用意する。数式を図にする場合は Matplotlib、印刷ページの確認には LibreOffice と Poppler も使う。
-3. 新しい Copilot セッションで [報告書](../.github/skills/experiment-report/SKILL.md)・[日本語の執筆](../.github/skills/writing-technical-japanese/SKILL.md)・[再現用ファイルの選定](../.github/skills/experiment-delivery/SKILL.md) の各スキルを確認する。VS Code ではチャットの `/` で名前を確認する。Copilot CLI ではリポジトリ直下の端末で `copilot skill list` を実行し、`Project skills` に 3 件が表示されることを確かめる。
-4. 次の例を依頼する。試作先の `reports/001_開始車線復帰の比較/報告書.xlsx` を残すため、例では番号を 002 にした。002 も使用済みなら、作業先と報告先をともに空いている番号に替える。
+3. 新しい Copilot セッションで [実験管理](../.github/skills/experiment-management/SKILL.md)・[報告書](../.github/skills/experiment-report/SKILL.md)・[日本語の執筆](../.github/skills/writing-technical-japanese/SKILL.md)・[再現用ファイルの選定](../.github/skills/experiment-delivery/SKILL.md) の 4 件を確認する。VS Code ではチャットの `/`、Copilot CLI ではリポジトリ直下で `copilot skill list` を実行したときの `Project skills` を見る。
+4. 新しい報告には、`.report-work/` と `reports/` の両方で未使用の案件番号を選ぶ。実験IDや試行IDとは別に付ける。下の例では `003` を使う。使用済みなら作業先と報告先の番号を両方替える。
+
+試作の `reports/001_開始車線復帰の比較/報告書.xlsx` と `.report-work/` 直下の試作記録はそのまま残す。次の例では、`.report-work/002/inputs/` に用意済みの E002 と E003 の検証用資料を参照する。別の PC では資料の所在を確かめ、依頼文の参照先を手元の相対パスに替える。
 
 ```text
 experiment-report で docs/experiment-index.md の E002 と E003 を比較してください。
 docs/official_start_lane_return_experiments.md の「採用基準」を比較の目安とし、
-学習・評価の JSON、ステップ記録、ログ、GIF を照合してください。
+.report-work/002/inputs/ 以下の outputs/、models/、logs/ を読み取り専用で参照して、
+学習・評価の JSON、モデル、ステップ記録、ログ、GIF を照合してください。
 各実験の目的、条件差、結果、考察、根拠と未確認事項を記し、採用した GIF を同梱してください。
 学習・評価は実行せず、既存ファイルを変更しないでください。
-作業先は .report-work/002/、出力先は reports/002_開始車線復帰の比較/報告書.xlsx です。
+作業先は .report-work/003/、出力先は reports/003_開始車線復帰の比較/報告書.xlsx です。
 ```
 
-スキルの作例にある報告書の保存先は、`reports/` 配下の未使用のパスに替える。報告書の `plan.json` と、後で再現用ファイルを選ぶときの `delivery.json` は、同じ案件の作業先に置く。上の例では `.report-work/002/`、試作版では `.report-work/` 直下を使う。
+スキルの作例にある保存先も上の依頼に合わせる。報告書の `plan.json` と、後で再現用ファイルを選ぶときの `delivery.json` は同じ案件の作業先に置く。
 
 GIF を同梱する場合、Copilot は `reports/` を用意してから `build_report.py --bundle` で新しい子フォルダーを作る。Excel からの相対リンクを保つため、`報告書.xlsx` と `assets/` は同じフォルダーに置く。`.report-work/` と `reports/` は Git 管理外とする。
 
@@ -78,3 +83,10 @@ data = data.replace(b"out_of_road_penalty = 200.0\n", b"")
 data = data.replace(b"start_lane_terminal_penalty = 200.0", b"start_lane_terminal_penalty = 50.0")
 print(hashlib.sha256(data).hexdigest() == "db4802cdf4ac962d947a3cb064b8c17811768eb7b823d0ffe83c3e938e588f51")
 ```
+
+## 追加実験・試行
+
+`experiment-management` で 1 試行につき 1 行を使う。新しい実験には未使用の実験IDを付ける。同じ実験の繰り返しは試行IDと保存名を変え、元の実績を残す。計画中は予定と未確定事項を明記し、実行後は該当行に実績と根拠の相対パスを追記する。詳細が必要なら表の下に実験IDと試行IDを添えて補足する。
+
+| 実験ID | 試行ID | 状態 | 保存名 | 目的・比較対象・変更点 | 判定基準 | 設定・版・seed | 結果・根拠 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
