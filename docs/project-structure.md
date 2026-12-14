@@ -26,7 +26,7 @@
 
 GIF を同梱するときは、保存先の親フォルダー `reports/` だけを用意する。`build_report.py --bundle` が新しい子フォルダーに Excel と `assets/` をまとめる。Excel 単体なら保存前に子フォルダーまで用意する。
 
-## 標準の学習・評価
+## 標準の学習・評価（配布元リポジトリの例）
 
 `train.py` と `evaluate.py` は `configs/experiment_config.py` で TOML と既定値を読み、コマンドライン引数を反映する。`env_factory.py` が学習用・評価用の環境を作る。保存先の基準は `project_paths.py`、下表の `<name>` は TOML の `name` で決まる。
 
@@ -43,7 +43,7 @@ GIF を同梱するときは、保存先の親フォルダー `reports/` だけ�
 
 ## 別の PC や実験専用の配置で探す
 
-その PC の README、起動スクリプト、保存処理を先に確かめる。例えば `experiments/scs_transfer/run_round11.py` の結果は、`experiments/scs_transfer/round11_report.py` が次のように読む。右列は条件・試験ごとのフォルダーを基準とする。
+その PC の README、起動スクリプト、保存処理を先に確かめる。配布元リポジトリの第11回の実験では、`experiments/scs_transfer/round11_report.py` が `experiments/scs_transfer/run_round11.py` の結果を下表の場所から読む。右列は条件・試験ごとのフォルダーを基準とする。
 
 | 用途 | 標準の記録 | 第11回の例 |
 | --- | --- | --- |
@@ -51,4 +51,4 @@ GIF を同梱するときは、保存先の親フォルダー `reports/` だけ�
 | 学習結果・最終モデル | `training_metadata.json`、`models/<name>.zip` | `roach/<方向>/training_summary.json`、同じ場所の `final.zip` |
 | 評価結果 | `evaluation.json` | `evaluation/<ケース>/result.json`。方向・seed・評価した学習時点を照合する。 |
 
-標準の `.gitignore` は `models/`、`logs/`、`outputs/` の生成物と、`.report-work/`、`reports/`、`archive/` を Git 管理から除外する。別の PC で古い絶対パスが残っていたら、手元の相対パスと記録内容・ハッシュを照合する。見つからない資料は「不足」、対応が分からない資料は「未確認」と記す。
+配布元リポジトリの `.gitignore` は `models/`、`logs/`、`outputs/` の生成物と、`.report-work/`、`reports/`、`archive/` を Git 管理から除外する。別の PC では、手元の Git で追跡中のファイルと除外設定を確かめる。古い絶対パスが残っていたら、手元の相対パスと記録内容・ハッシュを照合する。見つからない資料は「不足」、対応が分からない資料は「未確認」と記す。
