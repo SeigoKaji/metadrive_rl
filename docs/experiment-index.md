@@ -11,7 +11,9 @@
 3. 新しい Copilot セッションで [実験管理](../.github/skills/experiment-management/SKILL.md)・[報告書](../.github/skills/experiment-report/SKILL.md)・[日本語の執筆](../.github/skills/writing-technical-japanese/SKILL.md)・[再現用ファイルの選定](../.github/skills/experiment-delivery/SKILL.md) の 4 件を確認する。VS Code ではチャットの `/`、Copilot CLI ではリポジトリ直下で `copilot skill list` を実行したときの `Project skills` を見る。
 4. 新しい報告には、`.report-work/` と `reports/` の両方で未使用の案件番号を選ぶ。実験IDや試行IDとは別に付ける。下の例では `003` を使う。使用済みなら作業先と報告先の番号を両方替える。
 
-試作の `reports/001_開始車線復帰の比較/報告書.xlsx` と `.report-work/` 直下の試作記録はそのまま残す。次の例では、`.report-work/002/inputs/` に用意済みの E002 と E003 の検証用資料を参照する。別の PC では資料の所在を確かめ、依頼文の参照先を手元の相対パスに替える。
+試作 `001` の作業先は `.report-work/` 直下で、報告用の計画は `.report-work/plan.json` にある。この案件の納品を後日依頼された場合だけ、同じ作業先に `.report-work/delivery.json` を作る。既存の記録や `reports/001_開始車線復帰の比較/報告書.xlsx` は移動・上書きしない。
+
+次の例では、`.report-work/002/inputs/` に用意済みの E002 と E003 の検証用資料を参照する。別の PC では資料の所在を確かめ、依頼文の参照先を手元の相対パスに替える。
 
 ```text
 experiment-report で docs/experiment-index.md の E002 と E003 を比較してください。
