@@ -142,11 +142,19 @@ class ActionSwitchTracker:
             raise ValueError("history_length must be positive")
         self.previous_action_id: int | None = None
         self.switch_count = 0
-        self.history: deque[int] = deque(maxlen=history_length)
+        self.history: deque[int | DecodedAction] = deque(maxlen=history_length)
 
-    def observe(self, action_id: int, *, sim_time_seconds: float) -> tuple[int, float]:
+    def observe(
+        self, action_id: int | DecodedAction, *, sim_time_seconds: float
+    ) -> tuple[int | None, float | None]:
         if sim_time_seconds <= 0:
             raise ValueError("sim_time_seconds must be positive for a post-step decision")
+        if isinstance(action_id, DecodedAction):
+            if action_id.action_id is None:
+                # Box controls have a history but no discrete switch statistic.
+                self.history.append(action_id)
+                return None, None
+            action_id = action_id.action_id
         if self.previous_action_id is not None and action_id != self.previous_action_id:
             self.switch_count += 1
         self.previous_action_id = action_id
@@ -404,8 +412,8 @@ def make_step_telemetry(
     terminated: bool,
     truncated: bool,
     road: RuntimeRoadMetrics,
-    action_switch_count: int,
-    action_switches_per_second: float,
+    action_switch_count: int | None,
+    action_switches_per_second: float | None,
 ) -> dict[str, Any]:
     """Build one post-step JSON-safe telemetry record."""
 
@@ -485,8 +493,8 @@ def make_step_telemetry(
         "wrong_lane_arrival": info.get("wrong_lane_arrival"),
         "start_lane_departure": info.get("start_lane_departure"),
         "status": step_status(terminated=terminated, truncated=truncated, info=info),
-        "action_switch_count": int(action_switch_count),
-        "action_switches_per_second": float(action_switches_per_second),
+        "action_switch_count": None if action_switch_count is None else int(action_switch_count),
+        "action_switches_per_second": None if action_switches_per_second is None else float(action_switches_per_second),
         # Preserve the portable wrapper's reward decomposition and reference
         # demand diagnostics verbatim; no reward/curvature formula lives here.
         "lookahead_learning": info.get("lookahead_learning"),

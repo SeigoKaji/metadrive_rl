@@ -18,6 +18,7 @@ from evaluation_visualization import (
     ACTION_HISTORY_SECONDS,
     TELEMETRY_PANEL_WIDTH,
     ActionSwitchTracker,
+    DecodedAction,
     SimulationTiming,
     compose_telemetry_panel,
     decode_discrete_action,
@@ -509,7 +510,7 @@ class _EpisodeVisualizationRecorder:
                 raise RuntimeError("top_down_renderer was not created")
             self.renderer = renderer
             goal_valid = None
-            if self.reference_path is not None:
+            if self.reference_path is not None and telemetry.get("lookahead_learning") is not None:
                 # The policy selected the displayed action using the pre-step
                 # observation. The returned post-step point is for the next action.
                 preview = telemetry["lookahead_learning"]["pre_step"]["preview"]
@@ -521,8 +522,8 @@ class _EpisodeVisualizationRecorder:
                     preview_goal_xy=preview["q_xy"] if goal_valid else None,
                 )
             action_history = [
-                decode_discrete_action(action_id, env.config)
-                for action_id in switch_tracker.history
+                action if isinstance(action, DecodedAction) else decode_discrete_action(action, env.config)
+                for action in switch_tracker.history
             ]
             panel_frame = compose_telemetry_panel(
                 rendered_frame,

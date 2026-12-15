@@ -8,88 +8,15 @@ from pathlib import Path
 
 import gymnasium as gym
 from metadrive.engine.engine_utils import engine_initialized, get_global_config, initialize_global_config
-from metadrive.obs.state_obs import LidarStateObservation
-import numpy as np
 
 from .environment import _ExperimentEnv, _box_description, _json_config
+from .lppo_scenes import HORIZON, MAX_SPEED_KMH, SIDE_RAYS, _LPPOFeatures, _LPPOObservation
 from .policy_a_evaluate import evaluate_policy_a
 from .sr_crpo_env import _StaticSafeEnv
 
 
-HORIZON = 1100
-MAX_SPEED_KMH = 80.0
-SIDE_RAYS = 40
-
-
-class _LPPOObservation(LidarStateObservation):
-    """Keep native lidar and navigation, and expose six ego features."""
-
-    @property
-    def observation_space(self):
-        return gym.spaces.Box(0, 1, shape=(296,), dtype=np.float32)
-
-    def state_observe(self, vehicle):
-        # With 40 side rays MetaDrive emits 40 + 7 ego + 10 navigation values.
-        # Replace the previous action pair by both boundary distances using
-        # StateObservation's normalization, and omit the extra lane offset.
-        state = super().state_observe(vehicle)
-        heading, speed, steering, _, _, yaw, _ = state[SIDE_RAYS:-10]
-        road = self.engine.current_map
-        scale = (road.MAX_LANE_NUM + 1) * road.MAX_LANE_WIDTH
-        left = min(1, max(0, vehicle.dist_to_left_side / scale))
-        right = min(1, max(0, vehicle.dist_to_right_side / scale))
-        ego = (heading, speed, steering, left, right, yaw)
-        return np.concatenate((state[:SIDE_RAYS], ego, state[-10:]))
-
-
-class _LPPOEnv(_StaticSafeEnv):
-    evaluation_label = "LPPO"
-
-    def _post_process_config(self, config):
-        # Apply these before MetaDrive copies vehicle_config into agent_configs.
-        config.update({
-            "horizon": HORIZON,
-            "crash_vehicle_done": True, "crash_object_done": True, "crash_human_done": True,
-            "out_of_road_done": True, "agent_observation": _LPPOObservation,
-        })
-        config["vehicle_config"]["side_detector"]["num_lasers"] = SIDE_RAYS
-        config["vehicle_config"]["lidar"]["distance"] = 70
-        return super()._post_process_config(config)
-
-    def reset(self, *, seed=None, options=None):
-        obs, info = super().reset(seed=seed, options=options)
-        if self.agent.max_speed_km_h != MAX_SPEED_KMH or obs.shape != self.observation_space.shape:
-            raise RuntimeError("Unexpected vehicle speed limit or LPPO observation shape")
-        return obs, info
-
-    def reward_function(self, vehicle_id):
-        vehicle = self.agents[vehicle_id]
-        step = self.episode_lengths[vehicle_id]
-        nav = vehicle.navigation
-        width = nav.get_current_lane_width()
-        speed = vehicle.speed_km_h
-        position = vehicle.position
-        # NodeNetworkNavigation uses the midpoint of the current road's end.
-        # Measure both poses against the same target, including at road changes.
-        checkpoint = nav.get_checkpoints()[0]
-        progress = math.dist(vehicle.last_position, checkpoint) - math.dist(position, checkpoint)
-        task = 0.2 * speed / MAX_SPEED_KMH + 0.3 * progress
-        if self._is_arrive_destination(vehicle):
-            task += 300 * (1 - 0.9 * step / HORIZON)
-
-        if (vehicle.crash_vehicle or vehicle.crash_object or vehicle.crash_human or vehicle.crash_building
-                or vehicle.crash_sidewalk or self._is_out_of_road(vehicle)):
-            safety = -2000.0
-        else:
-            _, lateral = vehicle.lane.local_coordinates(position)
-            center = max(0.0, 1 - 2 * abs(lateral) / width)
-            right = center if vehicle.lane_index[2] == nav.get_current_lane_num() - 1 else 0.0
-            safety = 0.125 * center + 0.5 * right - 0.7 * max(0.0, 1 - speed / 20)
-        # Gymnasium's scalar reward is task only. LPPO consumes both info fields.
-        return float(task), {
-            "task_reward": float(task), "safety_reward": float(safety),
-            "step_reward": float(task), "route_completion": nav.route_completion,
-        }
+class _LPPOEnv(_LPPOFeatures, _StaticSafeEnv):
+    """Original three-scene LPPO environment."""
 
 
 def make_env(scene: str) -> gym.Env:

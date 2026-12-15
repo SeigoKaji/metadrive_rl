@@ -1,12 +1,14 @@
 # 静止参加者の回避実験を移植する
 
-GitHub Copilot で **GPT-6 Luna** を選び、移植する手法の依頼文を全文渡す。このディレクトリを `docs/other_participants/static_transfer/` に置き、参照先の階層を保つ。
+**著者版LPPOの8シーン実験には、[新しい移植手順](../lppo_eight/README.md)と[新しい依頼文](../lppo_eight/lppo_copilot_prompt.txt)を使う。** このディレクトリのLPPO資料は直線3シーンの旧実験を記録したもの。学習器、群の意味、評価と録画の方法が異なる。8シーン実験には以下の手順と `reference/` を使わない。
 
-**LPPOの学習15本を依頼するには、[lppo_copilot_prompt.txt](lppo_copilot_prompt.txt) の全文をコピーして貼り付ける。** 依頼文に[実装、テスト、学習、評価、検算と報告の手順書](lppo_joint_luna_prompt.md)の場所を記載した。
+## 旧LPPOとCurricuVLMの資料
+
+CurricuVLMの移植では、このディレクトリを `docs/other_participants/static_transfer/` に置き、参照先の階層を保つ。GitHub Copilot で **GPT-6 Luna** を選び、[CurricuVLMの依頼文](curricuvlm_luna_prompt.md)を全文渡す。
 
 | 依頼文 | 手法と学習条件 | 復元対象の一覧 |
 |---|---|---|
-| [LPPOの単独学習と合同学習](lppo_copilot_prompt.txt) | 単独9本と合同6本をCPUでステップ0から学習する。計2,100万ステップ。Aでは今回の01単独学習の3本を再評価する | [44本](lppo_joint.sha256) |
+| [旧LPPOの単独学習と合同学習](lppo_joint_luna_prompt.md) | 単独9本と合同6本をCPUでステップ0から学習する。計2,100万ステップ。Aでは今回の01単独学習の3本を再評価する | [44本](lppo_joint.sha256) |
 | [CurricuVLM](curricuvlm_luna_prompt.md) | 失敗した走行を画像で分析し、TD3の学習中だけ配置を変える。1本10万ステップ、GPUと推論用の別のPythonを使用 | [39本](curricuvlm.sha256)と[別途入手するQwenの12ファイル](qwen2vl.sha256) |
 
 各一覧には、手法ごとに必要な共通ファイルも含めた。両手法で共通の32本は `reference/` に1部ずつ置いた。移植する手法の一覧に沿って復元する。移植に必要な依頼文、参考ソース、テスト、照合用の一覧はこのディレクトリだけで渡せる。移植元の実験出力は不要である。両手法とも依存ライブラリとMetaDriveのアセットは別に用意する。CurricuVLMでは、これに加えてQwenの重みと設定など12ファイルを推論前に用意し、SHA-256を照合する。

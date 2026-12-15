@@ -1,4 +1,4 @@
-"""保存済みPPOを選択profileのシナリオで評価し、結果を保存する。"""
+"""保存済みPPOのprofile評価とLPPOの固定シーン評価を実行する。"""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from evaluation_visualization import (
     STEP_TELEMETRY_FIELDS,
     ActionSwitchTracker,
     SimulationTiming,
+    decode_continuous_action,
     decode_discrete_action,
     derive_timing,
     make_step_telemetry,
@@ -304,7 +305,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
     )
     selection_group.add_argument("--config", type=Path, default=None)
+    selection_group.add_argument("--lppo-scene")
     selected, _unknown = profile_parser.parse_known_args(argv)
+    if selected.lppo_scene is not None:
+        # LPPO uses fixed scenes and has no PPO profile or TOML defaults.
+        from experiments.scs_transfer.lppo_scenes import SCENES
+
+        parser = argparse.ArgumentParser(description="LPPOの固定シーン評価", allow_abbrev=False)
+        parser.add_argument("--lppo-scene", required=True, choices=SCENES)
+        parser.add_argument("--lppo-output-dir", required=True, type=Path, help="新規の評価出力先")
+        parser.add_argument("--model", required=True, type=Path)
+        parser.add_argument("--seed", type=int, default=0)
+        parser.add_argument("--device", default="cpu")
+        parser.add_argument("--deterministic", action=argparse.BooleanOptionalAction, default=True)
+        parser.add_argument("--record-gif", action=argparse.BooleanOptionalAction, default=True)
+        args = parser.parse_args(argv)
+        args.lppo_output_dir = _resolve_project_path(args.lppo_output_dir)
+        return args
     try:
         experiment = select_experiment(
             profile_name=selected.profile,
@@ -317,6 +334,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     parser = argparse.ArgumentParser(
         description="MetaDriveの保存済みPPOを評価",
+        epilog="LPPOは --lppo-scene ID --model PATH --lppo-output-dir DIR で1シーンを評価",
         allow_abbrev=False,
     )
     selection_group = parser.add_mutually_exclusive_group()
@@ -400,10 +418,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def _evaluate(args: argparse.Namespace, log_path: Path) -> Path:
     """設定されたaction選択で評価し、必要なら全episodeを記録する。"""
 
-    experiment = experiment_selection_from_args(args)
-    profile = experiment.profile
-    environment_config = profile.evaluation_env_config
-    lookahead_config = profile.lookahead_config
+    lppo_scene = getattr(args, "lppo_scene", None)
+    if lppo_scene is not None:
+        from experiments.scs_transfer import lppo_scenes
+        from experiments.scs_transfer.lppo_author import load_model
+        from experiments.scs_transfer.lppo_metrics import LPPOEpisode, LPPO_STEP_FIELDS
+
+        profile_name = f"lppo_{lppo_scene}"
+        source = Path(lppo_scenes.__file__).resolve()
+        config_source = {
+            "kind": "lppo_scene", "name": lppo_scene, "profile": profile_name,
+            "path": str(source), "sha256": _sha256_file(source),
+        }
+        environment_config = {"start_seed": lppo_scenes.MAP_SEEDS[lppo_scene], "num_scenarios": 1}
+        lookahead_config = None
+    else:
+        experiment = experiment_selection_from_args(args)
+        profile_name = experiment.name
+        config_source = experiment.source_metadata()
+        environment_config = experiment.profile.evaluation_env_config
+        lookahead_config = experiment.profile.lookahead_config
+        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
     record_gif = bool(getattr(args, "record_gif", True))
     deterministic = bool(getattr(args, "deterministic", True))
     scenario_start = int(environment_config["start_seed"])
@@ -417,8 +453,6 @@ def _evaluate(args: argparse.Namespace, log_path: Path) -> Path:
         if scene_groups is not None else [(None, seed) for seed in scenario_seeds]
     )
 
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
     model_path = _resolve_project_path(args.model).resolve()
     if not model_path.is_file():
         raise FileNotFoundError(f"評価モデルが見つかりません: {model_path}")
@@ -427,12 +461,18 @@ def _evaluate(args: argparse.Namespace, log_path: Path) -> Path:
         raise OSError(f"評価モデルが空です: {model_path}")
     model_sha256 = _sha256_file(model_path)
 
-    set_random_seed(args.seed)
-    model = PPO.load(str(model_path), device=args.device)
-    validate_lookahead_model_metadata(model, lookahead_config)
+    if lppo_scene is not None:
+        model = load_model(model_path, device=args.device)
+        # Loading the author's LPPO restores the training seed.
+        set_random_seed(args.seed)
+        run_dir = args.lppo_output_dir
+    else:
+        set_random_seed(args.seed)
+        model = PPO.load(str(model_path), device=args.device)
+        validate_lookahead_model_metadata(model, lookahead_config)
+        run_dir = _evaluation_output_directory(profile_name)
+        _prepare_evaluation_output_directory(run_dir)
     actual_device = str(model.device)
-    run_dir = _evaluation_output_directory(experiment.name)
-    _prepare_evaluation_output_directory(run_dir)
     result_path = run_dir / "evaluation.json"
     step_trace_path = run_dir / "evaluation_steps.jsonl"
     step_trace_temporary_path = step_trace_path.with_suffix(
@@ -451,6 +491,9 @@ def _evaluate(args: argparse.Namespace, log_path: Path) -> Path:
     }
     if scene_groups is not None:
         step_trace_result["fields"].append("scene_group")
+    if lppo_scene is not None:
+        step_trace_result["fields"].extend(LPPO_STEP_FIELDS)
+        step_trace_result["switch_rate_basis"] = None
 
     env = None
     active_recorder: _EpisodeVisualizationRecorder | None = None
@@ -468,13 +511,14 @@ def _evaluate(args: argparse.Namespace, log_path: Path) -> Path:
             "w", encoding="utf-8", buffering=1
         )
         try:
-            env = make_evaluation_env(
+            env = lppo_scenes.make_scene(lppo_scene) if lppo_scene is not None else make_evaluation_env(
                 seed=args.seed,
                 env_config=environment_config,
                 lookahead_config=lookahead_config,
             )
             host_env = _host_env(env)
             check_for_correct_spaces(env, model.observation_space, model.action_space)
+            decode_action = decode_continuous_action if lppo_scene is not None else decode_discrete_action
             simulation_timing = derive_timing(
                 host_env.config,
             )
@@ -505,6 +549,14 @@ def _evaluate(args: argparse.Namespace, log_path: Path) -> Path:
                     )
                 if scene_group is not None and env.current_scene_group != scene_group:
                     raise RuntimeError(f"要求したscene_groupと実際のscene_groupが一致しません: {scene_group}")
+                metrics = None
+                reference_path = None
+                if lppo_scene is not None:
+                    environment_config = host_env.config.get_serializable_dict()
+                    metrics = LPPOEpisode(lppo_scene, host_env)
+                    reference_path = metrics.geometry.path
+                elif record_gif and lookahead_config is not None:
+                    reference_path = env.get_wrapper_attr("reference_path")
                 horizon_value = host_env.config.get("horizon")
                 horizon = None if horizon_value is None else int(horizon_value)
                 total_reward = 0.0
@@ -522,10 +574,7 @@ def _evaluate(args: argparse.Namespace, log_path: Path) -> Path:
                     episode_number=episode_number,
                     scenario_seed=actual_scenario_seed,
                     scene_group=scene_group,
-                    reference_path=(
-                        env.get_wrapper_attr("reference_path")
-                        if record_gif and lookahead_config is not None else None
-                    ),
+                    reference_path=reference_path,
                     write_gif_trace=_write_gif_trace,
                 )
                 active_recorder.prepare()
@@ -534,7 +583,7 @@ def _evaluate(args: argparse.Namespace, log_path: Path) -> Path:
 
                 while True:
                     action, _state = model.predict(obs, deterministic=deterministic)
-                    decoded_action = decode_discrete_action(action, host_env.config)
+                    decoded_action = decode_action(action, host_env.config)
                     obs, reward, terminated, truncated, info = env.step(action)
                     step_reward = float(reward)
                     total_reward += step_reward
@@ -547,7 +596,7 @@ def _evaluate(args: argparse.Namespace, log_path: Path) -> Path:
                         episode_length * simulation_timing.action_duration_seconds
                     )
                     switch_count, switches_per_second = switch_tracker.observe(
-                        decoded_action.action_id,
+                        decoded_action,
                         sim_time_seconds=sim_time_seconds,
                     )
                     telemetry = make_step_telemetry(
@@ -568,6 +617,8 @@ def _evaluate(args: argparse.Namespace, log_path: Path) -> Path:
                     )
                     if scene_group is not None:
                         telemetry["scene_group"] = scene_group
+                    if metrics is not None:
+                        telemetry.update(metrics.observe(info))
                     _write_jsonl_record(step_trace_file, telemetry)
                     step_trace_row_count += 1
                     speed_samples_m_s.append(float(telemetry["speed_m_s"]))
@@ -610,10 +661,8 @@ def _evaluate(args: argparse.Namespace, log_path: Path) -> Path:
                     "mean_speed_km_h": mean_speed_m_s * 3.6,
                     "max_speed_m_s": max_speed_m_s,
                     "max_speed_km_h": max_speed_m_s * 3.6,
-                    "action_switch_count": switch_tracker.switch_count,
-                    "action_switches_per_second": (
-                        switch_tracker.switch_count / episode_sim_time
-                    ),
+                    "action_switch_count": switch_count,
+                    "action_switches_per_second": switches_per_second,
                     "terminated": terminated_flag,
                     "truncated": truncated_flag,
                     **flags,
@@ -632,6 +681,8 @@ def _evaluate(args: argparse.Namespace, log_path: Path) -> Path:
                 }
                 if scene_group is not None:
                     episode_result["scene_group"] = scene_group
+                if metrics is not None:
+                    episode_result.update(metrics.result(final_info))
                 target_lane_metrics = _final_target_lane_metrics(final_info)
                 lookahead_info = final_info.get("lookahead_learning")
                 if isinstance(lookahead_info, Mapping):
@@ -655,6 +706,11 @@ def _evaluate(args: argparse.Namespace, log_path: Path) -> Path:
                 active_recorder = None
                 episodes.append(episode_result)
                 group_log = "" if scene_group is None else f"scene_group={scene_group} "
+                action_log = (
+                    f"switches={switch_count} switches_per_second={switches_per_second:.3f}"
+                    if switches_per_second is not None else
+                    f"scene_id={lppo_scene} acceptance_passed={episode_result['acceptance_passed']}"
+                )
                 print(
                     f"episode={episode_number} scenario_seed={actual_scenario_seed} "
                     f"{group_log}"
@@ -662,9 +718,7 @@ def _evaluate(args: argparse.Namespace, log_path: Path) -> Path:
                     f"length={episode_length} terminated={terminated_flag} "
                     f"truncated={truncated_flag} "
                     f"reason={episode_result['termination_reason']} "
-                    f"switches={switch_tracker.switch_count} "
-                    f"switches_per_second="
-                    f"{episode_result['action_switches_per_second']:.3f}"
+                    f"{action_log}"
                 )
 
         finally:
@@ -704,7 +758,7 @@ def _evaluate(args: argparse.Namespace, log_path: Path) -> Path:
         "started_at_utc": evaluation_started_at.isoformat(),
         "finished_at_utc": evaluation_finished_at.isoformat(),
         "execution_seconds": time.perf_counter() - evaluation_start_time,
-        "command": [sys.executable, *sys.argv],
+        "command": getattr(args, "command", [sys.executable, *sys.argv]),
         "model": {
             "path": str(model_path),
             "size_bytes": model_size,
@@ -712,8 +766,8 @@ def _evaluate(args: argparse.Namespace, log_path: Path) -> Path:
             "requested_device": args.device,
             "actual_device": actual_device,
         },
-        "profile": experiment.name,
-        "config_source": experiment.source_metadata(),
+        "profile": profile_name,
+        "config_source": config_source,
         "output_directory": str(run_dir.resolve()),
         "environment_config": dict(environment_config),
         "lookahead": (
@@ -752,6 +806,14 @@ def _evaluate(args: argparse.Namespace, log_path: Path) -> Path:
     if scene_groups is None and len(scenario_seeds) == 1:
         # Preserve the scalar scenario_seed alongside scenario_seed_range.
         result["scenario_seed"] = scenario_seeds[0]
+    if lppo_scene is not None:
+        result.update(algorithm="LPPO", scene_id=lppo_scene)
+        result["model"].update(
+            author_commit=getattr(model, "author_commit", None),
+            num_timesteps=getattr(model, "num_timesteps", None),
+            seed=getattr(model, "seed", None),
+            training_context=getattr(model, "training_context", None),
+        )
     _write_json(result_path, result)
     print(f"evaluation_saved={result_path.resolve()}")
     return result_path
@@ -761,8 +823,15 @@ def main(argv: list[str] | None = None) -> int:
     """CLI entry point with persistent stdout/stderr capture."""
 
     args = parse_args(argv)
-    log_path = _resolve_log_path(args.log_file, args.output_prefix)
-    log_path.parent.mkdir(parents=True, exist_ok=True)
+    if getattr(args, "lppo_scene", None) is not None:
+        # Reserve the entire scene output atomically before opening any log.
+        args.lppo_output_dir.mkdir(parents=True, exist_ok=False)
+        log_path = args.lppo_output_dir / "evaluate.log"
+        if argv is not None:
+            args.command = [sys.executable, str(Path(__file__).resolve()), *argv]
+    else:
+        log_path = _resolve_log_path(args.log_file, args.output_prefix)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("w", encoding="utf-8", buffering=1) as log_file:
         tee_stdout = _Tee(sys.stdout, log_file)
         tee_stderr = _Tee(sys.stderr, log_file)

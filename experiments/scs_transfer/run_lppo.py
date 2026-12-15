@@ -27,8 +27,8 @@ def _versions() -> dict:
 
     sources = [
         Path(__file__).with_name(name) for name in (
-            "run_lppo.py", "lppo.py", "lppo_env.py", "sr_crpo_env.py", "run_sr_crpo.py", "environment.py",
-            "static_pedestrian.py", "policy_a_evaluate.py", "policy_a_visuals.py", "geometry.py",
+            "run_lppo.py", "lppo.py", "lppo_env.py", "lppo_scenes.py", "sr_crpo_env.py", "run_sr_crpo.py",
+            "environment.py", "static_pedestrian.py", "policy_a_evaluate.py", "policy_a_visuals.py", "geometry.py",
         )
     ]
     sources.append(PROJECT_ROOT / "lead_vehicle_env.py")

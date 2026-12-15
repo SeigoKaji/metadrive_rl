@@ -1,5 +1,9 @@
 # 他の道路参加者の導入：現状と次の作業
 
+**著者版LPPOの8シーン実験（4群・計24本）**　会社PCでは[移植手順](lppo_eight/README.md)と[GitHub Copilot の GPT-6 Luna に渡す依頼文](lppo_eight/lppo_copilot_prompt.txt)を使う。推論と録画は既存の `evaluate.py` で行う。指定された既存HTMLに対応するリストtxtに結果を追記し、会社PCの `tools/generate_experiment_results_html.py` でそのHTMLを更新する。
+
+配布用ZIPは移植元のルートで `python docs/other_participants/lppo_eight/pack.py --output lppo_eight.zip` を実行して作る。出力先には未使用のファイル名を指定する。旧実験の `static_transfer/` は渡さない。
+
 2026年12月9日時点のまとめである。目的は、MetaDriveで障害物をよけられる自車をPPOで学習することだ。進め方は2つあり、自宅PCでは両方を続ける。
 
 - **方針A　現在の参照経路をそのまま使う。** 開始車線からつないだ固定経路に静止参加者を置き、PPOが自分で避けるかを調べる。
