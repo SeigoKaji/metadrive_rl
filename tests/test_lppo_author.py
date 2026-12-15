@@ -1,5 +1,6 @@
-"""Regression checks for the optional author fork and the eight-scene runner."""
+"""Regression checks for the optional author fork and group-specific evaluation."""
 
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
 import os
@@ -61,13 +62,27 @@ def test_independent_budget_directories_and_no_overwrite(tmp_path, monkeypatch):
     assert existing.read_bytes() == b"existing" and len(runs) == 2
 
 
+@pytest.mark.parametrize(("group", "expected"), [
+    ("A", ("01", "02", "07")),
+    ("B", ("C-1", "C-5", "C-10")),
+    ("C", ("X-R", "X-L")),
+    ("D", ("01", "02", "07", "C-1", "C-5", "C-10", "X-R", "X-L")),
+])
 @pytest.mark.parametrize("record", [False, True])
-def test_standard_evaluator_per_scene_and_digest_guard(tmp_path, monkeypatch, record):
+def test_standard_evaluator_per_group_and_digest_guard(tmp_path, monkeypatch, group, expected, record):
     import evaluate
-    from experiments.scs_transfer.lppo_scenes import SCENES
+    from experiments.scs_transfer.lppo_scenes import GROUPS
 
     calls = []
-    path = tmp_path / "model.zip"
+    path = tmp_path / "checkpoints" / "00020000" / "model.zip"
+    model = SimpleNamespace(
+        num_timesteps=20_000, save=lambda target: target.write_bytes(b"policy"),
+        training_context={"group": group, "training_scenes": list(GROUPS[group])},
+    )
+    monkeypatch.setattr(lppo_author, "describe", lambda _: {})
+    config = runner._config(model, runner.EVAL_EVERY, record)
+    assert config["evaluation"]["scenes"] == list(expected)
+    assert tuple(config["scene_specs"]) == expected
 
     def evaluate_main(argv):
         args = evaluate.parse_args(argv)
@@ -78,23 +93,41 @@ def test_standard_evaluator_per_scene_and_digest_guard(tmp_path, monkeypatch, re
         args.lppo_output_dir.mkdir()
         calls.append(scene)
         result = {
-            "evaluation_status": "success", "model": {"sha256": "expected"},
+            "evaluation_status": "success", "model": {"sha256": sha256(b"policy").hexdigest()},
             "scene_id": scene, "rl_seed": 0, "deterministic": True,
-            "episodes": [{"scene_id": scene, "acceptance_passed": scene == "01"}],
+            "episodes": [{"scene_id": scene, "acceptance_passed": scene != "X-L"}],
             "gif": {"status": "success" if record else "not_requested"},
         }
         (args.lppo_output_dir / "evaluation.json").write_text(json.dumps(result), encoding="utf-8")
         return 0
 
     monkeypatch.setattr(evaluate, "main", evaluate_main)
-    result = runner._evaluate(path, "expected", record)
-    assert result["acceptance_passed"] == {scene: scene == "01" for scene in SCENES}
-    assert result["gif_status"] == dict.fromkeys(SCENES, "success" if record else "not_requested")
-    assert tuple(calls) == SCENES
+    with ThreadPoolExecutor(max_workers=1) as evaluator:
+        result = runner._checkpoint(tmp_path, model, evaluator, final=record, record=record)
+    assert result["acceptance_passed"] == {scene: scene != "X-L" for scene in expected}
+    assert result["all_passed"] is ("X-L" not in expected)
+    assert result["gif_status"] == dict.fromkeys(expected, "success" if record else "not_requested")
+    assert tuple(calls) == expected
     path = tmp_path / "other" / "model.zip"
     path.parent.mkdir()
     with pytest.raises(RuntimeError, match="Unexpected evaluation result"):
-        runner._evaluate(path, "different", record)
+        runner._evaluate(path, "different", record, expected)
+
+
+@pytest.mark.parametrize("field", ["acceptance_passed", "gif_status"])
+@pytest.mark.parametrize("unexpected", [(), ("X-R",), ("X-R", "X-L", "07")])
+def test_checkpoint_rejects_missing_or_extra_scenes(tmp_path, monkeypatch, field, unexpected):
+    scenes = ["X-R", "X-L"]
+    model = SimpleNamespace(
+        num_timesteps=20_000, save=lambda path: path.write_bytes(b"policy"),
+        training_context={"group": "C", "training_scenes": scenes},
+    )
+    results = {"acceptance_passed": dict.fromkeys(scenes, True), "gif_status": dict.fromkeys(scenes, "success")}
+    results[field] = dict.fromkeys(unexpected, True if field == "acceptance_passed" else "success")
+    monkeypatch.setattr(runner, "_evaluate", lambda *args: results)
+    with ThreadPoolExecutor(max_workers=1) as evaluator, pytest.raises(RuntimeError, match="exactly"):
+        runner._checkpoint(tmp_path, model, evaluator, final=True, record=True)
+    assert not (tmp_path / "final.zip").exists()
 
 
 class _Dummy(gym.Env):
@@ -117,9 +150,8 @@ class _Dummy(gym.Env):
         return obs, np.array([-abs(action[0]), action[1]], np.float32), False, self.t == 3, {}
 
 
-def _probe_evaluator(path: Path, digest: str, record: bool):
-    from experiments.scs_transfer.lppo_scenes import SCENES
-
+def _probe_evaluator(path: Path, digest: str, record: bool, scenes: tuple[str, ...]):
+    assert scenes == ("01", "02", "07")
     assert sha256(path.read_bytes()).hexdigest() == digest
     # Both load() and this deliberate reseed must stay local to the evaluator process.
     model = lppo_author.load_model(path)
@@ -127,10 +159,10 @@ def _probe_evaluator(path: Path, digest: str, record: bool):
     assert record == (model.num_timesteps == 16)
     np.random.seed(1234)
     (path.parent / "evaluator_pid").write_text(str(os.getpid()), encoding="utf-8")
-    gif_status = dict.fromkeys(SCENES, "success" if record else "not_requested")
+    gif_status = dict.fromkeys(scenes, "success" if record else "not_requested")
     if record:
-        gif_status["X-L"] = "failed"
-    return {"acceptance_passed": dict.fromkeys(SCENES, False), "gif_status": gif_status}
+        gif_status["07"] = "failed"
+    return {"acceptance_passed": dict.fromkeys(scenes, False), "gif_status": gif_status}
 
 
 def test_native_training_roundtrip_and_post_update_evaluation(tmp_path, monkeypatch):
@@ -161,6 +193,8 @@ def test_native_training_roundtrip_and_post_update_evaluation(tmp_path, monkeypa
         root = tmp_path / "A" / "smoke" / "seed1"
         assert _read(root / "initialization.json")["source_model_sha256"] is None
         config = _read(root / "effective_config.json")
+        assert config["evaluation"]["scenes"] == config["training_scenes"] == ["01", "02", "07"]
+        assert set(config["scene_specs"]) == {"01", "02", "07"}
         assert config["lppo"]["beta"] == [4, 1] and config["lppo"]["eta"] == [0.001]
         assert config["lppo"]["commit"] == lppo_author.AUTHOR_COMMIT
         assert "experiments/scs_transfer/lppo_metrics.py" in config["code_sha256"]
@@ -170,12 +204,16 @@ def test_native_training_roundtrip_and_post_update_evaluation(tmp_path, monkeypa
         assert [row["training"]["train_mo/tolerance"] for row in rows] == [0.0025, 0.0]
         assert [row["training"]["train/n_updates"] for row in rows] == [10, 20]
         for row in rows:
+            assert set(row["acceptance_passed"]) == set(row["gif_status"]) == {"01", "02", "07"}
+            assert not row["all_passed"]
             directory = root / "checkpoints" / f"{row['actual_training_transitions']:08d}"
             assert int((directory / "evaluator_pid").read_text()) != os.getpid()
             assert row["model_sha256"] == sha256((directory / "model.zip").read_bytes()).hexdigest()
         summary = _read(root / "training_summary.json")
         assert summary["status"] == "success" and not summary["final_passed"]
-        assert summary["gif_retry_scenes"] == ["X-L"]
+        assert summary["gif_retry_scenes"] == ["07"]
+        assert summary["last_evaluation"]["acceptance_passed"] == rows[-1]["acceptance_passed"]
+        assert summary["last_evaluation"]["gif_status"] == rows[-1]["gif_status"]
         assert summary["model_sha256"] == rows[-1]["model_sha256"]
         assert summary["model_sha256"] == sha256((root / "final.zip").read_bytes()).hexdigest()
         restored = lppo_author.load_model(root / "final.zip")

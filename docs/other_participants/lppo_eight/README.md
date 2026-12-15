@@ -2,9 +2,9 @@
 
 会社PCにある **`evaluate.py` で推論と録画を行い、指定された既存HTMLを `tools/generate_experiment_results_html.py` で更新する**。この実験のために別の評価ループ、録画処理、HTML生成器を作らない。
 
-1. 配布用ZIPをプロジェクトの外の空のフォルダーに展開する。GitHub Copilot で **GPT-6 Luna** を選び、[依頼文](lppo_copilot_prompt.txt)を全文貼り付ける。
+1. 配布用ZIPをプロジェクトの外の空のフォルダーに展開する。**汎用版は実装と軽量検証まで、A群本学習版は検証後にA群6本を実行する。** [同梱の依頼文](lppo_copilot_prompt.txt)の冒頭で範囲を確認し、GitHub Copilot の **GPT-6 Luna** に全文貼り付ける。
 2. **貼り付けた本文**に `lppo_eight` の展開先と、更新したい既存HTMLのパスを記入する。対応するリストtxtの欄は省略できる。展開したファイルは照合用にそのまま残す。
-3. 最初の依頼は実装と軽量検証までとする。**本学習は明示された時だけ、指定された範囲で行う。** 本番の評価結果ができたら、会社PCの運用に従ってリストtxtを追加または追記し、指定HTMLを更新する。
+3. 本学習は依頼された範囲だけで行う。本番の評価結果ができたら、会社PCの運用に従ってリストtxtを追加または追記し、指定HTMLを更新する。
 
 ## 移植前に確認すること
 
@@ -14,7 +14,7 @@
 
 ### 参考ソースの使い方
 
-`reference/` は移植元のパスを保ったテキスト資料である。旧実験の `static_transfer/` は使わない。配布物にモデル、著者版ライブラリ、MetaDriveのアセット、録画、HTMLは含まない。
+`reference/` は移植元のパスを保ったテキスト資料である。旧実験の `static_transfer/` は使わない。配布物にモデル、著者版ライブラリ、MetaDriveのアセット、録画、HTMLは含まない。**導入済みの場合も `run_lppo_author.py` と `tests/test_lppo_author.py` を今回の版と照合する。** 自動評価・合否・録画・設定の対象がすべて学習群に一致するよう更新する。
 
 | 配布物 | 会社PCに取り込む範囲 |
 |---|---|
@@ -50,24 +50,25 @@ python evaluate.py --lppo-scene 01 --help
 
 ## 軽量検証
 
-出力には未使用のパスを選ぶ。`--smoke` は8ステップ分の収集と更新を2回だけ行い、各回の更新後に8シーンを評価する。録画を抑え、最後に1シーンだけ既存の録画経路を確認する例を示す。
+出力には未使用のパスを選ぶ。`--smoke` は8ステップ分の収集と更新を2回だけ行い、各回の更新後にその群の学習シーンだけを評価する。次の例ではA群で動作を確認し、最後に01で既存の録画経路を検査する。
 
 ```text
 python -m pytest -q tests/test_lppo_scenes.py tests/test_lppo_author.py tests/test_evaluate_lppo.py
-python -m experiments.scs_transfer.run_lppo_author --group D --seed 0 --smoke --no-record-gif --output-root outputs/lppo_check
-python evaluate.py --lppo-scene 01 --model outputs/lppo_check/D/smoke/seed0/final.zip --lppo-output-dir outputs/lppo_check/record_01 --deterministic --record-gif
+python -m experiments.scs_transfer.run_lppo_author --group A --seed 0 --smoke --no-record-gif --output-root outputs/lppo_group_check
+python evaluate.py --lppo-scene 01 --model outputs/lppo_group_check/A/smoke/seed0/final.zip --lppo-output-dir outputs/lppo_group_check/record_01 --deterministic --record-gif
 ```
 
 - `--lppo-output-dir` のディレクトリは事前に作成しない。評価ごとに新しいパスを使う。
-- 8ステップと16ステップの各時点で、8件の `evaluation.json` の `model.sha256` がその時点の `model.zip` と一致することを確認する。シーンIDは重複なしで8種類、評価は決定論的であることを確かめる。
+- 著者版を使うテストがスキップされていないことを確認する。`A/smoke/seed0/effective_config.json` の `training_scenes` と `evaluation.scenes` の各一覧、`scene_specs` のキーがいずれも `01`・`02`・`07` の3種類だけか確かめる。
+- `checkpoints/00000008/` と `checkpoints/00000016/` の各時点に、上記3シーンの `evaluation.json` が各1件だけあることを確認する。各ファイルでシーンID、評価成功、決定論的な操作を確かめ、`model.sha256` をその時点の `model.zip` のSHA-256と照合する。余分なシーンや欠落があれば本学習前に修正する。走行の不合格だけで本学習を止めない。
 - 録画ありの確認では、`evaluation.json` の評価と録画の成否を別々に見る。標準の `evaluation_steps.jsonl` と `evaluate.log` があり、結果に記載された `evaluation.gif` が再生できることを確かめる。録画失敗時は既存のログから原因を調べる。代わりのGIFは生成しない。
 - 通常環境でも従来のPPOの評価テストを実行する。`--smoke` と録画確認の結果は本番のリストに登録しない。
 
 ## 本学習と評価
 
-各群の**全シーンを合わせた**学習量を、1シードあたり100万ステップ、次に1,000万ステップとする。各段階は4群×学習シード0・1・2の12本で、全24本をステップ0から個別に初期化する。100万のモデルを1,000万の初期値に使わない。各走行の開始時に、群内で累積ステップ数が最少のシーンを選ぶ。
+各群の**全シーンを合わせた**学習量を、1シードあたり100万ステップ、次に1,000万ステップとする。全体計画は各段階4群×学習シード0・1・2の12本、計24本である。A群だけの依頼では各段階3本、計6本を実行する。すべてステップ0から個別に初期化し、100万のモデルを1,000万の初期値に使わない。各走行の開始時に、群内で累積ステップ数が最少のシーンを選ぶ。
 
-| 群 | 学習シーン | 地図と地図シード |
+| 群 | 学習・自動評価・最終録画の対象 | 地図と地図シード |
 |---|---|---|
 | A | `01` 停止車1台、`02` 静止歩行者1人、`07` 交互に止まる2台 | 直線 `S`、0 |
 | B | `C-1`、`C-5`、`C-10` | 単一カーブ `C`、1・5・10 |
@@ -91,21 +92,23 @@ python evaluate.py --lppo-scene 01 --model outputs/lppo_check/D/smoke/seed0/fina
 次は本学習の指示があった場合の1本分の例である。`--steps` と `--smoke` は併用しない。
 
 ```text
-python -m experiments.scs_transfer.run_lppo_author --group A --seed 0 --steps 1000000 --output-root outputs/lppo_eight
+python -m experiments.scs_transfer.run_lppo_author --group A --seed 0 --steps 1000000 --output-root outputs/lppo_group_runs --record-gif
 ```
 
-**どの群も2万ステップごとに、更新後の同一モデルを全8シーンで1回ずつ評価する。** 学習スクリプトは別プロセスでルートの `evaluate.py` の `main()` を呼び、評価シード0、CPU、決定論的な操作で推論する。途中は録画を省き、最終時点は8シーンとも標準録画を使う。
+**2万ステップごとに、更新後の同一モデルをその群の学習シーンだけで1回ずつ評価する。** A・Bは各3件、Cは2件、Dは8件となる。学習スクリプトは別プロセスでルートの `evaluate.py` の `main()` を呼び、評価シード0、CPU、決定論的な操作で推論する。途中は録画を省き、最終時点だけ群内の全シーンで標準録画を使う。
 
-| 1本の学習量 | 収集回数 | 方策・価値関数それぞれの更新回数 | 1本の評価時点数（最終を含む） | 12本分の評価走行数 |
-|---|---:|---:|---:|---:|
-| 100万 | 500 | 500 × 160 ＝ 80,000 | 50 | 4,800 |
-| 1,000万 | 5,000 | 5,000 × 160 ＝ 800,000 | 500 | 48,000 |
+| 1本の学習量 | 収集回数 | 方策・価値関数それぞれの更新回数 | 1本の評価時点数（最終を含む） | A群3本の評価走行数 | 全4群12本の評価走行数 |
+|---|---:|---:|---:|---:|---:|
+| 100万 | 500 | 500 × 160 ＝ 80,000 | 50 | 450 | 2,400 |
+| 1,000万 | 5,000 | 5,000 × 160 ＝ 800,000 | 500 | 4,500 | 24,000 |
+
+**A群だけなら各PCで6本・3,300万ステップ、1,650評価時点、4,950走行（最終録画18件を含む）**となる。全4群なら24本で6,600評価時点、26,400走行（最終録画96件を含む）となる。PCごとに集計し、動作確認と再録画は除く。
 
 各学習の保存先は `<出力先>/<群>/<学習量>/seed<学習シード>/` である。
 
-- **モデルと評価**　`checkpoints/<8桁のステップ数>/` の `model.zip` と、同じ場所にある8件の `<シーンID>/evaluation.json` を対応付ける。最終モデルは各学習の直下の `final.zip` である。
+- **モデルと評価**　`checkpoints/<8桁のステップ数>/` の `model.zip` と、同じ場所にある群内各シーンの `<シーンID>/evaluation.json` を対応付ける。最終モデルは各学習の直下の `final.zip` である。
 - **走行の合否**　`evaluation.json` の `episodes[0].acceptance_passed` を使う。接触・道路外逸脱がなく1,100ステップ以内に到着し、静止参加者がいる場合は全員を通過すれば合格となる。`evaluation_status` の `success` は評価処理の成功を示す。`episodes[0].termination_reason` は到着と逸脱が同時でも `success` になり得る。どちらもLPPOの合格判定には使わない。
-- **集計**　500ステップ以内の到着、指定車線での到着、カーブや交差点の出口通過は個別に集計する。途中と最終、学習対象と対象外を分け、同じ保存モデルの8シーン同時合格も確認する。
+- **集計**　同じ保存モデルが群内の全シーンに合格した場合を同時合格とする。`history.jsonl` の各評価時点の `all_passed` を途中と最終に分け、最終値を `training_summary.json` の `final_passed` と照合する。500ステップ以内の到着、指定車線での到着、カーブや交差点の出口通過は該当するシーンで別に集計する。
 - **録画の成否**　`training_summary.json` の学習完了状態とは別に、`last_evaluation.gif_status` と `gif_retry_scenes` を確認する。録画だけが失敗した場合は原因を調べ、対象シーンのみ同じ最終モデルと新規の出力先を指定して `evaluate.py --record-gif` で再評価する。元のモデルのSHA-256と走行結果を照合し、再評価を別の本番走行として二重計上しない。
 
 ## 本番のリストtxtに結果を追加し、指定HTMLを更新する

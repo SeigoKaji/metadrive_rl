@@ -1,0 +1,24 @@
+自宅PCのQUADSTELLARで著者版LPPOのA群6本を本学習し、評価と結果確認まで進めてください。検証が通ったら追加の確認は不要です。
+
+1. PC名と作業状態を確認し、metadrive_rl の experiment/scs-ppo-transfer ブランチで次を実行してください。既存の変更と実験を保ち、強制リセットやpushはしないでください。Gitから取得できるのでbundleは不要です。
+
+git pull --ff-only origin experiment/scs-ppo-transfer
+git rev-parse HEAD
+
+2. 通常版SB3の環境を残し、専用環境で maymac00/mo-stable-baselines3 の b71bbdfacf9cb4f26a41cf6a1761913d68b06c58 を使ってください。著者版のルートをLPPOとその子プロセスのPYTHONPATHの先頭に置きます。確認済みの構成は Python 3.12、MetaDrive 0.4.3、Gymnasium 1.0.0 です。アセットも確認し、プロジェクトルートで次を実行してください。山括弧は実際の値に置き換えます。
+
+python -c "from experiments.scs_transfer.lppo_author import check_source; print(check_source())"
+python -m pytest -q tests/test_lppo_scenes.py tests/test_lppo_author.py tests/test_evaluate_lppo.py
+python -m experiments.scs_transfer.run_lppo_author --group A --seed 0 --smoke --no-record-gif --output-root "<検証用の新規出力先>"
+
+3. 著者版のテストがスキップなしで通り、effective_config.json の training_scenes と evaluation.scenes が01・02・07だけか確認してください。8・16ステップ時点の evaluation.json は各3件だけです。各シーンID、評価成功、決定論的な操作、model.sha256 と同時点の model.zip の一致を確かめてください。対象が違う旧版では開始しないでください。走行の不合格だけなら先に進めます。
+
+4. 01・02・07を1モデルで合同学習します。学習シード0・1・2で3シーン合計100万ステップずつ、正常完了後に同じ3シードで1,000万ステップずつ、計6本・3,300万ステップです。全6本を独立にステップ0から始め、B・C・D群は実行しないでください。
+
+python -m experiments.scs_transfer.run_lppo_author --group A --seed <学習シード> --steps <1000000または10000000> --output-root "<本番用の新規永続保存先>" --record-gif
+
+CPU・メモリ・空き容量に応じて各段階で最大3本を並列実行し、端末を閉じても第2段階まで進むようにしてください。PID・ログ・保存先を記録し、起動後に進捗と確認方法を報告してください。二重起動や上書きを避け、失敗分だけ原因を調べて別の保存先で再実行してください。
+
+5. 2万ステップごとに更新後の同一モデルで01・02・07だけを評価シード0で決定論的に自動評価します。録画は最終の3件だけです。推論と録画はルートの evaluate.py だけを使い、独自の評価・GIF・HTML生成はしないでください。training_summary.json の status、実ステップ数とシーン別内訳、final.zip と最終モデルのSHA-256を確認し、gif_retry_scenes の対象だけ同じモデルで新規出力先に再録画してください。
+
+このPCだけで1,650評価時点、4,950走行（450＋4,500）、最終録画18件です。動作確認や再録画は除き、合否には evaluation.json の episodes[0].acceptance_passed を使ってください。evaluation_status や termination_reason の success だけでは合格と判断できません。学習量・シード別に最終の各シーンの合否と同一モデルの3シーン同時合格、途中の同時合格ステップを分け、PC名・使用版・コマンド・保存先・未完了分と併せて報告してください。

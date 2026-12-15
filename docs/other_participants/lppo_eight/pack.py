@@ -33,8 +33,13 @@ def read_file(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def create_archive(output: Path) -> None:
-    files = {name: read_file(HERE / name) for name in ("README.md", "lppo_copilot_prompt.txt")}
+def create_archive(output: Path, *, company_a: bool = False) -> None:
+    # Keep the README link stable and include just one request per handoff.
+    prompt = "company_A.txt" if company_a else "lppo_copilot_prompt.txt"
+    files = {
+        "README.md": read_file(HERE / "README.md"),
+        "lppo_copilot_prompt.txt": read_file(HERE / prompt),
+    }
     for name in SOURCES:
         source = read_file(ROOT / name)
         if name == "experiments/scs_transfer/geometry.py":
@@ -68,9 +73,10 @@ def create_archive(output: Path) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="New ZIP path (no overwrite)")
+    parser.add_argument("--company-a", action="store_true", help="Include the request for six group A training runs")
     args = parser.parse_args()
     try:
-        create_archive(args.output)
+        create_archive(args.output, company_a=args.company_a)
     except (OSError, ValueError, SyntaxError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     print(args.output)

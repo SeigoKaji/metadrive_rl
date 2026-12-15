@@ -1,8 +1,14 @@
 # 他の道路参加者の導入：現状と次の作業
 
-**著者版LPPOの8シーン実験（4群・計24本）**　会社PCでは[移植手順](lppo_eight/README.md)と[GitHub Copilot の GPT-6 Luna に渡す依頼文](lppo_eight/lppo_copilot_prompt.txt)を使う。推論と録画は既存の `evaluate.py` で行う。指定された既存HTMLに対応するリストtxtに結果を追記し、会社PCの `tools/generate_experiment_results_html.py` でそのHTMLを更新する。
+**著者版LPPOの8シーン実験（4群・計24本）**　各群の学習シーンだけを評価する。推論と録画には既存の `evaluate.py` を使う。会社PCではリストtxtを追加または追記し、`tools/generate_experiment_results_html.py` で指定された既存HTMLを更新する。[会社PCの移植手順と評価件数](lppo_eight/README.md)
 
-配布用ZIPは移植元のルートで `python docs/other_participants/lppo_eight/pack.py --output lppo_eight.zip` を実行して作る。出力先には未使用のファイル名を指定する。旧実験の `static_transfer/` は渡さない。
+| 依頼する作業 | 貼り付ける依頼文 | 移植元のルートで実行する配布用ZIPの作成コマンド |
+|---|---|---|
+| 会社PCで実装と軽量検証まで | [汎用版](lppo_eight/lppo_copilot_prompt.txt) | `python docs/other_participants/lppo_eight/pack.py --output lppo_eight.zip` |
+| 会社PCでA群6本の本学習まで | [会社PC用](lppo_eight/company_A.txt) | `python docs/other_participants/lppo_eight/pack.py --company-a --output lppo_company_A.zip` |
+| QUADSTELLARでA群6本を本学習 | [QUADSTELLAR用](lppo_eight/QUADSTELLAR_A.txt) | Gitから取得するためZIPは不要 |
+
+会社PC向けの各ZIPには、選んだ依頼文だけが `lppo_eight/lppo_copilot_prompt.txt` として入る。出力先は未使用のファイル名にする。旧実験の `static_transfer/` は渡さない。
 
 2026年12月9日時点のまとめである。目的は、MetaDriveで障害物をよけられる自車をPPOで学習することだ。進め方は2つあり、自宅PCでは両方を続ける。
 

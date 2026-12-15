@@ -1,4 +1,4 @@
-"""Train one fresh author LPPO and evaluate its saved checkpoints on all eight scenes."""
+"""Train one fresh author LPPO and evaluate its saved checkpoints on its training scenes."""
 
 from __future__ import annotations
 
@@ -24,13 +24,12 @@ EVAL_EVERY = 20_000
 EVAL_SEED = 0
 
 
-def _evaluate(model_path: Path, digest: str, record: bool) -> dict:
+def _evaluate(model_path: Path, digest: str, record: bool, scenes: tuple[str, ...]) -> dict:
     """Run the standard CLI in the evaluation process, keeping MetaDrive and RNGs separate."""
     import evaluate
-    from .lppo_scenes import SCENES
 
     accepted, gif_status = {}, {}
-    for scene in SCENES:
+    for scene in scenes:
         directory = model_path.parent / scene
         code = evaluate.main([
             "--lppo-scene", scene, "--model", str(model_path), "--lppo-output-dir", str(directory),
@@ -60,7 +59,12 @@ def _checkpoint(root: Path, model, evaluator, *, final: bool, record: bool) -> d
     path = directory / "model.zip"
     model.save(path)
     digest = _sha256_file(path)
-    evaluation = evaluator.submit(_evaluate, path, digest, record).result()
+    scenes = tuple(model.training_context["training_scenes"])
+    evaluation = evaluator.submit(_evaluate, path, digest, record, scenes).result()
+    expected = set(scenes)
+    if (not expected or evaluation["acceptance_passed"].keys() != expected
+            or evaluation["gif_status"].keys() != expected):
+        raise RuntimeError(f"Expected evaluation and recording results for exactly {scenes}")
     if _sha256_file(path) != digest:
         raise RuntimeError("Model changed during evaluation")
     if final:
@@ -76,6 +80,7 @@ def _config(model, every: int, record_final: bool) -> dict:
     from train import _runtime_versions, _sha256_file
     from . import lppo_metrics, lppo_scenes
 
+    scenes = model.training_context["training_scenes"]
     versions = _runtime_versions()
     # Distribution metadata can refer to stock SB3 while this process uses the source checkout.
     versions["installed_stable_baselines3"] = versions["stable_baselines3"]
@@ -88,11 +93,11 @@ def _config(model, every: int, record_final: bool) -> dict:
         **model.training_context, "algorithm": "LPPO", "lppo": lppo_author.describe(model),
         "runtime_versions": versions, "torch_threads": torch.get_num_threads(),
         "code_sha256": {str(path.relative_to(PROJECT_ROOT)): _sha256_file(path) for path in files},
-        "scene_specs": {scene: asdict(lppo_scenes.SCENE_SPECS[scene]) for scene in lppo_scenes.SCENES},
+        "scene_specs": {scene: asdict(lppo_scenes.SCENE_SPECS[scene]) for scene in scenes},
         "scene_selection": "At reset choose the fewest transitions, breaking ties in training_scenes order.",
         "horizon": lppo_scenes.HORIZON, "max_speed_kmh": lppo_scenes.MAX_SPEED_KMH,
         "evaluation": {
-            "scenes": list(lppo_scenes.SCENES), "every_steps": every, "after_update": True,
+            "scenes": scenes, "every_steps": every, "after_update": True,
             "seed": EVAL_SEED, "device": "cpu", "deterministic": True, "episodes_per_scene": 1,
             "entrypoint": "evaluate.py", "separate_process": True, "record_final": record_final,
         },
