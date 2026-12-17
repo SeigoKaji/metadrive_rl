@@ -1,5 +1,7 @@
 # 他の道路参加者の導入：現状と次の作業
 
+[著者版LPPOの合同学習結果と集計データ（4群24本・26,400走行）](lppo_eight/results/README.md)
+
 **著者版LPPOの8シーン実験（4群・計24本）**　各群の学習シーンだけを評価する。推論と録画には既存の `evaluate.py` を使う。会社PCではリストtxtを追加または追記し、`tools/generate_experiment_results_html.py` で指定された既存HTMLを更新する。[会社PCの移植手順と評価件数](lppo_eight/README.md)
 
 | 依頼する作業 | 貼り付ける依頼文 | 移植元のルートで実行する配布用ZIPの作成コマンド |
