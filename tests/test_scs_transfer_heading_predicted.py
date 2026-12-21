@@ -318,6 +318,50 @@ def test_round13_cli_preserves_profile_and_separates_output(tmp_path, monkeypatc
     assert (root / "input_profile.toml").read_bytes() == run_round13._profile(False, trial="D")
 
 
+@pytest.mark.parametrize("smoke", [False, True])
+@pytest.mark.parametrize("photo15_h1000", [False, True])
+def test_round13_photo15_cli(tmp_path, monkeypatch, smoke, photo15_h1000):
+    name = "round13_smoke" if smoke else "round13"
+    args = ["run_round13", "--direction", "X-L", "--heading-mode", "predicted", "--heading-weight", "0.05"]
+    if smoke:
+        args.append("--smoke")
+    expected = run_round13.profile_bytes("photo15", 0, smoke)
+    if photo15_h1000:
+        args.append("--photo15-h1000")
+        name += "_photo15_h1000"
+        expected = expected.replace(b"horizon = 500", b"horizon = 1000")
+    else:
+        expected = expected.replace(b"lateral_accel_reward_enabled = true", b"lateral_accel_reward_enabled = false")
+    root = tmp_path / f"{name}_heading_predicted" / "X-L"
+    runs, evaluations = [], []
+    monkeypatch.setattr(run_round13, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(os, "environ", os.environ.copy())
+    monkeypatch.setattr(sys, "argv", args)
+    monkeypatch.setattr(train.TrainingRun, "run", lambda self: runs.append(self))
+    monkeypatch.setattr(run_round13, "_evaluate_final", lambda *a, **kw: evaluations.append(kw))
+    with use_profile(root / "input_profile.toml"):
+        run_round13.main()
+        assert environment.base_selection().profile.train_env_config["horizon"] == (1000 if photo15_h1000 else 500)
+    run, = runs
+    evaluation, = evaluations
+    assert (root / "input_profile.toml").read_bytes() == expected
+    assert run.lookahead_config["lateral_accel_reward_enabled"] is evaluation["photo15_h1000"] is photo15_h1000
+    assert run.heading_mode == evaluation["heading_mode"] == "predicted"
+    assert run.heading_weight == evaluation["heading_weight"] == 0.05
+    assert (run.n_envs, run.n_steps, run.requested) == (4, 16 if smoke else 4096, 128 if smoke else 600_000)
+
+
+def test_round13_photo15_rejects_cpu_trial(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", [
+        "run_round13", "--direction", "X-L", "--trial", "D", "--photo15-h1000",
+        "--output-root", str(tmp_path), "--phase", "evaluate",
+    ])
+    with pytest.raises(SystemExit) as error:
+        run_round13.main()
+    assert error.value.code == 2
+    assert "not allowed with argument --trial" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("flags, mode, weight", [
     ([], "off", 0.0),
     (["--heading-reward-enabled"], "current", 0.0),

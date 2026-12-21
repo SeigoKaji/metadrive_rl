@@ -168,34 +168,45 @@
     </div>
     <section class="latest" aria-labelledby="latest-title">
       <div class="lead">
-        <div class="meta"><span class="stage">最新の評価 · 第10・11回</span><time class="date" datetime="2026-12-07">2026年12月7日</time></div>
-        <p class="label">到着報酬オフ · 60万ステップ</p>
-        <h2 id="latest-title">予測ペナルティを弱めた2条件で、指定車線を保った進入が増加</h2>
-        <p class="context">5秒先の1点版では重みを0.6から0.02に、1〜5秒先の5点版では0.6から0.05に下げて比べました。</p>
-        <p class="context">全380走で、指定車線を保った通過と指定車線でのゴールは各0件でした。</p>
+        <div class="meta"><span class="stage">最新の評価 · 第13回</span><time class="date" datetime="2026-12-22">2026年12月22日</time></div>
+        <p class="label">先読み向き報酬 · 学習量は各方向606,208遷移</p>
+        <h2 id="latest-title">右折も左折も、交差点に入る前に時間切れ</h2>
+        <p class="context">1〜5秒先の5点で位置と向きを予測し、経路とのずれに応じて減点しました。右折用と左折用の方策を別々に学習しました。</p>
+        <p class="context">評価では両方向とも、全1,000ステップでアクセルを踏まずにブレーキをかけ続けました。交差点の通過とゴール到達は、いずれも2走行中0件でした。</p>
         <div class="sources">
-          <a href="round11_report.html">全20モデルの比較結果と走行GIF</a>
+          <a href="#round13">第13回の学習条件</a>
           <a href="MetaDrive_4手法比較_改善施策と実験履歴.html">報酬の比較表</a>
         </div>
       </div>
       <section class="comparison">
-        <h3>先読みと重みごとの走行結果</h3>
-        <p class="definition">各条件で、試験A・D、右折・左折の4モデルを19時点ずつ評価しました。</p>
+        <h3>最終モデルの走行結果</h3>
+        <p class="definition">学習時と同じ地図で、各モデルを決定論的に1回ずつ評価しました。初速は0 km/hです。</p>
         <table class="chart">
-          <thead><tr><th scope="col">先読み・重み</th><th scope="col">指定車線を保って進入</th><th scope="col">停止したまま時間切れ</th></tr></thead>
+          <thead><tr><th scope="col">指標</th><th scope="col">右折 X-R</th><th scope="col">左折 X-L</th></tr></thead>
           <tbody>
-            <tr><th scope="row">1秒先の1点・0.6（標準）</th><td>20/76</td><td>51/76</td></tr>
-            <tr><th scope="row">5秒先の1点・0.6</th><td>0/76</td><td>76/76</td></tr>
-            <tr><th scope="row">5秒先の1点・0.02</th><td>9/76</td><td>47/76</td></tr>
-            <tr><th scope="row">1〜5秒先の5点・0.6</th><td>0/76</td><td>76/76</td></tr>
-            <tr><th scope="row">1〜5秒先の5点・0.05</th><td>22/76</td><td>39/76</td></tr>
+            <tr><th scope="row">地図seed</th><td>0</td><td>5</td></tr>
+            <tr><th scope="row">初期位置からの最大距離</th><td>2.7 cm</td><td>6.4 cm</td></tr>
+            <tr><th scope="row">最高速度</th><td>0.43 km/h</td><td>0.82 km/h</td></tr>
+            <tr><th scope="row">指定車線からの離脱</th><td>なし</td><td>なし</td></tr>
+            <tr><th scope="row">終了理由</th><td>時間切れ（100秒）</td><td>時間切れ（100秒）</td></tr>
           </tbody>
         </table>
       </section>
     </section>
     <section class="history" id="history" aria-labelledby="history-title">
-      <div class="section-heading"><h2 id="history-title">実験履歴</h2><span class="count">15 件</span></div>
+      <div class="section-heading"><h2 id="history-title">実験履歴</h2><span class="count">16 件</span></div>
       <div class="records">
+        <div class="history-row" id="round13">
+          <div class="record-meta">
+            <span class="round-label">第13回</span>
+            <time datetime="2026-12-22">2026年12月22日</time>
+          </div>
+          <h3>先読み向き報酬と横加速度ペナルティを併用</h3>
+          <div class="record-result">
+            <p>固定経路点は15点、向き報酬の重みは0.05、PPOのseedは0です。各方向で60万遷移を要求し、4環境 × 4,096ステップのロールアウトを37回完了しました。最終モデルはいずれも初期位置の近くで時間切れになりました。</p>
+          </div>
+          <div class="sources"><a href="experiment-index.md#追加実験試行">実験索引 E007</a></div>
+        </div>
         <div class="history-row" id="round11">
           <div class="record-meta">
             <span class="round-label">第10・11回</span>
@@ -204,6 +215,23 @@
           <h3>到着報酬を無効にして先読みと重みを比較</h3>
           <div class="record-result">
             <p>1〜5秒先の5点版で重みを0.05にすると、指定車線を保った進入は0/76から22/76走に増え、停止時間切れは76/76から39/76走に減りました。全380走で指定車線を保った通過と指定車線でのゴールは各0件でした。</p>
+            <details class="previous-chart">
+              <summary>第10・11回の先読みと重みの比較（60万ステップ）</summary>
+              <section class="comparison">
+                <h3>先読みと重みごとの走行結果</h3>
+                <p class="definition">各条件で、試験A・D、右折・左折の4モデルを19時点ずつ評価しました。</p>
+                <table class="chart">
+                  <thead><tr><th scope="col">先読み・重み</th><th scope="col">指定車線を保って進入</th><th scope="col">停止したまま時間切れ</th></tr></thead>
+                  <tbody>
+                    <tr><th scope="row">1秒先の1点・0.6（標準）</th><td>20/76</td><td>51/76</td></tr>
+                    <tr><th scope="row">5秒先の1点・0.6</th><td>0/76</td><td>76/76</td></tr>
+                    <tr><th scope="row">5秒先の1点・0.02</th><td>9/76</td><td>47/76</td></tr>
+                    <tr><th scope="row">1〜5秒先の5点・0.6</th><td>0/76</td><td>76/76</td></tr>
+                    <tr><th scope="row">1〜5秒先の5点・0.05</th><td>22/76</td><td>39/76</td></tr>
+                  </tbody>
+                </table>
+              </section>
+            </details>
           </div>
           <div class="sources"><a href="round11_report.html">比較結果と走行GIF</a></div>
         </div>

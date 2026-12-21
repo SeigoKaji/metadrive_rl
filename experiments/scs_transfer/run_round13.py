@@ -36,7 +36,7 @@ def _profile(
     smoke: bool, speed_weight: float = DEFAULT_SPEED_WEIGHT, *,
     trial: str | None = None, prediction_weight: float = PLAN.prediction_weight,
     start_lane_center_coef: float = DEFAULT_START_LANE_CENTER_COEF,
-    rl_seed: int = RL_SEED,
+    rl_seed: int = RL_SEED, photo15_h1000: bool = False,
 ) -> bytes:
     source = profile_bytes(BASE_ARM, rl_seed, smoke)
     if trial is not None:
@@ -50,7 +50,13 @@ def _profile(
     enabled = b"\nlateral_accel_reward_enabled = true\n"
     if source.count(enabled) != 1:
         raise ValueError("Expected one lateral acceleration reward switch in the Round 12 profile")
-    profile = source.replace(enabled, b"\nlateral_accel_reward_enabled = false\n")
+    if photo15_h1000:
+        horizon = b"\nhorizon = 500\n"
+        if source.count(horizon) != 1:
+            raise ValueError("Expected one 500-step horizon in the Round 12 profile")
+        profile = source.replace(horizon, b"\nhorizon = 1000\n")
+    else:
+        profile = source.replace(enabled, b"\nlateral_accel_reward_enabled = false\n")
     if prediction_weight != PLAN.prediction_weight:
         default = f"\nprediction_reward_weight = {PLAN.prediction_weight}\n".encode("ascii")
         if profile.count(default) != 1:
@@ -75,7 +81,7 @@ def _check_config(
     trial: str | None = None, prediction_weight: float = PLAN.prediction_weight,
     heading_mode: str = "current", heading_weight: float = PLAN.heading_weight,
     start_lane_center_coef: float = DEFAULT_START_LANE_CENTER_COEF,
-    rl_seed: int = RL_SEED,
+    rl_seed: int = RL_SEED, photo15_h1000: bool = False,
 ) -> None:
     from .environment import base_selection
 
@@ -108,7 +114,8 @@ def _check_config(
     if (
         environment["source"]["sha256"] != selection.source_sha256
         or lookahead != selection.profile.lookahead_config
-        or lookahead["lateral_accel_reward_enabled"]
+        or lookahead["lateral_accel_reward_enabled"] is not photo15_h1000
+        or environment["host"]["horizon"] != (1000 if photo15_h1000 else 500)
         or lookahead["prediction_reward_enabled"] is not True
         or lookahead["prediction_reward_weight"] != prediction_weight
         or tuple(lookahead["lookahead_times_s"]) != PLAN.prediction_horizons_s
@@ -132,7 +139,7 @@ def _train(
     prediction_weight: float = PLAN.prediction_weight,
     heading_mode: str = "current", heading_weight: float = PLAN.heading_weight,
     start_lane_center_coef: float = DEFAULT_START_LANE_CENTER_COEF,
-    rl_seed: int = RL_SEED,
+    rl_seed: int = RL_SEED, photo15_h1000: bool = False,
 ) -> None:
     import torch
 
@@ -163,7 +170,7 @@ def _train(
             _check_config(
                 config, direction, smoke, speed_weight, trial=trial, prediction_weight=prediction_weight,
                 heading_mode=heading_mode, heading_weight=heading_weight,
-                start_lane_center_coef=start_lane_center_coef, rl_seed=rl_seed,
+                start_lane_center_coef=start_lane_center_coef, rl_seed=rl_seed, photo15_h1000=photo15_h1000,
             )
             return config
 
@@ -201,7 +208,7 @@ def _evaluate_final(
     prediction_weight: float = PLAN.prediction_weight,
     heading_mode: str = "current", heading_weight: float = PLAN.heading_weight,
     start_lane_center_coef: float = DEFAULT_START_LANE_CENTER_COEF,
-    rl_seed: int = RL_SEED,
+    rl_seed: int = RL_SEED, photo15_h1000: bool = False,
 ) -> None:
     import torch
     from stable_baselines3.common.utils import set_random_seed
@@ -222,7 +229,7 @@ def _evaluate_final(
     _check_config(
         config, direction, smoke, speed_weight, trial=trial, prediction_weight=prediction_weight,
         heading_mode=heading_mode, heading_weight=heading_weight,
-        start_lane_center_coef=start_lane_center_coef, rl_seed=rl_seed,
+        start_lane_center_coef=start_lane_center_coef, rl_seed=rl_seed, photo15_h1000=photo15_h1000,
     )
     summary = _read_json(directory / "training_summary.json")
     checkpoints = ARMS[TRAINING_ARMS[trial]].checkpoints(smoke)
@@ -253,7 +260,10 @@ def main() -> None:
     parser.add_argument("--seed", type=int, choices=(0, 1, 2), default=RL_SEED,
                         help="PPO training seed (default: %(default)s)")
     parser.add_argument("--phase", choices=("all", "train", "evaluate"), default="all")
-    parser.add_argument("--trial", choices=("D",), help="Use the Round 6 trial D PPO settings on CPU")
+    recipe = parser.add_mutually_exclusive_group()
+    recipe.add_argument("--trial", choices=("D",), help="Use the Round 6 trial D PPO settings on CPU")
+    recipe.add_argument("--photo15-h1000", action="store_true",
+                        help="Keep the photo15 lateral acceleration penalty and set a 1000-step horizon")
     parser.add_argument("--speed-weight", type=float, default=DEFAULT_SPEED_WEIGHT,
                         help="Weight of the Roach speed reward (default: %(default)s)")
     parser.add_argument("--prediction-weight", type=float, default=PLAN.prediction_weight,
@@ -277,6 +287,8 @@ def main() -> None:
         parser.error("--start-lane-center-coef must be finite and non-negative")
 
     output_name = "round13_smoke" if args.smoke else "round13"
+    if args.photo15_h1000:
+        output_name += "_photo15_h1000"
     if args.trial is not None:
         output_name += f"_trial_{args.trial}"
     if args.speed_weight != DEFAULT_SPEED_WEIGHT:
@@ -300,7 +312,7 @@ def main() -> None:
     root.mkdir(parents=True, exist_ok=True)
     options = dict(
         speed_weight=args.speed_weight, trial=args.trial, prediction_weight=args.prediction_weight,
-        start_lane_center_coef=args.start_lane_center_coef, rl_seed=args.seed,
+        start_lane_center_coef=args.start_lane_center_coef, rl_seed=args.seed, photo15_h1000=args.photo15_h1000,
     )
     with (root / ".run.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
