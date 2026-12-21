@@ -164,6 +164,8 @@ def _train(root: Path, model_id: str, *, smoke: bool, continuation_seed: int | N
     from .train import ROUND8_CONDITIONS, Round6PPO, TrainingRun
 
     class ExtensionRun(TrainingRun):
+        _inherited_rollouts = len(CHECKPOINTS)
+
         def __init__(self):
             requested = EXTENSION_STEPS[0] if smoke else REQUESTED_TIMESTEPS
             if continuation_seed is not None:

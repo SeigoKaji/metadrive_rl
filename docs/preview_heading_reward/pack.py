@@ -14,6 +14,7 @@ SOURCES = (
     "experiments/scs_transfer/run_round13.py",
     "experiments/scs_transfer/train.py",
     "experiments/scs_transfer/evaluate.py",
+    "experiments/scs_transfer/from_rest_extension.py",
     "lookahead_learning/prediction.py",
     # Existing profile, state and route APIs used by the implementation.
     "experiments/scs_transfer/round12_followup_train.py",

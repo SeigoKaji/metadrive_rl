@@ -378,6 +378,9 @@ class Round6PPO(RecordedPPO):
 
 
 class TrainingRun:
+    # A continuation can start with separately verified rollouts from its source run.
+    _inherited_rollouts = 0
+
     def __init__(
         self, condition: Condition, root: Path, resume: bool, smoke: bool,
         trial: str | None = None, hidden_width: int | None = None,
@@ -788,7 +791,7 @@ class TrainingRun:
             self.checkpoints.mkdir(exist_ok=True)
             self._read_history()
             if self.history:
-                if config is None:
+                if config is None and len(self.history) != self._inherited_rollouts:
                     raise ValueError(
                         f"Cannot verify the original reward settings. Restore {self.config_path} before resuming."
                     )

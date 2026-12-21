@@ -11,7 +11,7 @@ from zipfile import ZipFile
 import numpy as np
 import pytest
 
-from experiments.scs_transfer import environment, run_round13, train
+from experiments.scs_transfer import environment, from_rest_extension, run_round13, train
 from experiments.scs_transfer.evaluate import Case
 from experiments.scs_transfer.round12_preflight import OPTIONS, use_profile
 from project_paths import PROJECT_ROOT
@@ -221,6 +221,17 @@ def test_predicted_round_trip_and_resume_guards(tmp_path):
             case.make_env()
 
 
+def _write_checkpoint(directory, step):
+    checkpoint = directory / f"{step:08d}.zip"
+    with ZipFile(checkpoint, "w") as archive:
+        archive.writestr("data", json.dumps({"num_timesteps": step}))
+    checkpoint.with_suffix(".json").write_text(json.dumps({
+        "update": {"stage_timesteps": step, "elapsed_seconds": 1.0},
+        "model_sha256": train._sha256_file(checkpoint),
+    }), encoding="utf-8")
+    return checkpoint
+
+
 @pytest.mark.parametrize("saved", ["empty", "checkpoint_only", "legacy"])
 def test_resume_requires_effective_config_only_with_history(tmp_path, monkeypatch, saved):
     condition = train.ROUND8_CONDITIONS["X-R"]
@@ -230,13 +241,7 @@ def test_resume_requires_effective_config_only_with_history(tmp_path, monkeypatc
     monkeypatch.setattr(run, "_learn", lambda source: calls.append(source))
     if saved != "empty":
         run.checkpoints.mkdir(parents=True)
-        checkpoint = run.checkpoints / f"{run.rollout_size:08d}.zip"
-        with ZipFile(checkpoint, "w") as archive:
-            archive.writestr("data", "{}")
-        checkpoint.with_suffix(".json").write_text(json.dumps({
-            "update": {"stage_timesteps": run.rollout_size, "elapsed_seconds": 1.0},
-            "model_sha256": train._sha256_file(checkpoint),
-        }), encoding="utf-8")
+        _write_checkpoint(run.checkpoints, run.rollout_size)
     if saved == "checkpoint_only":
         with pytest.raises(ValueError, match=r"Restore .*effective_config\.json"):
             run.run()
@@ -248,6 +253,41 @@ def test_resume_requires_effective_config_only_with_history(tmp_path, monkeypatc
         run.config_path.write_text(json.dumps({"environment": description, "ppo": {}}), encoding="utf-8")
     run.run()
     assert calls == [None] and run.summary_path.exists()
+
+
+@pytest.mark.parametrize("has_extension", [False, True])
+def test_round8_extension_requires_config_only_for_its_own_rollouts(tmp_path, monkeypatch, has_extension):
+    source = tmp_path / "round8"
+    baseline = source / "X-R"
+    (baseline / "checkpoints").mkdir(parents=True)
+    root = tmp_path / "extension"
+    root.mkdir()
+    profile = root / "input_profile.toml"
+    profile.write_bytes(run_round13.profile_bytes("base5", 0, False))
+    calls = []
+    monkeypatch.setattr(train.TrainingRun, "_learn", lambda self, source: calls.append(len(self.history)))
+    with use_profile(profile):
+        for step in from_rest_extension.CHECKPOINTS:
+            last = _write_checkpoint(baseline / "checkpoints", step)
+        (baseline / "final.zip").write_bytes(last.read_bytes())
+        (baseline / "training_summary.json").write_text(json.dumps({
+            "id": "X-R", "trial": "D", "status": "success", "smoke": False,
+            "speed_kmh": 30, "map_seeds": [0], "actual_stage_timesteps": from_rest_extension.BASELINE_STEPS,
+            "checkpoints": from_rest_extension.CHECKPOINTS, "model_sha256": train._sha256_file(last),
+        }), encoding="utf-8")
+        (baseline / "effective_config.json").write_text(json.dumps({
+            "environment": environment.env_description("X", (0,), 30), "trial": "D",
+            "ppo": {"rl_seed": 0, "net_arch": {"pi": [256, 256], "vf": [256, 256]}},
+        }), encoding="utf-8")
+        from_rest_extension._prepare(source, root, "X-R", profile)
+        if has_extension:
+            _write_checkpoint(root / "X-R/checkpoints", from_rest_extension.EXTENSION_STEPS[0])
+            with pytest.raises(ValueError, match=r"Restore .*effective_config\.json"):
+                from_rest_extension._train(root, "X-R", smoke=True)
+            assert not calls and not (root / "X-R/training_summary.json").exists()
+        else:
+            from_rest_extension._train(root, "X-R", smoke=True)
+            assert calls == [len(from_rest_extension.CHECKPOINTS)]
 
 
 @pytest.mark.parametrize("args, mode, weight, suffix", [
