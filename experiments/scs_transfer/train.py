@@ -36,6 +36,8 @@ from .environment import (
     SPEED_REWARD_REFERENCE_KMH, base_selection, env_description, make_env,
 )
 from .geometry import STRAIGHT_MAPS
+from .heading import HEADING_MODES, heading_reward_config, resolve_heading_mode
+from .round12_heading_calibration import HEADING_WEIGHT
 
 
 DEFAULT_OUTPUT = Path("outputs/scs_transfer")
@@ -97,6 +99,7 @@ def _read_speed_compatible_config(
     arrival_reward_enabled: bool | None = True,
     arrival_reward_mode: str | None = None,
     heading_reward_enabled: bool = False,
+    heading_mode: str | None = None,
     heading_weight: float = 0.0,
     start_lane_center_coef: float = 0.0,
 ) -> dict:
@@ -135,8 +138,8 @@ def _read_speed_compatible_config(
             or (arrival_reward_enabled is not None
                 and environment.get("arrival_reward_enabled", True) is not arrival_reward_enabled)):
         raise ValueError(f"Arrival reward mode differs in {path}. Use a new --output-root.")
-    expected_heading = {"enabled": True, "weight": heading_weight} if heading_reward_enabled else None
-    if environment.get("heading_reward") != expected_heading:
+    heading_mode = resolve_heading_mode(heading_mode, heading_reward_enabled, heading_weight)
+    if environment.get("heading_reward") != heading_reward_config(heading_mode, heading_weight):
         raise ValueError(f"Heading reward differs in {path}. Use a new --output-root.")
     if environment["host"].get("start_lane_center_coef", 0.0) != start_lane_center_coef:
         raise ValueError(f"Start-lane center reward differs in {path}. Use a new --output-root.")
@@ -192,6 +195,7 @@ def _training_env(
     arrival_reward_enabled: bool = True,
     arrival_reward_mode: str | None = None,
     heading_reward_enabled: bool = False,
+    heading_mode: str | None = None,
     heading_weight: float = 0.0,
     start_lane_center_coef: float = 0.0,
     participant_scene: str | None = None,
@@ -208,6 +212,7 @@ def _training_env(
         arrival_reward_enabled=arrival_reward_enabled,
         arrival_reward_mode=arrival_reward_mode,
         heading_reward_enabled=heading_reward_enabled,
+        heading_mode=heading_mode,
         heading_weight=heading_weight,
         start_lane_center_coef=start_lane_center_coef,
         participant_scene=participant_scene,
@@ -385,6 +390,7 @@ class TrainingRun:
         arrival_reward_enabled: bool = True,
         arrival_reward_mode: str | None = None,
         heading_reward_enabled: bool = False,
+        heading_mode: str | None = None,
         heading_weight: float = 0.0,
         start_lane_center_coef: float = 0.0,
         expected_prediction_reward_weight: float = 0.6,
@@ -411,7 +417,8 @@ class TrainingRun:
         self.use_lateral_reward = use_lateral_reward
         self.arrival_reward_enabled = arrival_reward_enabled
         self.arrival_reward_mode = arrival_reward_mode
-        self.heading_reward_enabled = heading_reward_enabled
+        self.heading_mode = resolve_heading_mode(heading_mode, heading_reward_enabled, heading_weight)
+        self.heading_reward_enabled = self.heading_mode != "off"
         self.heading_weight = heading_weight
         self.start_lane_center_coef = start_lane_center_coef
         self.participant_scene = participant_scene
@@ -620,7 +627,7 @@ class TrainingRun:
                                       use_lateral_reward=self.use_lateral_reward,
                                       arrival_reward_enabled=self.arrival_reward_enabled,
                                       arrival_reward_mode=self.arrival_reward_mode,
-                                      heading_reward_enabled=self.heading_reward_enabled,
+                                      heading_mode=self.heading_mode,
                                       heading_weight=self.heading_weight,
                                       start_lane_center_coef=self.start_lane_center_coef)
         self.source_model_sha256 = _sha256_file(source)
@@ -740,7 +747,7 @@ class TrainingRun:
                                                        use_lateral_reward=self.use_lateral_reward,
                                                        arrival_reward_enabled=self.arrival_reward_enabled,
                                                        arrival_reward_mode=self.arrival_reward_mode,
-                                                       heading_reward_enabled=self.heading_reward_enabled,
+                                                       heading_mode=self.heading_mode,
                                                        heading_weight=self.heading_weight,
                                                        start_lane_center_coef=self.start_lane_center_coef)
             else:
@@ -754,7 +761,7 @@ class TrainingRun:
                                                   use_lateral_reward=self.use_lateral_reward,
                                                   arrival_reward_enabled=self.arrival_reward_enabled,
                                                   arrival_reward_mode=self.arrival_reward_mode,
-                                                  heading_reward_enabled=self.heading_reward_enabled,
+                                                  heading_mode=self.heading_mode,
                                                   heading_weight=self.heading_weight,
                                                   start_lane_center_coef=self.start_lane_center_coef)
             if not self.resume and any(path.name != ".training.lock" for path in self.run_dir.iterdir()):
@@ -803,7 +810,7 @@ class TrainingRun:
             use_lateral_reward=self.use_lateral_reward,
             arrival_reward_enabled=self.arrival_reward_enabled,
             arrival_reward_mode=self.arrival_reward_mode,
-            heading_reward_enabled=self.heading_reward_enabled,
+            heading_mode=self.heading_mode,
             heading_weight=self.heading_weight,
             start_lane_center_coef=self.start_lane_center_coef,
             participant_scene=self.participant_scene,
@@ -825,7 +832,7 @@ class TrainingRun:
                 use_lateral_reward=self.use_lateral_reward,
                 arrival_reward_enabled=self.arrival_reward_enabled,
                 arrival_reward_mode=self.arrival_reward_mode,
-                heading_reward_enabled=self.heading_reward_enabled,
+                heading_mode=self.heading_mode,
                 heading_weight=self.heading_weight,
                 start_lane_center_coef=self.start_lane_center_coef,
                 participant_scene=self.participant_scene,
@@ -900,15 +907,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--resume", action="store_true", help="Continue from the last fully updated checkpoint")
     parser.add_argument("--smoke", action="store_true",
                         help="Run one 512-step rollout, or two 8-step rollouts with --trial")
-    parser.add_argument("--heading-reward-enabled", action="store_true", help="Use the fixed-route heading reward")
-    parser.add_argument("--heading-weight", type=float, default=0.0, help="Heading reward weight in points per radian")
+    heading = parser.add_mutually_exclusive_group()
+    heading.add_argument("--heading-reward-enabled", action="store_true", help="Legacy current-position heading reward")
+    heading.add_argument("--heading-mode", choices=HEADING_MODES, help="Fixed-route heading reward (default: off)")
+    parser.add_argument("--heading-weight", type=float,
+                        help=f"Points per radian (default: {HEADING_WEIGHT} with --heading-mode, otherwise 0)")
     parser.add_argument("--speed-reward-mode", choices=SPEED_REWARD_MODES, help="Select the speed reward formula")
     parser.add_argument("--speed-reward-lambda-over", type=float, default=0.0,
                         help="Extra penalty multiplier for excess speed in roach_asymmetric mode")
     args = parser.parse_args(argv)
     if args.hidden_width is not None and args.hidden_width <= 0:
         parser.error("--hidden-width must be positive")
-    custom_run = (args.smoke or args.trial is not None or args.hidden_width is not None or args.heading_reward_enabled
+    if args.heading_weight is None:
+        args.heading_weight = HEADING_WEIGHT if args.heading_mode is not None else 0.0
+    if not math.isfinite(args.heading_weight) or args.heading_weight < 0.0:
+        parser.error("--heading-weight must be finite and non-negative")
+    mode = resolve_heading_mode(args.heading_mode, args.heading_reward_enabled, args.heading_weight)
+    custom_run = (args.smoke or args.trial is not None or args.hidden_width is not None or mode != "off"
                   or args.speed_reward_mode is not None or args.speed_reward_lambda_over != 0.0)
     if custom_run and args.output_root.resolve() == DEFAULT_OUTPUT.resolve():
         parser.error("Custom training settings require a separate --output-root")
@@ -924,7 +939,7 @@ def main(argv: list[str] | None = None) -> int:
     for condition_id in dict.fromkeys(requested_ids):
         try:
             TrainingRun(conditions[condition_id], args.output_root, args.resume, args.smoke,
-                        args.trial, args.hidden_width, heading_reward_enabled=args.heading_reward_enabled,
+                        args.trial, args.hidden_width, heading_mode=mode,
                         heading_weight=args.heading_weight, speed_reward_mode=args.speed_reward_mode,
                         speed_reward_lambda_over=args.speed_reward_lambda_over).run()
         except KeyboardInterrupt:

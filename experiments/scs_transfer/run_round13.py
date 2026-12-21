@@ -11,6 +11,7 @@ from pathlib import Path
 
 from project_paths import OUTPUT_DIR
 
+from .heading import HEADING_MODES, heading_reward_config
 from .round12_followup_train import ARMS, HIDDEN_WIDTH, profile_bytes
 from .round8_settings import MAP_SEEDS, REQUESTED_TIMESTEPS
 from .run_round9 import SPAWN_SPEED_KMH, TARGET_LANES, _freeze_profile
@@ -22,6 +23,13 @@ DEFAULT_SPEED_WEIGHT = 0.1
 DEFAULT_START_LANE_CENTER_COEF = 0.0
 PLAN = replace(ARMS[BASE_ARM], speed_reward_mode="roach_asymmetric", speed_reward_lambda_over=0.5)
 TRAINING_ARMS = {None: BASE_ARM, "D": "base5"}
+
+
+def _environment_options(heading_mode: str, heading_weight: float) -> dict:
+    return {
+        **PLAN.environment_options,
+        "heading_mode": heading_mode, "heading_reward_enabled": heading_mode != "off", "heading_weight": heading_weight,
+    }
 
 
 def _profile(
@@ -65,6 +73,7 @@ def _profile(
 def _check_config(
     config: dict, direction: str, smoke: bool, speed_weight: float = DEFAULT_SPEED_WEIGHT, *,
     trial: str | None = None, prediction_weight: float = PLAN.prediction_weight,
+    heading_mode: str = "current", heading_weight: float = PLAN.heading_weight,
     start_lane_center_coef: float = DEFAULT_START_LANE_CENTER_COEF,
     rl_seed: int = RL_SEED,
 ) -> None:
@@ -112,7 +121,7 @@ def _check_config(
         or environment["host"]["start_lane_center_coef"] != start_lane_center_coef
         or environment["host"]["start_lane_wrong_coef"] != 0.0
         or environment["host"]["use_lateral_reward"]
-        or environment["heading_reward"] != {"enabled": True, "weight": PLAN.heading_weight}
+        or environment.get("heading_reward") != heading_reward_config(heading_mode, heading_weight)
     ):
         raise ValueError(f"{direction}: effective environment differs from the Round 13 plan")
 
@@ -121,6 +130,7 @@ def _train(
     root: Path, direction: str, smoke: bool, resume: bool, *,
     speed_weight: float = DEFAULT_SPEED_WEIGHT, trial: str | None = None,
     prediction_weight: float = PLAN.prediction_weight,
+    heading_mode: str = "current", heading_weight: float = PLAN.heading_weight,
     start_lane_center_coef: float = DEFAULT_START_LANE_CENTER_COEF,
     rl_seed: int = RL_SEED,
 ) -> None:
@@ -152,6 +162,7 @@ def _train(
             config["ppo"]["ppo_seed_argument"] = model.seed
             _check_config(
                 config, direction, smoke, speed_weight, trial=trial, prediction_weight=prediction_weight,
+                heading_mode=heading_mode, heading_weight=heading_weight,
                 start_lane_center_coef=start_lane_center_coef, rl_seed=rl_seed,
             )
             return config
@@ -175,7 +186,7 @@ def _train(
     condition = replace(ROUND8_CONDITIONS[direction], speed_kmh=SPAWN_SPEED_KMH)
     run = Round13Run(condition, root / "roach", resume, smoke, trial=trial, hidden_width=HIDDEN_WIDTH,
                      expected_prediction_reward_weight=prediction_weight, start_lane_center_coef=start_lane_center_coef,
-                     **PLAN.environment_options)
+                     **_environment_options(heading_mode, heading_weight))
     if smoke and trial is None:
         run.n_steps = training_plan.smoke_n_steps
         run.ppo_kwargs["n_steps"] = run.n_steps
@@ -188,6 +199,7 @@ def _train(
 def _evaluate_final(
     root: Path, direction: str, smoke: bool, *, speed_weight: float = DEFAULT_SPEED_WEIGHT, trial: str | None = None,
     prediction_weight: float = PLAN.prediction_weight,
+    heading_mode: str = "current", heading_weight: float = PLAN.heading_weight,
     start_lane_center_coef: float = DEFAULT_START_LANE_CENTER_COEF,
     rl_seed: int = RL_SEED,
 ) -> None:
@@ -209,6 +221,7 @@ def _evaluate_final(
     config = _read_json(directory / "effective_config.json")
     _check_config(
         config, direction, smoke, speed_weight, trial=trial, prediction_weight=prediction_weight,
+        heading_mode=heading_mode, heading_weight=heading_weight,
         start_lane_center_coef=start_lane_center_coef, rl_seed=rl_seed,
     )
     summary = _read_json(directory / "training_summary.json")
@@ -217,7 +230,7 @@ def _evaluate_final(
         raise ValueError(f"{directory}: expected completed Round 13 training")
     map_seed = MAP_SEEDS[direction]
     runtime = env_description("X", (map_seed,), SPAWN_SPEED_KMH, start_lane_center_coef=start_lane_center_coef,
-                              **PLAN.environment_options)
+                              **_environment_options(heading_mode, heading_weight))
     if runtime != config["environment"]:
         raise ValueError(f"{directory}: evaluation environment differs from the saved training environment")
     case = Round13Case(
@@ -245,6 +258,10 @@ def main() -> None:
                         help="Weight of the Roach speed reward (default: %(default)s)")
     parser.add_argument("--prediction-weight", type=float, default=PLAN.prediction_weight,
                         help="Weight of the prediction reward (default: %(default)s)")
+    parser.add_argument("--heading-mode", choices=HEADING_MODES, default="current",
+                        help="Fixed-route heading reward (default: %(default)s)")
+    parser.add_argument("--heading-weight", type=float, default=PLAN.heading_weight,
+                        help="Heading reward weight in points per radian (default: %(default)s)")
     parser.add_argument("--start-lane-center-coef", type=float, default=DEFAULT_START_LANE_CENTER_COEF,
                         help="Coefficient of the start-lane centering penalty (default: %(default)s)")
     parser.add_argument("--smoke", action="store_true", help="Train two short rollouts")
@@ -254,6 +271,8 @@ def main() -> None:
         parser.error("--speed-weight must be finite and non-negative")
     if not math.isfinite(args.prediction_weight) or args.prediction_weight < 0.0:
         parser.error("--prediction-weight must be finite and non-negative")
+    if not math.isfinite(args.heading_weight) or args.heading_weight < 0.0:
+        parser.error("--heading-weight must be finite and non-negative")
     if not math.isfinite(args.start_lane_center_coef) or args.start_lane_center_coef < 0.0:
         parser.error("--start-lane-center-coef must be finite and non-negative")
 
@@ -264,6 +283,10 @@ def main() -> None:
         output_name += f"_speed_weight_{args.speed_weight}"
     if args.prediction_weight != PLAN.prediction_weight:
         output_name += f"_prediction_weight_{args.prediction_weight}"
+    if args.heading_mode != "current":
+        output_name += f"_heading_{args.heading_mode}"
+    if args.heading_mode != "off" and args.heading_weight != PLAN.heading_weight:
+        output_name += f"_heading_weight_{args.heading_weight}"
     if args.start_lane_center_coef != DEFAULT_START_LANE_CENTER_COEF:
         output_name += f"_start_lane_center_coef_{args.start_lane_center_coef}"
     if args.seed != RL_SEED:
@@ -282,6 +305,7 @@ def main() -> None:
     with (root / ".run.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         profile = _freeze_profile(root, _profile(args.smoke, **options))
+        options.update(heading_mode=args.heading_mode, heading_weight=args.heading_weight)
         os.environ.update(
             SCS_TRANSFER_PROFILE=str(profile), OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1",
             MPLBACKEND="Agg", MPLCONFIGDIR=str(root / ".mplconfig"), SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy",

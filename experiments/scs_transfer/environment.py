@@ -26,6 +26,7 @@ from project_paths import PROJECT_ROOT
 from start_lane_env import StartLaneMetaDriveEnv, _lane_ordinal, start_lane_observation_values
 
 from .geometry import STRAIGHT_MAPS
+from .heading import heading_reward_config, predicted_heading_errors, resolve_heading_mode
 from .roach_speed import RoachSpeedProfile
 from .static_pedestrian import STATIC_PEDESTRIAN_CONFIG, StaticPedestrianManager
 
@@ -113,6 +114,8 @@ def _heading_reward_details(
     ego_heading_rad: float,
     weight: float,
     skip_reason: str | None,
+    *,
+    prediction_lookahead: Mapping | None = None,
 ) -> dict:
     details = {
         "reference_s_m": reference_s_m if reference_s_m is not None and math.isfinite(reference_s_m) else None,
@@ -123,12 +126,18 @@ def _heading_reward_details(
         "applied": False,
         "skip_reason": skip_reason,
     }
+    preview_reason = None
+    if prediction_lookahead is not None:
+        prediction = prediction_lookahead["prediction"]
+        preview_reason = prediction.get("preview_invalid_reason")
+        details.update(mode="predicted", motion_model=prediction["motion_model"],
+                       error_cap_rad=math.pi, mean_capped_error_rad=None, horizons=[])
     if skip_reason is not None:
         return details
     if not math.isfinite(ego_heading_rad):
         details["skip_reason"] = "nonfinite_ego_heading"
         return details
-    if reference_s_m is None:
+    if details["reference_s_m"] is None or preview_reason in ("ambiguous_projection", "projection_unavailable"):
         details["skip_reason"] = "invalid_projection"
         return details
     try:
@@ -139,10 +148,19 @@ def _heading_reward_details(
     except ValueError:
         details["skip_reason"] = "invalid_projection"
         return details
+    if not math.isfinite(heading_ref_rad):
+        details["skip_reason"] = "nonfinite_reference_heading"
+        return details
     heading_error_rad = angle_difference(ego_heading_rad, heading_ref_rad)
-    reward = -weight * abs(heading_error_rad)
+    error = abs(heading_error_rad)
+    if prediction_lookahead is not None:
+        details.update(predicted_heading_errors(
+            path, reference_s_m, heading_ref_rad, heading_error_rad, prediction_lookahead,
+        ))
+        error = details["mean_capped_error_rad"]
+    reward = -weight * error
     if not math.isfinite(reward):
-        raise HostContractError(f"heading reward is non-finite with weight {weight} and error {heading_error_rad}")
+        raise HostContractError(f"heading reward is non-finite with weight {weight} and error {error}")
     details.update(
         heading_ref_rad=heading_ref_rad,
         heading_error_rad=heading_error_rad,
@@ -423,11 +441,12 @@ class _ExperimentEnv(gym.Wrapper):
 
     def __init__(
         self, env, seeds: tuple[int, ...], rank: int, *, target_speed_observation: bool,
-        heading_reward_enabled: bool, heading_weight: float,
+        heading_reward_enabled: bool, heading_weight: float, heading_mode: str | None = None,
     ):
         super().__init__(env)
         self.target_speed_observation = target_speed_observation
-        self.heading_reward_enabled = heading_reward_enabled
+        self.heading_mode = resolve_heading_mode(heading_mode, heading_reward_enabled, heading_weight)
+        self.heading_reward_enabled = self.heading_mode != "off"
         self.heading_weight = heading_weight
         if target_speed_observation:
             space = env.observation_space
@@ -582,6 +601,7 @@ class _ExperimentEnv(gym.Wrapper):
                 avoidance_path or self.geometry.path,
                 tracking.s_proj if tracking is not None else measurement.route_s_m,
                 heading, self.heading_weight, skip_reason,
+                prediction_lookahead=lookahead if self.heading_mode == "predicted" else None,
             )
             terms["heading"] = heading_details["weighted_reward"]
             reward += terms["heading"]
@@ -632,6 +652,7 @@ def make_env(
     arrival_reward_enabled: bool = True,
     arrival_reward_mode: str | None = None,
     heading_reward_enabled: bool = False,
+    heading_mode: str | None = None,
     heading_weight: float = 0.0,
     start_lane_center_coef: float = 0.0,
     participant_scene: str | None = None,
@@ -660,11 +681,7 @@ def make_env(
         raise ValueError(f"unsupported arrival reward mode: {arrival_reward_mode}")
     if arrival_reward_mode == "metadrive" and not arrival_reward_enabled:
         raise ValueError("MetaDrive arrival rewards require arrival_reward_enabled=True")
-    if type(heading_reward_enabled) is not bool:
-        raise ValueError("heading_reward_enabled must be a boolean")
-    if (isinstance(heading_weight, bool) or not isinstance(heading_weight, Real)
-            or not math.isfinite(heading_weight) or heading_weight < 0.0):
-        raise ValueError(f"heading_weight must be non-negative and finite: {heading_weight!r}")
+    heading_mode = resolve_heading_mode(heading_mode, heading_reward_enabled, heading_weight)
     if (isinstance(start_lane_center_coef, bool) or not isinstance(start_lane_center_coef, Real)
             or not math.isfinite(start_lane_center_coef) or start_lane_center_coef < 0.0):
         raise ValueError(f"start_lane_center_coef must be non-negative and finite: {start_lane_center_coef!r}")
@@ -697,9 +714,11 @@ def make_env(
             "Use road seed 0, 2, 5, or 7 for a turn experiment."
         )
     lookahead = base_selection().profile.lookahead_config
+    if heading_mode == "predicted" and (lookahead is None or lookahead["lookahead_time_s"] is None):
+        raise ValueError("Predicted heading requires a time-based lookahead profile with lookahead_time_s")
     if speed_reward_mode == "metadrive":
         if (lookahead is not None or config["start_lane_objective"] != "off" or start_lane_observation
-                or heading_reward_enabled or avoidance_reference is not None or "crash_human_penalty" in config):
+                or heading_mode != "off" or avoidance_reference is not None or "crash_human_penalty" in config):
             raise ValueError("MetaDrive rewards require an unshaped profile with standard observations")
     elif lookahead is None:
         raise ValueError("The shaped environment requires a lookahead profile")
@@ -714,7 +733,7 @@ def make_env(
         )
         return _ExperimentEnv(
             env, seeds, rank, target_speed_observation=target_speed_observation,
-            heading_reward_enabled=heading_reward_enabled, heading_weight=float(heading_weight),
+            heading_reward_enabled=heading_reward_enabled, heading_mode=heading_mode, heading_weight=float(heading_weight),
         )
     except Exception:
         host.close()
@@ -754,6 +773,7 @@ def env_description(
     arrival_reward_enabled: bool = True,
     arrival_reward_mode: str | None = None,
     heading_reward_enabled: bool = False,
+    heading_mode: str | None = None,
     heading_weight: float = 0.0,
     start_lane_center_coef: float = 0.0,
     participant_scene: str | None = None,
@@ -768,7 +788,7 @@ def env_description(
                    progress_reward_mode=progress_reward_mode, use_lateral_reward=use_lateral_reward,
                    arrival_reward_enabled=arrival_reward_enabled,
                    arrival_reward_mode=arrival_reward_mode, heading_reward_enabled=heading_reward_enabled,
-                   heading_weight=heading_weight, start_lane_center_coef=start_lane_center_coef,
+                   heading_mode=heading_mode, heading_weight=heading_weight, start_lane_center_coef=start_lane_center_coef,
                    participant_scene=participant_scene, avoidance_reference=avoidance_reference)
     try:
         config = env.unwrapped.config
@@ -800,7 +820,8 @@ def env_description(
             **({"use_lateral_reward": config["use_lateral_reward"]} if use_lateral_reward is not None else {}),
             **({"arrival_reward_enabled": False} if not arrival_reward_enabled else {}),
             **({"arrival_reward_mode": arrival_reward_mode} if arrival_reward_mode is not None else {}),
-            **({"heading_reward": {"enabled": True, "weight": env.heading_weight}} if heading_reward_enabled else {}),
+            **({"heading_reward": heading_reward_config(env.heading_mode, env.heading_weight)}
+               if env.heading_reward_enabled else {}),
             "control_dt": config["physics_world_step_size"] * config["decision_repeat"],
             "physical_dt": config["physics_world_step_size"],
             "lookahead": lookahead,

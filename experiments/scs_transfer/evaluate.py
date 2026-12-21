@@ -97,6 +97,9 @@ class Case:
     def make_env(self):
         saved = self.training_environment
         heading_reward = saved.get("heading_reward", {})
+        if (heading_reward.get("mode") == "predicted"
+                and resolve_lookahead_config(saved["lookahead"]) != base_selection().profile.lookahead_config):
+            raise ValueError(f"{self.id}: predicted heading requires the training lookahead settings")
         return make_env(
             self.map_name, (self.map_seed,), self.speed_kmh,
             vehicle_max_speed_kmh=saved["host"]["vehicle_config"]["max_speed_km_h"],
@@ -110,6 +113,7 @@ class Case:
             arrival_reward_enabled=saved.get("arrival_reward_enabled", True),
             arrival_reward_mode=saved.get("arrival_reward_mode"),
             heading_reward_enabled=heading_reward.get("enabled", False),
+            heading_mode=heading_reward.get("mode"),
             heading_weight=heading_reward.get("weight", 0.0),
             start_lane_center_coef=saved["host"].get("start_lane_center_coef", 0.0),
         )

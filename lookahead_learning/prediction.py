@@ -60,6 +60,33 @@ def time_lookahead_distance(speed_mps: float, time_s: float) -> float:
     return finite_real(speed * time, "time lookahead distance [m]")
 
 
+@dataclass(frozen=True)
+class CurvatureEstimate:
+    skip_reason: str | None = None
+    dpsi_rad: float | None = None
+    ds_hist_m: float | None = None
+    kappa_hat_inv_m: float | None = None
+
+
+def estimate_curvature(pre: MotionState | None, post: MotionState, dt_seconds: float) -> CurvatureEstimate:
+    """Estimate curvature over the last decision interval, independently of any future goal."""
+    dt = finite_real(dt_seconds, "decision dt")
+    if dt <= 0:
+        raise ValueError("dt must be positive")
+    if pre is None:
+        return CurvatureEstimate("history_unavailable")
+    if pre.forward_speed_mps < 0 or post.forward_speed_mps < 0:
+        return CurvatureEstimate("reverse_motion")
+    if post.speed_mps <= MIN_PREDICTION_SPEED_MPS:
+        return CurvatureEstimate("low_speed")
+    dpsi = (post.heading_rad - pre.heading_rad + math.pi) % (2 * math.pi) - math.pi
+    dpsi = finite_real(dpsi, "wrapped heading difference")
+    ds = finite_real((0.5 * pre.speed_mps + 0.5 * post.speed_mps) * dt, "history distance")
+    if ds <= MIN_HISTORY_DISTANCE_M:
+        return CurvatureEstimate("insufficient_history_distance", dpsi, ds)
+    return CurvatureEstimate(None, dpsi, ds, finite_real(dpsi / ds, "estimated curvature"))
+
+
 def estimate_acceleration(pre_speed_mps: float, post_speed_mps: float, dt_seconds: float) -> float:
     """Adjacent decision-step change of planar speed, in m/s² (not v²K)."""
     pre = finite_real(pre_speed_mps, "pre speed [m/s]")
@@ -215,23 +242,15 @@ def prediction_penalty(
     values = {"distance_m": None if accelerated else time_lookahead_distance(post.speed_mps, time)}
     if terminated or truncated:
         return PredictionResult(skip_reason="episode_end", **values)
-    if pre is None:
-        return PredictionResult(skip_reason="history_unavailable", **values)
-    if not accelerated and not preview_valid:
+    if pre is not None and not accelerated and not preview_valid:
         return PredictionResult(skip_reason="preview_invalid", **values)
-    if pre.forward_speed_mps < 0 or post.forward_speed_mps < 0:
-        return PredictionResult(skip_reason="reverse_motion", **values)
-    if post.speed_mps <= MIN_PREDICTION_SPEED_MPS:
-        return PredictionResult(skip_reason="low_speed", **values)
-    dpsi = (post.heading_rad - pre.heading_rad + math.pi) % (2 * math.pi) - math.pi
-    dpsi = finite_real(dpsi, "wrapped heading difference")
-    ds = finite_real((0.5 * pre.speed_mps + 0.5 * post.speed_mps) * dt, "history distance")
-    values.update(dpsi_rad=dpsi, ds_hist_m=ds)
-    if ds <= MIN_HISTORY_DISTANCE_M:
-        return PredictionResult(skip_reason="insufficient_history_distance", **values)
-    curvature = finite_real(dpsi / ds, "estimated curvature")
-    values["kappa_hat_inv_m"] = curvature
+    estimate = estimate_curvature(pre, post, dt)
+    curvature = estimate.kappa_hat_inv_m
+    values.update(dpsi_rad=estimate.dpsi_rad, ds_hist_m=estimate.ds_hist_m, kappa_hat_inv_m=curvature)
+    if curvature is None:
+        return PredictionResult(skip_reason=estimate.skip_reason, **values)
     if accelerated:
+        assert pre is not None
         acceleration = estimate_acceleration(pre.speed_mps, post.speed_mps, dt)
         travel = constant_acceleration_travel(post.speed_mps, acceleration, time)
         values.update(asdict(travel), acceleration_mps2=acceleration)
