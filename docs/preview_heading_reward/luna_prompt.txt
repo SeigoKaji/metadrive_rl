@@ -34,6 +34,8 @@
 ■ 保存とログ
 学習時の全環境、評価、再開でモード、係数、時刻、運動モデルを一致させてください。移植元では effective_config.json の environment.heading_reward が欠けた旧設定は off、enabled が true で mode がない旧設定は current、先読みは {"enabled": true, "weight": 0.05, "mode": "predicted"} です。本番の旧設定と保存済みモデルを引き続き読み込めるようにし、設定が一致しない再開や評価結果の流用を防いでください。異なる条件の出力先が衝突しないようにしてください。
 
+--resume で学習履歴があるのに effective_config.json 自体がなく、元の方式を確認できない場合は、設定の新規書き込みや学習の再開に先立って処理を止め、元の設定ファイルを復元するよう案内してください。heading_reward キーだけがない旧設定や、学習履歴のない新規実行は許容してください。
+
 評価ログの heading_reward_details では、従来の heading_error_rad に現位置の符号付き最短角を残します。predicted では horizons の各時点に時刻、要求距離と使用距離、予測方位、接線方向、符号付きの e、上限適用後の E、終点での短縮の有無、現位置に戻した理由を記録してください。平均誤差 mean_capped_error_rad、向き報酬 weighted_reward、適用しなかった理由 skip_reason も追えるようにしてください。位置報酬など他の項、終了条件、観測・行動空間、PPOの設定を維持してください。
 
 ■ 最小の検証と報告

@@ -6,6 +6,7 @@ import json
 import math
 import os
 import sys
+from zipfile import ZipFile
 
 import numpy as np
 import pytest
@@ -218,6 +219,35 @@ def test_predicted_round_trip_and_resume_guards(tmp_path):
     with use_profile(PROJECT_ROOT / "lookahead_learning/examples/time_prediction.toml"):
         with pytest.raises(ValueError, match="training lookahead settings"):
             case.make_env()
+
+
+@pytest.mark.parametrize("saved", ["empty", "checkpoint_only", "legacy"])
+def test_resume_requires_effective_config_only_with_history(tmp_path, monkeypatch, saved):
+    condition = train.ROUND8_CONDITIONS["X-R"]
+    run = train.TrainingRun(condition, tmp_path, resume=True, smoke=True,
+                            heading_mode="off" if saved == "legacy" else "predicted", heading_weight=0.025)
+    calls = []
+    monkeypatch.setattr(run, "_learn", lambda source: calls.append(source))
+    if saved != "empty":
+        run.checkpoints.mkdir(parents=True)
+        checkpoint = run.checkpoints / f"{run.rollout_size:08d}.zip"
+        with ZipFile(checkpoint, "w") as archive:
+            archive.writestr("data", "{}")
+        checkpoint.with_suffix(".json").write_text(json.dumps({
+            "update": {"stage_timesteps": run.rollout_size, "elapsed_seconds": 1.0},
+            "model_sha256": train._sha256_file(checkpoint),
+        }), encoding="utf-8")
+    if saved == "checkpoint_only":
+        with pytest.raises(ValueError, match=r"Restore .*effective_config\.json"):
+            run.run()
+        assert len(run.history) == 1 and not calls and not run.summary_path.exists()
+        return
+    if saved == "legacy":
+        description = environment.env_description(condition.map_name, condition.map_seeds, condition.speed_kmh)
+        assert "heading_reward" not in description
+        run.config_path.write_text(json.dumps({"environment": description, "ppo": {}}), encoding="utf-8")
+    run.run()
+    assert calls == [None] and run.summary_path.exists()
 
 
 @pytest.mark.parametrize("args, mode, weight, suffix", [

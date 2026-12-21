@@ -788,6 +788,10 @@ class TrainingRun:
             self.checkpoints.mkdir(exist_ok=True)
             self._read_history()
             if self.history:
+                if config is None:
+                    raise ValueError(
+                        f"Cannot verify the original reward settings. Restore {self.config_path} before resuming."
+                    )
                 self.elapsed_before_resume = self.history[-1]["update"]["elapsed_seconds"]
             self._write_summary("running")
             try:
